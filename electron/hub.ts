@@ -331,6 +331,10 @@ async function localRelease(app: string, remoteUrl = ""): Promise<{ tag: string;
 }
 
 let ghCache: { at: number; data: GhInfo } | null = null;
+/** Aktif uygulama reposu degisince eski reponun issue/surum/kontrol bilgisi gosterilmesin. */
+export function resetGithubCache(): void {
+  ghCache = null;
+}
 
 async function gh(args: string[], cwd: string): Promise<unknown> {
   const r = await run("gh", args, cwd, 30_000);

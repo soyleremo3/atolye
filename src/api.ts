@@ -1,7 +1,8 @@
 export type FileEntry = { path: string; name: string; ext: string; dir: boolean; mtime: number; size: number };
 export type ViewMode = "edit" | "split" | "read" | "board";
 export type AgentLive = { role: string; number: string; model: string; state: "idle" | "working" | "done" | "failed" | "blocked"; lastRun: string | null; did: string; next: string; blockedOn: string; source?: "antigravity" };
-export type AgentRole = { id: string; number: string; name: string; ad?: string; zaman?: string; agent?: boolean; model: string; team: string; schedule: string; status: "active" | "planned"; live: AgentLive | null };
+export type AgentDepartment = "yonetim" | "muhendislik" | "buyume" | "istihbarat";
+export type AgentRole = { id: string; number: string; name: string; ad?: string; zaman?: string; agent?: boolean; model: string; team: string; department?: AgentDepartment; schedule: string; status: "active" | "planned"; live: AgentLive | null };
 export type AgentItem = { name: string; fm: Record<string, string>; body: string };
 export type AgentsConfig = { repoPath: string; appPath: string };
 export type AgentsSnapshot = {
@@ -17,7 +18,7 @@ export type AgentsSnapshot = {
 export type AgentRunEvent = { runId: string; role?: string; kind: "start" | "tool" | "text" | "end"; text: string; at: number };
 export type RepoSync = { ok: boolean; text: string; at: string };
 export type SyncStatus = { agents: RepoSync; app: RepoSync | null; saved: number; at: string };
-export type DayItem = { text: string; at: string; rel?: string; tag?: string };
+export type DayItem = { text: string; at: string; rel?: string; tag?: string; /** Kisa repo etiketi (v7, v6, classic). */ repo?: string };
 export type DaySummary = { day: string; manager: DayItem[]; app: DayItem[]; agents: DayItem[]; results: DayItem[]; approvals: DayItem[]; social: DayItem[]; socialError?: string; empty: boolean };
 export type BridgeStatus = {
   installed: boolean;
@@ -40,7 +41,7 @@ export type LiveRepoInfo = {
   lastCommit: { hash: string; date: string; author: string; subject: string } | null;
   dirtyCount: number;
   latestTag: string | null;
-  gate: { ok: boolean; step: string; commit: string; at: string } | null;
+  gate: { ok: boolean; step: string; commit: string; at: string; behind?: number } | null;
   dormant: boolean;
 };
 export type StaleItem = { severity: "high" | "medium" | "low"; kind: string; target: string; message: string };
@@ -183,6 +184,8 @@ type AtolyeApi = {
   agents: {
     config(): Promise<AgentsConfig>;
     choose(which: "repo" | "app"): Promise<AgentsConfig>;
+    /** Aktif uygulama reposunu degistirir (yalniz durum/canli.json'daki uygulama repolarindan biri). */
+    setAppPath(id: string): Promise<AgentsConfig>;
     snapshot(): Promise<AgentsSnapshot>;
     read(rel: string): Promise<string>;
     sync(): Promise<string>;

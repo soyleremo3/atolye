@@ -2,7 +2,7 @@
  * Gun ozeti: secilen gunde ne yapildi, gercek kayitlardan (ajanlarin rapor yazmasina bagli degil).
  * Kaynaklar (yalniz okunur):
  *  - raporlar/gunluk/<gun>.md      yoneticinin her calismada yazdigi Turkce satirlar
- *  - uygulama reposu git gecmisi   o gun uygulamaya giren degisiklikler (surumler dahil)
+ *  - uygulama repolari git gecmisi o gun uygulamalara giren degisiklikler (durum/canli.json: v7, v6, classic)
  *  - roller/<id>/durum.json        o gun calisan ajanlar ve yaptiklari
  *  - board/results, raporlar/*     o gun yazilan sonuclar (Antigravity + Claude)
  *  - approvals/                    o gun acilan / karar verilen onaylar
@@ -10,9 +10,9 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { frontMatter, listMd, readJson, readText, requireRepo, run, type AgentsConfig } from "./agents";
+import { appRepos, frontMatter, listMd, readJson, readText, repoShort, requireRepo, run, type AgentsConfig } from "./agents";
 
-export type DayItem = { text: string; at: string; rel?: string; tag?: string };
+export type DayItem = { text: string; at: string; rel?: string; tag?: string; repo?: string };
 export type DaySummary = {
   day: string;
   manager: DayItem[];
@@ -93,9 +93,13 @@ export async function daySummary(cfg: AgentsConfig, dayIn?: string): Promise<Day
     manager.push({ text, at: hm ? `${day}T${hm.padStart(5, "0")}:00` : `${day}T00:00:00`, rel: `raporlar/gunluk/${day}.md` });
   }
 
-  // 2) uygulamaya giren degisiklikler
+  // 2) uygulamaya giren degisiklikler: durum/canli.json'daki tum etkin uygulama repolari (v7, v6, classic);
+  //    canli.json yoksa ya da bos ise yalniz secili uygulama reposu
   const app: DayItem[] = [];
-  if (cfg.appPath) for (const c of await gitDay(cfg.appPath, day)) app.push({ text: c.subject, at: c.at, tag: commitTag(c.subject) });
+  const repos = appRepos(root).filter((r) => !r.dormant).map((r) => ({ path: r.path, short: repoShort(r.id) }));
+  if (!repos.length && cfg.appPath) repos.push({ path: cfg.appPath, short: repoShort(path.basename(cfg.appPath)) });
+  const perRepo = await Promise.all(repos.map(async (r) => (await gitDay(r.path, day)).map((c) => ({ ...c, repo: r.short }))));
+  for (const c of perRepo.flat()) app.push({ text: c.subject, at: c.at, tag: commitTag(c.subject), repo: c.repo });
 
   // 3) o gun calisan ajanlar (durum.json diskte ya da o gunun git gecmisinde)
   const agents: DayItem[] = [];

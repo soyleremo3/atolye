@@ -36,6 +36,49 @@ export function guessPaths(home: string): AgentsConfig {
   return { repoPath: existsSync(repo) ? repo : "", appPath: app };
 }
 
+/** durum/canli.json'daki etkin uygulama reposu (kind "app", git, klasoru var). */
+export type AppRepo = { id: string; label: string; path: string; tag: string; dormant: boolean };
+const REPO_ID = /^[a-z0-9][a-z0-9._-]{0,60}$/;
+
+/**
+ * canli.json'daki uygulama repolari. Yol yalniz ajan reposuna gore cozulur; canli.json'u bozan biri
+ * keyfi bir klasoru isaret etse bile git deposu olmayan ya da var olmayan yollar alinmaz.
+ */
+export function appRepos(repoRoot: string): AppRepo[] {
+  if (!repoRoot) return [];
+  try {
+    const canli = JSON.parse(readFileSync(path.join(repoRoot, "durum", "canli.json"), "utf8")) as {
+      repos?: { id?: unknown; label?: unknown; kind?: unknown; relPath?: unknown; isGit?: unknown; latestTag?: unknown; dormant?: unknown }[];
+    };
+    const out: AppRepo[] = [];
+    for (const r of Array.isArray(canli?.repos) ? canli.repos : []) {
+      if (r?.kind !== "app" || r.isGit !== true || typeof r.id !== "string" || !REPO_ID.test(r.id) || typeof r.relPath !== "string") continue;
+      const abs = path.resolve(repoRoot, r.relPath);
+      if (!existsSync(path.join(abs, ".git"))) continue;
+      out.push({ id: r.id, label: typeof r.label === "string" ? r.label : r.id, path: abs, tag: typeof r.latestTag === "string" ? r.latestTag : "", dormant: r.dormant === true });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** "Aktif yap": yalniz canli.json'daki bir uygulama reposunun kimligi kabul edilir (keyfi yol yok). */
+export function resolveAppRepo(repoRoot: string, id: string): string {
+  if (!REPO_ID.test(String(id))) throw new Error("Geçersiz repo adı");
+  const hit = appRepos(repoRoot).find((r) => r.id === id);
+  if (!hit) throw new Error("Bu repo canlı durumda uygulama reposu olarak görünmüyor; önce Merkez'de 'Tara'ya bas.");
+  return hit.path;
+}
+
+/** Kisa repo etiketi: version7 -> v7, vision-classic -> classic. */
+export function repoShort(id: string): string {
+  const v = /^version(\d+)$/i.exec(id);
+  if (v) return `v${v[1]}`;
+  const parts = id.split(/[-_]/).filter(Boolean);
+  return (parts.length > 1 ? parts[parts.length - 1] : id).slice(0, 12);
+}
+
 export async function readText(file: string): Promise<string> {
   try {
     const st = await fs.stat(file);

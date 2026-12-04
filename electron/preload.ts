@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("atolye", {
   agents: {
     config: () => invoke("agents:config"),
     choose: (which: "repo" | "app") => invoke("agents:choose", which),
+    setAppPath: (id: string) => invoke("agents:setAppPath", id),
     snapshot: () => invoke("agents:snapshot"),
     read: (rel: string) => invoke("agents:read", rel),
     sync: () => invoke("agents:sync"),

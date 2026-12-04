@@ -478,6 +478,15 @@ function registerIpc(): void {
     saveSettingsSoon();
     return settings.agents;
   });
+  // Tek tikla aktif uygulama reposu: yalniz durum/canli.json'daki git + kind "app" repolarindan biri (kimlikle)
+  handle("agents:setAppPath", (id: string) => {
+    const cfg = agentsCfg();
+    const appPath = agents.resolveAppRepo(agents.requireRepo(cfg), String(id ?? ""));
+    settings.agents = { ...cfg, appPath };
+    saveSettingsSoon();
+    hub.resetGithubCache();
+    return settings.agents;
+  });
   handle("agents:snapshot", () => agents.snapshot(agentsCfg()));
   handle("agents:read", (rel: string) => agents.readDoc(agentsCfg(), String(rel)));
   handle("agents:sync", async () => {

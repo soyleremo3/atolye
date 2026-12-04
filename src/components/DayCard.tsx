@@ -28,7 +28,7 @@ function label(day: string): string {
 type Section = { key: keyof Pick<DaySummary, "manager" | "app" | "agents" | "results" | "approvals" | "social">; title: string; hint: string };
 const SECTIONS: Section[] = [
   { key: "manager", title: "Yöneticinin özeti", hint: "Her yönetici çalışmasının Türkçe satırı" },
-  { key: "app", title: "Uygulamada yapılanlar", hint: "Uygulamaya giren değişiklikler ve sürümler" },
+  { key: "app", title: "Uygulamalarda yapılanlar", hint: "Etkin uygulama repolarına (v7, v6, classic) giren değişiklikler ve sürümler" },
   { key: "agents", title: "Ajanların işleri", hint: "O gün çalışan her ajanın son işi" },
   { key: "results", title: "Raporlar ve araştırmalar", hint: "Antigravity ve Claude'un yazdığı sonuçlar" },
   { key: "approvals", title: "Onaylar", hint: "O gün açılan ya da karar verilen onaylar" },
@@ -72,6 +72,7 @@ export function DayCard({ active, onOpen }: { active: boolean; onOpen: (title: s
   const item = (clamp: boolean) => (it: DayItem, i: number) => (
     <li key={i}>
       <span className="hub-day-time">{it.at.length > 10 && !it.at.endsWith("T00:00:00") ? hm(it.at) : ""}</span>
+      {it.repo && <span className="hub-tag hub-repo-tag" title="Repo">{it.repo}</span>}
       {it.tag && <span className="hub-tag">{it.tag}</span>}
       {it.rel ? (
         <button className={`link hub-day-text${clamp ? " clamp" : ""}`} title={it.text} onClick={() => onOpen(it.text.slice(0, 60), it.rel!)}>{it.text}</button>
