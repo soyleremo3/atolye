@@ -100,6 +100,12 @@ contextBridge.exposeInMainWorld("atolye", {
     agyNow: (which: string) => invoke("hub:agyNow", which),
     onSynced: (cb: (s: unknown) => void) => on("hub:synced", cb),
   },
+  notify: {
+    status: () => invoke("notify:status"),
+    save: (patch: unknown) => invoke("notify:save", patch),
+    deliver: () => invoke("notify:deliver"),
+    test: (channel: "desktop" | "telegram" | "email") => invoke("notify:test", channel),
+  },
   manager: {
     status: () => invoke("manager:status"),
     saveToken: (token: string) => invoke("manager:saveToken", token),

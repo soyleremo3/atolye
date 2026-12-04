@@ -58,6 +58,36 @@ export type LiveTruth = {
     services: Record<string, any>;
   } | null;
 };
+export type NotifyError = { key: string; channel: string; error: string };
+export type NotifyStatus = {
+  desktopEnabled: boolean;
+  telegramEnabled: boolean;
+  telegramChatId: string;
+  emailEnabled: boolean;
+  gmailUser: string;
+  gmailTo: string;
+  githubIssueEnabled: boolean;
+  lastRunAt: string | null;
+  lastDeliveredCount: number;
+  lastErrors: NotifyError[];
+  canEncrypt: boolean;
+  desktopSupported: boolean;
+  hasTelegramToken: boolean;
+  hasGmailPassword: boolean;
+};
+export type NotifyPatch = Partial<{
+  desktopEnabled: boolean;
+  telegramEnabled: boolean;
+  telegramChatId: string;
+  telegramToken: string;
+  clearTelegramToken: boolean;
+  emailEnabled: boolean;
+  gmailUser: string;
+  gmailTo: string;
+  gmailAppPassword: string;
+  clearGmailPassword: boolean;
+  githubIssueEnabled: boolean;
+}>;
 export type ReportItem = { rel: string; title: string; kind: string; origin: "cloud" | "pc"; pending: boolean; date: string };
 export type GhIssue = { number: number; title: string; labels: string[]; updatedAt: string; url: string; repo: "app" | "agents" };
 /** Son yerel kontrol (uygulamanin scripts/ci-local.mjs); GitHub CI ucretsiz planda kapali. */
@@ -191,6 +221,12 @@ type AtolyeApi = {
     bridgeInstall(): Promise<BridgeStatus>;
     agyNow(which: string): Promise<BridgeStatus>;
     onSynced(cb: (s: SyncStatus) => void): () => void;
+  };
+  notify: {
+    status(): Promise<NotifyStatus>;
+    save(patch: NotifyPatch): Promise<NotifyStatus>;
+    deliver(): Promise<NotifyStatus>;
+    test(channel: "desktop" | "telegram" | "email"): Promise<string>;
   };
   manager: {
     status(): Promise<ManagerStatus>;

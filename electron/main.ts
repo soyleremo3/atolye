@@ -18,6 +18,7 @@ import * as hub from "./hub";
 import * as manager from "./manager";
 import * as agyBridge from "./agyBridge";
 import * as daily from "./daily";
+import * as notify from "./notify";
 
 /** Windows acilisinda baslatildiysa pencere simge durumunda acilir (arka planda esitleme yapar). */
 const STARTUP = process.argv.includes("--atolye-startup");
@@ -495,7 +496,9 @@ function registerIpc(): void {
     // Bu PC'de ajan/yonetici calisirken git'e dokunulmaz (yarim isini "Antigravity sonucu" diye kaydetmeyelim)
     if (agents.isRunning()) return;
     try {
-      win?.webContents.send("hub:synced", await hub.autoSync(agentsCfg()));
+      const st = await hub.autoSync(agentsCfg());
+      win?.webContents.send("hub:synced", st);
+      await notify.deliverNow(agentsCfg(), win).catch(() => undefined);
     } catch {
       /* ajan reposu secilmemis */
     }
@@ -507,6 +510,10 @@ function registerIpc(): void {
   handle("hub:reports", () => hub.allReports(agentsCfg()));
   handle("hub:truth", (refresh: boolean) => hub.liveTruth(agentsCfg(), !!refresh));
   handle("hub:saveUsage", (service: string, pct: number | null, note: string) => hub.saveManualUsage(agentsCfg(), String(service), pct, String(note ?? "")));
+  handle("notify:status", () => notify.status());
+  handle("notify:save", (patch: notify.NotifyPatch) => notify.saveConfig(patch ?? {}));
+  handle("notify:deliver", () => notify.deliverNow(agentsCfg(), win));
+  handle("notify:test", (channel: "desktop" | "telegram" | "email") => notify.testChannel(agentsCfg(), channel, win));
   handle("hub:github", (force: boolean) => hub.github(agentsCfg(), !!force));
   handle("hub:issue", (repo: "app" | "agents", n: number) => hub.issueBody(agentsCfg(), repo === "app" ? "app" : "agents", Number(n)));
   handle("hub:openApp", async (which: string) => {

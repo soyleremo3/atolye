@@ -11,6 +11,7 @@ import { api, type AgentsSnapshot, type BridgeStatus, type GhInfo, type LiveTrut
 import { requestTerminal } from "../lib/terminalState";
 import { ManagerCard } from "./ManagerCard";
 import { DayCard } from "./DayCard";
+import { NotifyCard } from "./NotifyCard";
 import { toast, updateSettings, useStore } from "../store";
 
 const when = (iso: string | null) => {
@@ -167,6 +168,8 @@ Kalan adım: ${gate.step}`}`;
       <ManagerCard active={active} onAfterRun={() => void load()} onWatch={() => onTab("runs")} />
 
       <DayCard active={active} onOpen={onOpen} />
+
+      <NotifyCard active={active} />
 
       <div className="hub-grid">
         {/* --- robotlar */}
