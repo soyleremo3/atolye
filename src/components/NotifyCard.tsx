@@ -93,6 +93,22 @@ export function NotifyCard({ active }: { active: boolean }) {
   const runTest = async (ch: "desktop" | "telegram" | "email") => {
     setBusy(true);
     try {
+      if (ch !== "desktop") {
+        const next = await api.notify.save({
+          desktopEnabled,
+          telegramEnabled,
+          telegramChatId,
+          ...(telegramToken.trim() ? { telegramToken: telegramToken.trim() } : {}),
+          emailEnabled,
+          gmailUser,
+          gmailTo: gmailTo.trim() || gmailUser.trim(),
+          ...(gmailAppPassword.trim() ? { gmailAppPassword: gmailAppPassword.trim() } : {}),
+          githubIssueEnabled,
+        });
+        syncForm(next);
+        setTelegramToken("");
+        setGmailAppPassword("");
+      }
       const msg = await api.notify.test(ch);
       toast(msg);
     } catch (e) {
