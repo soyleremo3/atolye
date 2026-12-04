@@ -636,6 +636,15 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         await js(`[...document.querySelectorAll('.hub-now-ask button')].find(b => b.textContent.includes('Hayır')).click()`);
       }
       await shot("hub-1");
+      // v2: 4 departman seridi, aktif repolar (ANA rozeti, "Aktif Yap"), kota cubuklari
+      const v2 = await js(`({ depts: document.querySelectorAll('.hub-depts .hub-dept').length, briefs: document.querySelectorAll('.hub-dept .hub-dept-brief').length, ana: !!document.querySelector('.hub-repos .hub-badge-ana'), setApp: [...document.querySelectorAll('.hub-repos button')].filter(b => b.textContent.includes('Aktif Yap')).length, quotas: document.querySelectorAll('.hub-quotas .hub-quota').length, strip: document.querySelector('.hub-strip')?.textContent || '' })`);
+      check("merkez v2: 4 departman kartı + özet düğmesi", v2.depts === 4 && v2.briefs === 4, JSON.stringify(v2));
+      check("merkez v2: kotalar (5 servis)", v2.quotas === 5, String(v2.quotas));
+      check("merkez v2: üst şeritte gate durumu", /gate: /.test(v2.strip), v2.strip.slice(0, 200));
+      if (v2.ana) check("merkez v2: diğer uygulama repolarında 'Aktif Yap'", v2.setApp >= 1, String(v2.setApp));
+      await js(`document.querySelector('.hub-truth')?.scrollIntoView({ block: 'start' })`);
+      await wait(400);
+      await shot("hub-repos");
       await js(`document.querySelector('.hub')?.scrollTo(0, 99999)`);
       await wait(500);
       await shot("hub-2");
@@ -662,7 +671,8 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       const rows: string = await js(`[...document.querySelectorAll('.term-view .xterm-rows')].map(r => r.textContent).join(' ')`);
       check("terminal: PowerShell komutu çalıştı", /ATOLYE-TERM-42/.test(rows), rows.slice(-160));
       const projBtn: string = await js(`document.querySelector('.term-proj-btn')?.textContent || ''`);
-      check("terminal: varsayılan klasör uygulama projesi", /Uygulama/.test(projBtn) && /version6>/.test(rows.replace(/\s+/g, "")), projBtn);
+      const appDir = /\(([^)]+)\)/.exec(projBtn)?.[1] || path.basename(process.env.ATOLYE_APP || "");
+      check("terminal: varsayılan klasör uygulama projesi", /Uygulama/.test(projBtn) && !!appDir && rows.replace(/\s+/g, "").includes(`${appDir}>`), projBtn);
       await js(`document.querySelector('.term-new button[title="Terminal türü seç"]')?.click()`);
       await wait(400);
       const menu: string = await js(`[...document.querySelectorAll('.term-menu button')].map(b => b.textContent + (b.disabled ? '(yok)' : '')).join(' | ')`);

@@ -5,6 +5,8 @@
  *  calisiyor = sandalyede laptopa bakar, patileri yazar, ekran parlar; yoneticiden is noktalari akar
  *  bitti   = kuyruk sallar, bir kez ziplar · takildi = kafa egik · hata = kulaklar duser · planli = soluk oda
  * Kartlar HTML (CSS2DRenderer): net yazi, buzlu cam gorunumu.
+ * v2: odalar 4 departmana gore bolgelere ayrilir (yonetim, muhendislik, buyume, istihbarat); her bolgenin
+ * kendi zemin rengi ve yazisi var. Eski "team" (lead/developer/sales/general) gelirse departmana cevrilir.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -17,6 +19,8 @@ export type OfficeAgent = {
   number: string;
   label: string;
   team: string;
+  /** v2 departmani; yoksa team'den tahmin edilir. */
+  department?: string;
   provider: "claude" | "google" | "none";
   state: OfficeState;
   lead?: boolean;
@@ -27,13 +31,24 @@ export type OfficeHit = { kind: "agent"; id: string } | { kind: "approvals" };
 export type OfficeOptions = { onSelect: (hit: OfficeHit | null) => void };
 
 // ------------------------------------------------------------------ palet
-const TEAM_ORDER = ["lead", "developer", "sales", "general"];
-const TEAM_WALLS: Record<string, number[]> = {
-  lead: [0xef8f78, 0xe9a07a, 0xe58a8a, 0xf0a48c],
-  developer: [0x7ea6e6, 0x9a8ae6, 0x6fb6dc, 0x8d9ee8, 0xa58fd8, 0x76a9d6],
-  sales: [0xf2bb52, 0xef9f55, 0xe8c45f, 0xf0ad62],
-  general: [0x6cc39a, 0x52b7a9, 0x8ccb6e, 0x5fbfb4],
+const DEPT_ORDER = ["yonetim", "muhendislik", "buyume", "istihbarat"];
+/** Eski team adlari (geriye uyum) -> departman. */
+const TEAM_TO_DEPT: Record<string, string> = { lead: "yonetim", developer: "muhendislik", sales: "buyume", general: "buyume" };
+const DEPT_WALLS: Record<string, number[]> = {
+  yonetim: [0xef8f78, 0xe9a07a, 0xe58a8a, 0xf0a48c],
+  muhendislik: [0x7ea6e6, 0x6fb6dc, 0x8d9ee8, 0x76a9d6, 0x84b4e8, 0x6ea0d8],
+  buyume: [0xf2bb52, 0xef9f55, 0xe8c45f, 0xf0ad62],
+  istihbarat: [0xa58fd8, 0x9a8ae6, 0xb39ae0, 0x8f86d8],
 };
+/** Bolge zemini ve yazisi. */
+const DEPT_ZONE: Record<string, { name: string; color: number }> = {
+  yonetim: { name: "Yönetim", color: 0xe0735a },
+  muhendislik: { name: "Mühendislik", color: 0x4f86d9 },
+  buyume: { name: "Büyüme", color: 0xd99a1e },
+  istihbarat: { name: "İstihbarat", color: 0x8b6fd6 },
+};
+const deptKey = (a: Pick<OfficeAgent, "department" | "team">) =>
+  a.department && DEPT_WALLS[a.department] ? a.department : TEAM_TO_DEPT[a.team] ?? "buyume";
 const C = {
   floor: 0xf6ecdc,
   base: 0xeedcc0,
@@ -54,6 +69,8 @@ const DOG = {
 
 const ROOM = 4.4;
 const GAP = 0.45;
+/** Departman bolgeleri arasindaki koridor (zemin yazisi burada). */
+const ZONE_GAP = 1.5;
 const WALL_H = 1.5;
 const WALL_T = 0.14;
 
@@ -482,7 +499,7 @@ export class DogOffice {
 
   /** Ajan listesi degisince maketi yeniden kurar; sadece durum/yazi degisince odayi gunceller. */
   setAgents(agents: OfficeAgent[], pending: number) {
-    const key = agents.map((a) => `${a.id}:${a.team}:${a.provider}:${a.label}:${a.lead ? 1 : 0}:${a.state === "planned" ? 1 : 0}`).join("|");
+    const key = agents.map((a) => `${a.id}:${deptKey(a)}:${a.provider}:${a.label}:${a.lead ? 1 : 0}:${a.state === "planned" ? 1 : 0}`).join("|");
     if (key !== this.key) {
       this.key = key;
       this.build(agents);
@@ -571,15 +588,23 @@ export class DogOffice {
 
   private build(agents: OfficeAgent[]) {
     this.clear();
-    const sorted = [...agents].sort((a, b) => {
-      const ta = TEAM_ORDER.indexOf(a.team);
-      const tb = TEAM_ORDER.indexOf(b.team);
-      return (ta < 0 ? 9 : ta) - (tb < 0 ? 9 : tb) || (a.lead ? -1 : b.lead ? 1 : 0);
+    // departmanlara gore grupla (sabit sira), grup icinde yonetici en basta
+    const groups = new Map<string, OfficeAgent[]>();
+    for (const a of agents) {
+      const k = deptKey(a);
+      groups.set(k, [...(groups.get(k) ?? []), a]);
+    }
+    const order = [...groups.keys()].sort((a, b) => {
+      const ia = DEPT_ORDER.indexOf(a);
+      const ib = DEPT_ORDER.indexOf(b);
+      return (ia < 0 ? 9 : ia) - (ib < 0 ? 9 : ib);
     });
-    const cols = Math.max(3, Math.min(6, Math.ceil(Math.sqrt(sorted.length))));
-    const rows = Math.ceil(sorted.length / cols);
+    for (const k of order) groups.get(k)!.sort((a, b) => (a.lead ? -1 : b.lead ? 1 : 0));
+    const cols = Math.max(3, Math.min(6, Math.ceil(Math.sqrt(agents.length * 1.4))));
+    const zoneRows = order.map((k) => Math.max(1, Math.ceil(groups.get(k)!.length / cols)));
+    const totalRows = zoneRows.reduce((n, r) => n + r, 0);
     const w = cols * ROOM + (cols - 1) * GAP;
-    const d = rows * ROOM + (rows - 1) * GAP;
+    const d = totalRows * ROOM + (totalRows - order.length) * GAP + order.length * ZONE_GAP;
     this.bounds = { w, d };
 
     const pad = 1.3;
@@ -592,17 +617,37 @@ export class DogOffice {
     plinth.castShadow = false;
     this.world.add(plinth);
 
-    const teamCount = new Map<string, number>();
-    sorted.forEach((a, i) => {
-      const c = i % cols;
-      const r = Math.floor(i / cols);
-      const k = teamCount.get(a.team) ?? 0;
-      teamCount.set(a.team, k + 1);
-      const walls = TEAM_WALLS[a.team] ?? [0xc9c2b6];
-      const room = this.makeRoom(a, walls[k % walls.length], i);
-      room.group.position.set(-w / 2 + c * (ROOM + GAP), 0, -d / 2 + r * (ROOM + GAP));
-      this.world.add(room.group);
-      this.rooms.set(a.id, room);
+    let z = -d / 2;
+    let index = 0;
+    order.forEach((k, zi) => {
+      const list = groups.get(k)!;
+      const rows = zoneRows[zi];
+      const zoneD = rows * ROOM + (rows - 1) * GAP;
+      const zone = DEPT_ZONE[k] ?? { name: k, color: 0xc9c2b6 };
+      // bolge: once koridordaki zemin yazisi, sonra hafif renkli zemin plakasi
+      const strip = rbox(w + 0.5, 0.04, ZONE_GAP - 0.25, mat(shade(zone.color, 0.3)), 0.02);
+      strip.position.set(0, 0.0, z + ZONE_GAP / 2 - 0.05);
+      strip.castShadow = false;
+      this.world.add(strip);
+      const title = floorText(zone.name, zone.color);
+      title.scale.setScalar(1.35);
+      title.position.set(-w / 2 + 2.6, 0.03, z + ZONE_GAP / 2 - 0.05);
+      this.world.add(title);
+      z += ZONE_GAP;
+      const slab = rbox(w + 0.5, 0.03, zoneD + 0.5, mat(shade(zone.color, 0.36)), 0.12);
+      slab.position.set(0, -0.005, z + zoneD / 2);
+      slab.castShadow = false;
+      this.world.add(slab);
+      const walls = DEPT_WALLS[k] ?? [0xc9c2b6];
+      list.forEach((a, j) => {
+        const c = j % cols;
+        const r = Math.floor(j / cols);
+        const room = this.makeRoom(a, walls[j % walls.length], index++);
+        room.group.position.set(-w / 2 + c * (ROOM + GAP), 0, z + r * (ROOM + GAP));
+        this.world.add(room.group);
+        this.rooms.set(a.id, room);
+      });
+      z += zoneD + GAP;
     });
 
     const s = this.sun.shadow.camera as THREE.OrthographicCamera;
@@ -728,7 +773,7 @@ export class DogOffice {
       f.position.set(0.95 + i * 0.68, 1.12, WALL_T + 0.02);
       g.add(f);
     }
-    if (a.team === "developer" && index % 2 === 0) {
+    if (deptKey(a) === "muhendislik" && index % 2 === 0) {
       const rack = rbox(0.6, 1.25, 0.55, mat(0x2f3440), 0.05);
       rack.position.set(0.5, 0.75, 1.9);
       g.add(rack);

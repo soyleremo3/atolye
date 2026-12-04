@@ -3,10 +3,11 @@
  * Tum veriler ajan reposundan (durum.json, onaylar, git gunlugu) ve "Hemen calistir" olaylarindan gelir.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, FileText, Info, Maximize2, PanelRightClose, PanelRightOpen, Play, Tags, X, ZoomIn } from "lucide-react";
+import { Building2, CircleAlert, FileText, Info, Maximize2, PanelRightClose, PanelRightOpen, Play, Tags, X, ZoomIn } from "lucide-react";
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
 import { DogOffice, type OfficeAgent, type OfficeState } from "../lib/dogOffice";
 import { toast } from "../store";
+import { deptBriefPath, deptInfo, deptOf, provider } from "../lib/departments";
 
 type Props = {
   snap: AgentsSnapshot;
@@ -22,7 +23,6 @@ type Props = {
 /** Gizli ofisin 3B sahnesi bu sureden sonra kapatilir (bellek geri gelir). */
 const RELEASE_AFTER_MS = 30_000;
 const STATE_TR: Record<OfficeState, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitirdi", failed: "Hata", blocked: "Takıldı", planned: "Planlı" };
-const provider = (m: string): OfficeAgent["provider"] => (m.startsWith("claude-") ? "claude" : m.startsWith("google-") ? "google" : "none");
 const short = (s: string) => s.replace(/\s*\(.*\)\s*$/, "").split(/\s+/).slice(0, 3).join(" ");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -123,7 +123,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
           : state === "failed" ? `hata · ${ago(live?.lastRun)}`
           : state === "done" ? `bitti · ${ago(live?.lastRun)}`
           : `hazır · ${r.zaman ? `${clip(r.zaman, 34)} · ` : ""}${live?.lastRun ? `son iş ${ago(live.lastRun)}` : "henüz iş almadı"}`;
-        return { id: r.id, number: r.number, label: short(r.ad ?? r.name), team: r.team, provider: provider(r.model), lead: r.id === "manager", state, line };
+        return { id: r.id, number: r.number, label: short(r.ad ?? r.name), team: r.team, department: deptOf(r), provider: provider(r.model), lead: r.id === "manager", state, line };
       }),
     [snap.roles, running, ago],
   );
@@ -186,6 +186,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
 
   const role: AgentRole | null = snap.roles.find((r) => r.id === selected) ?? null;
   const roleState = agents.find((a) => a.id === selected)?.state ?? "idle";
+  const roleDept = role ? deptInfo(deptOf(role)) : null;
   const commits = snap.commits.slice(0, 8);
 
   return (
@@ -255,8 +256,11 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             <b>{role.ad ?? role.name}</b>
             <button className="icon-btn" onClick={() => setSelected(null)}><X size={15} /></button>
           </header>
-          <div className={`ag-pill st-${roleState}`}>{STATE_TR[roleState]}</div>
-          <div className="ag-model">{modelLabel(role.model)} · {role.zaman ?? role.schedule}</div>
+          <div className="office-detail-tags">
+            <span className={`ag-pill st-${roleState}`}>{STATE_TR[roleState]}</span>
+            {roleDept && <span className={`office-dept-chip dept-${roleDept.id}`} title={roleDept.hint}><i /> {roleDept.title}</span>}
+          </div>
+          <div className="ag-model"><span className={`ag-model-badge pv-${provider(role.model)}`}>{modelLabel(role.model)}</span> {role.zaman ?? role.schedule}</div>
           {role.status === "planned" ? (
             <p className="muted">Henüz kurulmadı.</p>
           ) : (
@@ -270,6 +274,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             <button className="btn" onClick={() => office.current?.focus(role.id)}><ZoomIn size={14} /> Odaya git</button>
             <button className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: görev`, `roller/${role.id}/rol.md`)}><FileText size={14} /> Görev</button>
             <button className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: defter`, `roller/${role.id}/defter.md`)}><FileText size={14} /> Defter</button>
+            {roleDept && <button className="btn" title={deptBriefPath(roleDept.id)} onClick={() => onOpen(`${roleDept.title} · Departman Özeti`, deptBriefPath(roleDept.id))}><Building2 size={14} /> Departman Özeti</button>}
             {role.status === "active" && role.agent !== false && provider(role.model) === "claude" && (
               <button className="btn dark" onClick={onRun}><Play size={14} /> Çalıştır</button>
             )}

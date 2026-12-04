@@ -1,13 +1,15 @@
 /**
  * Merkez: sahibin her seyi tek yerden gordugu ekran.
- * Robotlar (aktif, siradaki ve son calisma) · Eslitleme (bulut <-> bu PC, otomatik) · Bekleyen onaylar ·
- * Son raporlar (bulut + bu PC) · GitHub (haftalik rapor issue'lari, surum, CI) · Tek tikla Claude Code, Antigravity, Codex.
+ * Ust serit (esitleme, ana repo + surum + kontrol, guncellik uyarilari) · 4 departman canli seridi ·
+ * Robotlar (aktif, siradaki ve son calisma) · Bekleyen onaylar · Son raporlar (bulut + bu PC) ·
+ * GitHub · Aktif repolar (tek tikla "Aktif Yap") · Kullanim & kotalar · Tek tikla Claude Code, Antigravity, Codex.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot, Cloud, CloudOff, ExternalLink, FileText, Gauge, GitBranch, Laptop, Loader2, Play, RefreshCw, ShieldCheck, SquareTerminal, TriangleAlert,
+  Bot, Building2, Cloud, CloudOff, ExternalLink, FileText, Gauge, GitBranch, Laptop, Loader2, Play, RefreshCw, ShieldCheck, SquareTerminal, TriangleAlert,
 } from "lucide-react";
-import { api, type AgentsSnapshot, type BridgeStatus, type GhInfo, type LiveTruth, type ReportItem, type RobotView, type SyncStatus } from "../api";
+import { api, type AgentsSnapshot, type BridgeStatus, type GhInfo, type LiveRepoInfo, type LiveTruth, type ReportItem, type RobotView, type SyncStatus } from "../api";
+import { DEPTS, deptBriefPath, deptOf, type DeptId } from "../lib/departments";
 import { requestTerminal } from "../lib/terminalState";
 import { ManagerCard } from "./ManagerCard";
 import { DayCard } from "./DayCard";
@@ -28,6 +30,37 @@ const when = (iso: string | null) => {
   return `${d.toLocaleDateString("tr-TR", { weekday: "short", day: "numeric", month: "short" })} ${hm}`;
 };
 
+const ago = (iso: string | null | undefined) => {
+  if (!iso) return "hiç";
+  const ms = Date.now() - Date.parse(iso);
+  if (Number.isNaN(ms)) return "—";
+  const m = Math.round(ms / 60_000);
+  if (m < 1) return "az önce";
+  if (m < 60) return `${m} dk önce`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} sa önce` : `${Math.round(h / 24)} gün önce`;
+};
+
+/** Yerel kontrol (ci-local) durumu: yesil · eski (+N degisiklik) · kirmizi · yok. */
+type GateLike = { ok: boolean; behind?: number } | null | undefined;
+function gateView(g: GateLike): { cls: "ok" | "warn" | "bad" | "none"; text: string; title: string } {
+  if (!g) return { cls: "none", text: "gate: —", title: "Yerel kontrol (test + tür + lint) bu repoda henüz çalışmadı." };
+  if (!g.ok) return { cls: "bad", text: "gate: kırmızı", title: "Son yerel kontrol geçmedi." };
+  if (g.behind) return { cls: "warn", text: `gate: eski (+${g.behind})`, title: `Son kontrol geçti ama sonra ${g.behind} değişiklik geldi.` };
+  return { cls: "ok", text: "gate: yeşil", title: "Son değişiklikte yerel kontrol geçti." };
+}
+
+const KIND_TR: Record<string, string> = { app: "Uygulama", agents: "Ajanlar", social: "Sosyal", assets: "Varlık", tool: "Araç" };
+const SEVERITY_TR: Record<string, string> = { high: "kritik", medium: "orta", low: "düşük" };
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
+
+/** Kalan yuzde cubugu (yoksa kesikli bos cubuk). */
+function Meter({ pct, tone, label }: { pct: number | null; tone: "ok" | "warn" | "bad"; label: string }) {
+  if (pct === null) return <div className="hub-meter-empty" aria-label={`${label}: bilinmiyor`} />;
+  return <progress className={`hub-meter ${tone}`} max={100} value={Math.max(0, Math.min(100, pct))} aria-label={`${label}: %${Math.round(pct)}`} />;
+}
+const remainTone = (pct: number | null): "ok" | "warn" | "bad" => (pct === null ? "ok" : pct <= 20 ? "bad" : pct <= 45 ? "warn" : "ok");
+
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 type Props = {
@@ -38,9 +71,11 @@ type Props = {
   onTab: (tab: "approvals" | "reports" | "office" | "board" | "runs") => void;
   syncing: boolean;
   onSync: () => void;
+  /** "Aktif Yap": uygulama reposunu degistirir (canli.json'daki kimlikle). */
+  onSetApp: (id: string) => Promise<void>;
 };
 
-export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync }: Props) {
+export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync, onSetApp }: Props) {
   const [robots, setRobots] = useState<RobotView[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [gh, setGh] = useState<GhInfo | null>(null);
@@ -53,6 +88,8 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync }:
   const [editSvc, setEditSvc] = useState<string | null>(null);
   const [editPct, setEditPct] = useState("");
   const [ask, setAsk] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const reposRef = useRef<HTMLElement>(null);
 
   const load = useCallback(async (forceGh = false) => {
     const [r, rep, st, br, tr] = await Promise.all([
@@ -134,15 +171,46 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync }:
   // GitHub CI ucretsiz planda kapali; kontrol bilgisayarda/bulutta scripts/ci-local.mjs ile yapilir
   const gate = gh?.gate ?? null;
   const gateBad = !!gate && !gate.ok;
-  const gateText = !gate ? "Kontrol —" : gate.ok ? `Kontrol yeşil · ${when(gate.at)}` : "Kontrol kırmızı";
   const gateTitle = !gate ? "Uygulamanın kontrolü (node scripts/ci-local.mjs) bu bilgisayarda henüz çalışmadı." : `Son kontrol: ${gate.commit}${gate.behind ? ` · sonra ${gate.behind} değişiklik geldi (yönetici kendi kontrolünü yapar)` : ""}${gate.ok ? "" : `
 Kalan adım: ${gate.step}`}`;
   const pendingReports = reports.filter((r) => r.pending).length;
-  const activeAppName = truth?.canli?.primaryApp?.id || snap.appPath.split(/[\\/]/).filter(Boolean).pop() || "uygulama";
   const staleItems = truth?.canli?.staleItems ?? [];
   const highStale = staleItems.filter((s) => s.severity === "high").length;
   const liveRepos = (truth?.canli?.repos ?? []).filter((r) => r.isGit);
   const usageSvcs = truth?.usage?.services ?? null;
+  // secili (aktif) uygulama reposu: Atolye ayarindaki klasor; ANA = canli taramanin onerdigi
+  const primaryId = truth?.canli?.primaryApp?.id ?? null;
+  const activeDir = baseName(snap.appPath);
+  const isActiveRepo = (r: LiveRepoInfo) => !!activeDir && baseName(r.relPath).toLowerCase() === activeDir.toLowerCase();
+  const activeRepo = liveRepos.find(isActiveRepo) ?? null;
+  const activeAppName = activeRepo?.id || activeDir || primaryId || "uygulama";
+  const activeTag = gh?.release?.tag || activeRepo?.latestTag || "";
+  // yerel kontrol: GitHub kartindaki (aktif repo, guncel) yoksa canli taramadaki
+  const activeGate = gateView(gate ?? activeRepo?.gate ?? null);
+  const notOnPrimary = !!primaryId && !!activeRepo && activeRepo.id !== primaryId;
+
+  // 4 departman canli seridi: rol sayisi, su an calisan, son 24 saatte calisan, en son is
+  const depts = useMemo(() => {
+    const now = Date.now();
+    return DEPTS.map((d) => {
+      const roles = snap.roles.filter((r) => deptOf(r) === d.id);
+      const working = roles.filter((r) => r.live?.state === "working");
+      const recent = roles.filter((r) => r.live?.lastRun && now - (Date.parse(r.live.lastRun) || 0) < 24 * 60 * 60_000);
+      const last = [...roles].filter((r) => r.live?.lastRun).sort((a, b) => (Date.parse(b.live!.lastRun!) || 0) - (Date.parse(a.live!.lastRun!) || 0))[0] ?? null;
+      const blocked = roles.filter((r) => r.live?.state === "blocked" || r.live?.state === "failed").length;
+      return { dept: d, total: roles.length, working, recent: recent.length, last, blocked };
+    });
+  }, [snap.roles]);
+
+  const makeActive = async (id: string) => {
+    setSwitching(id);
+    try {
+      await onSetApp(id);
+      await load(true);
+    } finally {
+      setSwitching(null);
+    }
+  };
 
   return (
     <div className="hub">
@@ -159,10 +227,49 @@ Kalan adım: ${gate.step}`}`;
         <button className={`hub-pill ${pending.length ? "warn" : "ok"}`} onClick={() => onTab("approvals")}>
           <ShieldCheck size={15} /> {pending.length ? `${pending.length} onay bekliyor` : "Bekleyen onay yok"}
         </button>
-        <button className={`hub-pill ${gateBad ? "bad" : "ok"}`} onClick={() => gh?.release && run(api.hub.openUrl(gh.release.url))} title={gateTitle}>
-          <GitBranch size={15} /> {gateText}
-          {gh?.release && <span className="muted"> · {gh.release.tag}</span>}
+        <button
+          className={`hub-pill hub-pill-repo ${activeGate.cls === "bad" ? "bad" : activeGate.cls === "warn" || notOnPrimary ? "warn" : "ok"}`}
+          onClick={() => (gh?.release ? run(api.hub.openUrl(gh.release.url)) : reposRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))}
+          title={`${gateTitle}${notOnPrimary ? `\nCanlı taramaya göre ana repo: ${primaryId}` : ""}`}
+        >
+          <GitBranch size={15} />
+          {activeRepo?.id === primaryId && primaryId ? <span className="hub-badge-ana">ANA</span> : null}
+          <b>{activeAppName}</b>
+          {activeTag && <span className="muted">{activeTag}</span>}
+          <span className={`hub-gate ${activeGate.cls}`} title={activeGate.title}>{activeGate.text}</span>
+          {notOnPrimary && <span className="hub-tag warn">ana: {primaryId}</span>}
         </button>
+        <button
+          className={`hub-pill ${highStale ? "bad" : staleItems.length ? "warn" : "ok"}`}
+          onClick={() => reposRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          title={staleItems.map((s) => `• ${s.message}`).join("\n") || "Güncellik uyarısı yok"}
+        >
+          <TriangleAlert size={15} /> {staleItems.length ? `${staleItems.length} güncellik uyarısı${highStale ? ` · ${highStale} kritik` : ""}` : "Her şey güncel"}
+        </button>
+      </section>
+
+      {/* --- 4 departman canli seridi */}
+      <section className="hub-depts" aria-label="Departmanlar">
+        {depts.map(({ dept, total, working, recent, last, blocked }) => (
+          <article key={dept.id} className={`hub-dept dept-${dept.id}${working.length ? " is-live" : ""}`}>
+            <header>
+              <i className="hub-dept-dot" />
+              <b>{dept.short}</b>
+              <span className="muted small">{total} rol</span>
+            </header>
+            <div className="hub-dept-stats">
+              <span className={working.length ? "live" : undefined}><b>{working.length}</b> çalışıyor</span>
+              <span><b>{recent}</b> son 24 saatte</span>
+              {blocked > 0 && <span className="bad"><b>{blocked}</b> takıldı</span>}
+            </div>
+            <div className="hub-dept-last muted small" title={last?.live?.did ?? ""}>
+              {working.length ? `Şu an: ${working.map((r) => r.ad ?? r.name).slice(0, 2).join(", ")}` : last ? `Son: ${last.ad ?? last.name} · ${ago(last.live?.lastRun)}` : "Henüz iş kaydı yok"}
+            </div>
+            <button className="btn small hub-dept-brief" onClick={() => onOpen(`${dept.title} · Departman Özeti`, deptBriefPath(dept.id as DeptId))}>
+              <Building2 size={12} /> Departman Özeti
+            </button>
+          </article>
+        ))}
       </section>
 
       <ManagerCard active={active} onAfterRun={() => void load()} onWatch={() => onTab("runs")} />
@@ -312,46 +419,58 @@ Kalan adım: ${gate.step}`}`;
         </section>
 
         {/* --- canli repolar & guncellik */}
-        <section className="hub-card hub-truth">
+        <section className="hub-card hub-truth" ref={reposRef}>
           <h3>
             <GitBranch size={16} /> Aktif Repolar &amp; Güncellik
             {highStale > 0 && <span className="hub-tag bad">{highStale} kritik</span>}
             <button className="btn small hub-more" onClick={() => onOpen("Canlı Sistem Özeti", "durum/ozet.md")}>Özet</button>
-            <button className="btn small" onClick={() => void refreshTruth()} disabled={truthBusy} title="0-token canlı tarama">
+            <button className="btn small" onClick={() => void refreshTruth()} disabled={truthBusy} title="Repoları ve kotaları şimdi tara (yapay zekâ kotası harcamaz)">
               {truthBusy ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />} Tara
             </button>
           </h3>
           {liveRepos.length ? (
-            <ul className="hub-list">
-              {liveRepos.slice(0, 8).map((r) => (
-                <li key={r.id}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "4px 6px" }}>
-                    <span className={`hub-tag ${truth?.canli?.primaryApp?.id === r.id ? "live" : r.dormant ? "warn" : "pc"}`}>
-                      {truth?.canli?.primaryApp?.id === r.id ? "ANA" : r.kind}
-                    </span>
-                    <b>{r.id}</b>
-                    {r.latestTag && <span className="muted small">{r.latestTag}</span>}
-                    {r.dirtyCount > 0 && <span className="hub-tag warn">{r.dirtyCount} kirli</span>}
-                    <span className="muted small" style={{ marginLeft: "auto" }}>
-                      {r.lastCommit ? `${r.lastCommit.hash} · ${when(r.lastCommit.date)}` : "—"}
-                    </span>
-                  </div>
-                </li>
-              ))}
+            <ul className="hub-repos">
+              {liveRepos.slice(0, 10).map((r) => {
+                const isPrimary = primaryId === r.id;
+                const isActive = isActiveRepo(r);
+                const g = r.kind === "app" ? gateView(r.id === activeRepo?.id && gate ? gate : r.gate) : null;
+                return (
+                  <li key={r.id} className={`hub-repo${isActive ? " is-active" : ""}`}>
+                    <div className="hub-repo-main">
+                      {isPrimary ? <span className="hub-badge-ana" title="Canlı taramaya göre ana uygulama">ANA</span> : <span className="hub-repo-kind">{KIND_TR[r.kind] ?? r.kind}</span>}
+                      <b className="hub-repo-name" title={r.label}>{r.id}</b>
+                      {r.latestTag && <span className="muted small">{r.latestTag}</span>}
+                      {g && <span className={`hub-gate ${g.cls}`} title={g.title}>{g.text}</span>}
+                      {r.dirtyCount > 0 && <span className="hub-tag warn" title="Kaydedilmemiş (commit edilmemiş) dosya sayısı">{r.dirtyCount} kaydedilmemiş</span>}
+                      {r.dormant && <span className="hub-tag">uykuda</span>}
+                    </div>
+                    <div className="hub-repo-side">
+                      <span className="muted small hub-repo-commit" title={r.lastCommit?.subject ?? ""}>
+                        {r.lastCommit ? `${r.lastCommit.hash} · ${when(r.lastCommit.date)}` : "—"}
+                      </span>
+                      {r.kind === "app" && (isActive ? (
+                        <span className="hub-tag live hub-repo-active">Aktif</span>
+                      ) : (
+                        <button className="btn small" disabled={!!switching} onClick={() => void makeActive(r.id)} title="Atölye'nin çalıştığı uygulama reposunu bununla değiştir">
+                          {switching === r.id ? <Loader2 size={12} className="spin" /> : null} Aktif Yap
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="muted small">Canlı tarama henüz çalıştırılmadı; "Tara" düğmesine bas.</p>
           )}
           {staleItems.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <div className="muted small" style={{ marginBottom: 4 }}><b>Güncellik uyarıları ({staleItems.length}):</b></div>
-              <ul className="hub-list">
-                {staleItems.slice(0, 5).map((s, idx) => (
+            <div className="hub-stale">
+              <div className="hub-stale-title">Güncellik uyarıları ({staleItems.length})</div>
+              <ul className="hub-stale-list">
+                {staleItems.slice(0, 6).map((s, idx) => (
                   <li key={`${s.kind}-${idx}`}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", fontSize: 12 }}>
-                      <span className={`hub-tag ${s.severity === "high" ? "bad" : s.severity === "medium" ? "warn" : "pc"}`}>{s.severity}</span>
-                      <span>{s.message}</span>
-                    </div>
+                    <span className={`hub-tag ${s.severity === "high" ? "bad" : s.severity === "medium" ? "warn" : "pc"}`}>{SEVERITY_TR[s.severity] ?? s.severity}</span>
+                    <span>{s.message}</span>
                   </li>
                 ))}
               </ul>
@@ -363,86 +482,113 @@ Kalan adım: ${gate.step}`}`;
         <section className="hub-card hub-usage">
           <h3>
             <Gauge size={16} /> Kullanım &amp; Kotalar
-            <span className="muted small" style={{ marginLeft: "auto" }}>{truth?.usage?.updatedAt ? when(truth.usage.updatedAt) : "—"}</span>
+            <span className="muted small hub-more">{truth?.usage?.updatedAt ? `taranan: ${when(truth.usage.updatedAt)}` : "—"}</span>
           </h3>
           {usageSvcs ? (
-            <ul className="hub-list">
-              {[
-                {
-                  key: "claudePro",
-                  editable: true,
-                  title: "Claude Pro",
-                  detail: `Sıfırlanma: ${when(usageSvcs.claudePro?.weeklyResetAt ?? null)} · Son 5s: ${usageSvcs.claudePro?.runsLast5h ?? 0} koşu`,
-                  pct: usageSvcs.claudePro?.manualRemainingPct,
-                },
-                {
-                  key: "antigravity",
-                  editable: true,
-                  title: "Antigravity (AI Pro)",
-                  detail: `${usageSvcs.antigravity?.sidecarCount ?? 0} otomasyon · Son: ${when(usageSvcs.antigravity?.lastRunAt ?? null)}`,
-                  pct: usageSvcs.antigravity?.manualRemainingPct,
-                },
-                {
-                  key: "eas",
-                  editable: false,
-                  title: "Expo EAS (Android)",
-                  detail: `Bu ay: ${usageSvcs.eas?.usedThisMonth ?? "?"}/${usageSvcs.eas?.softCap ?? 8} (limit ${usageSvcs.eas?.monthlyLimit ?? 15}) · Yenileme: ${String(usageSvcs.eas?.resetAt ?? "").slice(0, 10)}`,
-                  pct: null,
-                },
-                {
-                  key: "linkedin",
-                  editable: false,
-                  title: "LinkedIn API",
-                  detail: usageSvcs.linkedin?.daysRemaining != null ? `${usageSvcs.linkedin.daysRemaining} gün kaldı (${String(usageSvcs.linkedin.tokenExpiresAt ?? "").slice(0, 10)})` : "Bilinmiyor",
-                  pct: null,
-                },
-                {
-                  key: "colab",
-                  editable: true,
-                  title: "Colab / Drive / Flow",
-                  detail: usageSvcs.colab?.manualUpdatedAt ? `Güncellendi: ${when(usageSvcs.colab.manualUpdatedAt)}` : "Elle takip",
-                  pct: usageSvcs.colab?.manualRemainingPct,
-                },
-              ].map((item) => (
-                <li key={item.key}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "4px 6px", flexWrap: "wrap" }}>
-                    <b>{item.title}</b>
-                    {typeof item.pct === "number" && (
-                      <span className={`hub-tag ${item.pct <= 20 ? "bad" : item.pct <= 45 ? "warn" : "live"}`}>%{item.pct} kalan</span>
-                    )}
-                    <span className="muted small">{item.detail}</span>
-                    {item.editable && (
-                      editSvc === item.key ? (
-                        <span style={{ marginLeft: "auto", display: "flex", gap: 4, alignItems: "center" }}>
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            value={editPct}
-                            onChange={(e) => setEditPct(e.target.value)}
-                            placeholder="%"
-                            style={{ width: 52, padding: "2px 4px", fontSize: 12 }}
-                          />
-                          <button className="btn small primary" onClick={() => void saveUsagePct(item.key)}>Kaydet</button>
-                          <button className="btn small" onClick={() => setEditSvc(null)}>İptal</button>
-                        </span>
+            <ul className="hub-quotas">
+              {(() => {
+                const pctOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+                const eas = usageSvcs.eas ?? {};
+                const easUsed = pctOf(eas.usedThisMonth);
+                const easCap = Number(eas.softCap) || 8;
+                const easLeft = easUsed === null ? null : Math.max(0, Math.round(((easCap - easUsed) / easCap) * 100));
+                const li = usageSvcs.linkedin ?? {};
+                const liDays = pctOf(li.daysRemaining);
+                const liTone: "ok" | "warn" | "bad" = liDays === null ? "warn" : liDays <= 5 ? "bad" : liDays <= 14 ? "warn" : "ok";
+                const items: { key: string; editable: boolean; title: string; pct: number | null; badge?: { text: string; tone: "ok" | "warn" | "bad" }; reset: string; detail: string; meterTone?: "ok" | "warn" | "bad" }[] = [
+                  {
+                    key: "claudePro",
+                    editable: true,
+                    title: "Claude Pro",
+                    pct: pctOf(usageSvcs.claudePro?.manualRemainingPct),
+                    reset: `Haftalık sıfırlanma: ${when(usageSvcs.claudePro?.weeklyResetAt ?? null)}`,
+                    detail: `Son 5 saatte ${usageSvcs.claudePro?.runsLast5h ?? 0} çalışma${usageSvcs.claudePro?.lastLimitHit ? ` · son sınır: ${when(usageSvcs.claudePro.lastLimitHit)}` : ""}`,
+                  },
+                  {
+                    key: "antigravity",
+                    editable: true,
+                    title: "Antigravity (AI Pro)",
+                    pct: pctOf(usageSvcs.antigravity?.manualRemainingPct),
+                    reset: "Sıfırlanma: 5 saatlik + haftalık pencere (Gemini ve Claude ayrı)",
+                    detail: `${usageSvcs.antigravity?.sidecarCount ?? 0} otomasyon · son çalışma ${when(usageSvcs.antigravity?.lastRunAt ?? null)}`,
+                  },
+                  {
+                    key: "eas",
+                    editable: false,
+                    title: "Expo EAS (Android)",
+                    pct: easLeft,
+                    badge: easUsed === null ? undefined : { text: `${easUsed}/${easCap} build`, tone: easUsed >= easCap ? "bad" : easUsed >= easCap - 2 ? "warn" : "ok" },
+                    reset: `Yenileme: ${eas.resetAt ? when(eas.resetAt) : "—"}`,
+                    detail: easUsed === null ? `Bu ay kullanım bilinmiyor · hedef en fazla ${easCap} (limit ${eas.monthlyLimit ?? 15})` : `Bu ay ${easUsed} build · hedef en fazla ${easCap} (limit ${eas.monthlyLimit ?? 15})`,
+                  },
+                  {
+                    key: "linkedin",
+                    editable: false,
+                    title: "LinkedIn API",
+                    pct: liDays === null ? null : Math.round((Math.min(60, liDays) / 60) * 100),
+                    meterTone: liTone,
+                    badge: { text: liDays === null ? "bilinmiyor" : `${liDays} gün kaldı`, tone: liTone },
+                    reset: `Anahtar bitişi: ${li.tokenExpiresAt ? when(li.tokenExpiresAt) : "—"}`,
+                    detail: liDays !== null && liDays <= 14 ? "Yakında yenilenmeli (social-post-studio → anahtar yenile)" : "Paylaşım anahtarı geçerli",
+                  },
+                  {
+                    key: "colab",
+                    editable: true,
+                    title: "Colab / Drive / Flow",
+                    pct: pctOf(usageSvcs.colab?.manualRemainingPct),
+                    reset: "Sıfırlanma: Google'ın kendi penceresi",
+                    detail: usageSvcs.colab?.manualUpdatedAt ? `Elle güncellendi: ${when(usageSvcs.colab.manualUpdatedAt)}` : "Elle takip",
+                  },
+                ];
+                return items.map((item) => (
+                  <li key={item.key} className="hub-quota">
+                    <div className="hub-quota-head">
+                      <b>{item.title}</b>
+                      {item.badge ? (
+                        <span className={`hub-quota-badge ${item.badge.tone}`}>{item.badge.text}</span>
+                      ) : item.pct !== null ? (
+                        <span className={`hub-quota-badge ${remainTone(item.pct)}`}>%{item.pct} kalan</span>
                       ) : (
-                        <button
-                          className="btn small"
-                          style={{ marginLeft: "auto" }}
-                          onClick={() => { setEditSvc(item.key); setEditPct(typeof item.pct === "number" ? String(item.pct) : ""); }}
-                        >
-                          % Güncelle
-                        </button>
-                      )
-                    )}
-                  </div>
-                </li>
-              ))}
+                        <span className="hub-quota-badge none">% bilinmiyor</span>
+                      )}
+                      {item.editable && (
+                        editSvc === item.key ? (
+                          <span className="hub-pct-edit">
+                            <input
+                              className="hub-pct-input"
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={editPct}
+                              onChange={(e) => setEditPct(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") void saveUsagePct(item.key); if (e.key === "Escape") setEditSvc(null); }}
+                              placeholder="%"
+                              aria-label={`${item.title} kalan yüzde`}
+                              autoFocus
+                            />
+                            <button className="btn small primary" onClick={() => void saveUsagePct(item.key)}>Kaydet</button>
+                            <button className="btn small" onClick={() => setEditSvc(null)}>İptal</button>
+                          </span>
+                        ) : (
+                          <button className="btn small hub-pct-btn" onClick={() => { setEditSvc(item.key); setEditPct(item.pct !== null ? String(item.pct) : ""); }}>
+                            % Güncelle
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <Meter pct={item.pct} tone={item.meterTone ?? remainTone(item.pct)} label={item.title} />
+                    <div className="hub-quota-foot muted small">
+                      <span>{item.detail}</span>
+                      <span>{item.reset}</span>
+                    </div>
+                  </li>
+                ));
+              })()}
             </ul>
           ) : (
             <p className="muted small">Kota verisi yok; "Tara" düğmesine bas.</p>
           )}
+          {truth?.usage?.zeroSpendPolicy && <p className="muted small hub-quota-note">Sıfır harcama kuralı açık: ücretli kredi ve fazla kullanım kapalı.</p>}
         </section>
       </div>
 

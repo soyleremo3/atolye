@@ -14,6 +14,7 @@ import { renderMarkdown, type RenderEnv } from "../lib/markdown";
 import { toast, useStore } from "../store";
 import { AgentsOffice3D } from "./AgentsOffice3D";
 import { useManagerRun } from "../lib/managerRunState";
+import { DEPTS, deptBriefPath, deptOf, modelLabel, provider, type DeptId } from "../lib/departments";
 
 type TabId = "hub" | "office" | "approvals" | "board" | "reports" | "notes" | "runs";
 const TABS: { id: TabId; label: string; icon: ReactNode }[] = [
@@ -25,7 +26,6 @@ const TABS: { id: TabId; label: string; icon: ReactNode }[] = [
   { id: "notes", label: "Notlar", icon: <MessageSquarePlus size={15} /> },
   { id: "runs", label: "Çalıştır", icon: <Play size={15} /> },
 ];
-const TEAMS: Record<string, string> = { lead: "Yönetim", developer: "Developer", sales: "Satış", general: "Genel" };
 const STATE_LABEL: Record<string, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitti", failed: "Hata", blocked: "Takıldı" };
 const REFRESH_EVERY_MS = 20_000;
 
@@ -42,9 +42,6 @@ const ago = (iso: string | null | undefined) => {
   const h = Math.round(m / 60);
   return h < 48 ? `${h} sa önce` : `${Math.round(h / 24)} gün önce`;
 };
-const modelLabel = (m: string) =>
-  m.startsWith("claude-") ? `Claude ${m.slice(7).replace(/^./, (c) => c.toUpperCase())}` : m.startsWith("google-") ? `Google · ${m.slice(7).replace(/-/g, " ")}` : m === "none" ? "ajan değil" : m;
-const provider = (m: string) => (m.startsWith("claude-") ? "claude" : m.startsWith("google-") ? "google" : "none");
 
 async function act(p: Promise<string>, after: () => void) {
   try {
@@ -152,6 +149,18 @@ export function AgentsView({ active }: { active: boolean }) {
     void refresh();
   };
 
+  /** Merkez → "Aktif yap": yalniz canli.json'daki uygulama repolarindan biri (ana surec dogrular). */
+  const setApp = async (id: string) => {
+    try {
+      const next = await api.agents.setAppPath(id);
+      setCfg(next);
+      toast(`Aktif uygulama: ${id}`);
+      await refresh();
+    } catch (e) {
+      toast(String((e as Error).message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), "error");
+    }
+  };
+
   return (
     <div className="ag">
       <header className="ag-head">
@@ -182,7 +191,7 @@ export function AgentsView({ active }: { active: boolean }) {
       {snap && (
         <div className="ag-body">
           {tab === "hub" && (
-            <HubView snap={snap} active={active && tab === "hub"} onOpen={open} onDoc={(title, text) => setDoc({ title, text })} onTab={setTab} syncing={syncing} onSync={() => void sync()} />
+            <HubView snap={snap} active={active && tab === "hub"} onOpen={open} onDoc={(title, text) => setDoc({ title, text })} onTab={setTab} syncing={syncing} onSync={() => void sync()} onSetApp={setApp} />
           )}
           {tab === "office" && (
             <>
@@ -220,10 +229,14 @@ export function AgentsView({ active }: { active: boolean }) {
 
 // ------------------------------------------------------------------ Ofis
 function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: string, rel: string) => void; onRun: () => void }) {
-  const byTeam = useMemo(() => {
-    const m = new Map<string, AgentRole[]>();
-    for (const r of snap.roles) m.set(r.team, [...(m.get(r.team) ?? []), r]);
-    return [...m.entries()].sort(([a], [b]) => Object.keys(TEAMS).indexOf(a) - Object.keys(TEAMS).indexOf(b));
+  // v2: 4 departman (roster.json "department"; yoksa eski "team" alanindan tahmin)
+  const byDept = useMemo(() => {
+    const m = new Map<DeptId, AgentRole[]>();
+    for (const r of snap.roles) {
+      const d = deptOf(r);
+      m.set(d, [...(m.get(d) ?? []), r]);
+    }
+    return DEPTS.filter((d) => m.has(d.id)).map((d) => ({ dept: d, roles: m.get(d.id)! }));
   }, [snap.roles]);
   const counts = useMemo(() => {
     const c = { working: 0, blocked: 0, failed: 0, planned: 0 };
@@ -248,9 +261,16 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
         <button className="btn" onClick={() => onOpen("Genel defter", "defter/genel.md")}><FileText size={14} /> Genel defter</button>
         <button className="btn" onClick={() => onOpen("Yönetici durumu", "state.md")}><FileText size={14} /> Durum</button>
       </div>
-      {byTeam.map(([team, roles]) => (
-        <section key={team} className="ag-team">
-          <h3>{TEAMS[team] ?? team}</h3>
+      {byDept.map(({ dept, roles }) => (
+        <section key={dept.id} className={`ag-team ag-dept dept-${dept.id}`}>
+          <header className="ag-dept-head">
+            <i className="ag-dept-dot" />
+            <h3>{dept.title}</h3>
+            <span className="muted small">{roles.length} rol · {roles.filter((r) => r.live?.state === "working").length} çalışıyor</span>
+            <button className="btn small ag-dept-brief" title={`${deptBriefPath(dept.id)} dosyasını aç`} onClick={() => onOpen(`${dept.title} · Departman Özeti`, deptBriefPath(dept.id))}>
+              <FileText size={13} /> Departman Özeti
+            </button>
+          </header>
           <div className="ag-grid">
             {roles.map((r) => {
               const st = r.status === "planned" ? "planned" : r.live?.state ?? "idle";
@@ -263,7 +283,7 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
                       {st === "idle" || st === "planned" ? <Moon size={12} /> : st === "working" ? <Loader2 size={12} className="spin" /> : <CircleDot size={12} />}
                     </span>
                   </div>
-                  <div className="ag-model">{modelLabel(r.model)} · {r.zaman ?? r.schedule}</div>
+                  <div className="ag-model"><span className={`ag-model-badge pv-${provider(r.model)}`}>{modelLabel(r.model)}</span> {r.zaman ?? r.schedule}</div>
                   {r.status === "planned" ? (
                     <div className="ag-line muted">Planlı: henüz kurulmadı</div>
                   ) : (
@@ -483,7 +503,8 @@ function Runs({ snap, cfg, onChooseApp }: { snap: AgentsSnapshot; cfg: AgentsCon
   return (
     <div className="ag-list">
       <p className="ag-hint">Acil işte bir ajanı şimdi bu PC'de çalıştırır (Claude Pro kotanı kullanır, internet gerekir). Aynı anda tek ajan çalışır; işler sırayla.</p>
-      {!cfg?.appPath && <div className="ag-error"><CircleAlert size={14} /> Uygulama reposu seçilmedi. <button className="btn" onClick={onChooseApp}>version6 klasörünü seç</button></div>}
+      {!cfg?.appPath && <div className="ag-error"><CircleAlert size={14} /> Uygulama reposu seçilmedi. <button className="btn" onClick={onChooseApp}>Aktif uygulama klasörünü seç (örn. version7)</button></div>}
+      {cfg?.appPath && <p className="ag-hint">Uygulama reposu: <b>{cfg.appPath.split(/[\\/]/).filter(Boolean).pop()}</b> · değiştirmek için Merkez → Aktif Repolar → <b>Aktif Yap</b>.</p>}
       <div className="ag-new">
         <div className="ag-new-row">
           <select className="text-input" value={role} onChange={(e) => setRole(e.target.value)}>

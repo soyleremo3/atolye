@@ -133,18 +133,18 @@ export function NotifyCard({ active }: { active: boolean }) {
         </button>
       </h3>
 
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
+      <div className="hub-notify-tags">
         <span className={`hub-tag ${st?.desktopEnabled ? "live" : "pc"}`}>Windows: {st?.desktopEnabled ? "açık" : "kapalı"}</span>
         <span className={`hub-tag ${tgReady ? "live" : "warn"}`}>Telegram: {tgReady ? "hazır" : "kurulum bekliyor"}</span>
         <span className={`hub-tag ${mailReady ? "live" : "warn"}`}>Gmail: {mailReady ? "hazır" : "kurulum bekliyor"}</span>
         <span className={`hub-tag ${st?.githubIssueEnabled ? "live" : "pc"}`}>GitHub Issue: {st?.githubIssueEnabled ? "açık" : "kapalı"}</span>
-        <button className="btn small" style={{ marginLeft: "auto" }} onClick={() => void runTest("desktop")} disabled={busy}>
+        <button className="btn small hub-notify-test" onClick={() => void runTest("desktop")} disabled={busy}>
           Windows Test
         </button>
       </div>
 
       {st && st.lastErrors.length > 0 && (
-        <div className="ag-error" style={{ marginBottom: 6 }}>
+        <div className="ag-error hub-notify-error">
           <TriangleAlert size={14} /> Son dağıtımda {st.lastErrors.length} hata:{" "}
           {st.lastErrors.slice(0, 2).map((e) => `[${e.channel}] ${e.error}`).join(" · ")}
         </div>
@@ -158,7 +158,7 @@ export function NotifyCard({ active }: { active: boolean }) {
       )}
 
       {open && (
-        <div style={{ display: "grid", gap: 8, marginTop: 8, fontSize: 12 }}>
+        <div className="hub-notify-form">
           <label className="hub-check">
             <input type="checkbox" checked={desktopEnabled} onChange={(e) => setDesktopEnabled(e.target.checked)} />
             Windows masaüstü bildirimleri (tıklayınca Atölye açılır)
@@ -168,72 +168,72 @@ export function NotifyCard({ active }: { active: boolean }) {
             Haftalık raporu yerel GitHub CLI (`gh`) ile Issue olarak aç
           </label>
 
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+          <div className="hub-notify-sec">
             <label className="hub-check">
               <input type="checkbox" checked={telegramEnabled} onChange={(e) => setTelegramEnabled(e.target.checked)} />
               <b>Telegram Bot</b> (günlük kısa özet, onaylar, kritik uyarılar)
             </label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+            <div className="hub-notify-fields">
               <input
                 type="password"
                 value={telegramToken}
                 onChange={(e) => setTelegramToken(e.target.value)}
                 placeholder={st?.hasTelegramToken ? "Token kayıtlı (değiştirmek için yaz)" : "Bot Token (@BotFather)"}
-                style={{ flex: 1, minWidth: 180, padding: "4px 6px" }}
+                className="hub-input grow"
               />
               <input
                 type="text"
                 value={telegramChatId}
                 onChange={(e) => setTelegramChatId(e.target.value)}
                 placeholder="Chat ID (örn. 123456789)"
-                style={{ width: 150, padding: "4px 6px" }}
+                className="hub-input chat"
               />
               <button className="btn small" onClick={() => void runTest("telegram")} disabled={busy}>
                 <Send size={11} /> Telegram Test
               </button>
             </div>
-            <div className="muted small" style={{ marginTop: 2 }}>
+            <div className="muted small hub-notify-help">
               Kurulum: Telegram&apos;da <code>@BotFather</code> → <code>/newbot</code> ile token al; yeni botuna bir mesaj atıp Chat ID&apos;ni gir.
             </div>
           </div>
 
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+          <div className="hub-notify-sec">
             <label className="hub-check">
               <input type="checkbox" checked={emailEnabled} onChange={(e) => setEmailEnabled(e.target.checked)} />
               <b>Gmail Arşiv</b> (haftalık &amp; aylık kapsamlı raporlar)
             </label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+            <div className="hub-notify-fields">
               <input
                 type="email"
                 value={gmailUser}
                 onChange={(e) => setGmailUser(e.target.value)}
                 placeholder="Gmail adresin"
-                style={{ flex: 1, minWidth: 160, padding: "4px 6px" }}
+                className="hub-input grow"
               />
               <input
                 type="email"
                 value={gmailTo}
                 onChange={(e) => setGmailTo(e.target.value)}
                 placeholder="Alıcı (boş = aynı adres)"
-                style={{ flex: 1, minWidth: 150, padding: "4px 6px" }}
+                className="hub-input grow"
               />
               <input
                 type="password"
                 value={gmailAppPassword}
                 onChange={(e) => setGmailAppPassword(e.target.value)}
                 placeholder={st?.hasGmailPassword ? "Şifre kayıtlı (değiştirmek için yaz)" : "16 haneli Uygulama Şifresi"}
-                style={{ flex: 1, minWidth: 170, padding: "4px 6px" }}
+                className="hub-input grow"
               />
               <button className="btn small" onClick={() => void runTest("email")} disabled={busy}>
                 <Mail size={11} /> Gmail Test
               </button>
             </div>
-            <div className="muted small" style={{ marginTop: 2 }}>
+            <div className="muted small hub-notify-help">
               Kurulum: Google Hesabı → Güvenlik → 2 Adımlı Doğrulama → Uygulama Şifreleri (16 haneli kod; Windows DPAPI ile şifreli saklanır).
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+          <div className="hub-notify-actions">
             <button className="btn small primary" onClick={() => void save()} disabled={busy}>
               Kaydet
             </button>
