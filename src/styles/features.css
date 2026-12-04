@@ -98,7 +98,8 @@
 /* ---------------------------------------------------------------- Merkez */
 .hub { padding: 14px 18px 24px; overflow-y: auto; height: 100%; display: flex; flex-direction: column; gap: 14px; }
 .hub-strip { display: flex; flex-wrap: wrap; gap: 8px; }
-.hub-pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.hub-pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-2); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease; }
+button.hub-pill:hover { background: var(--bg-hover); }
 .hub-pill.ok { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
 .hub-pill.ok svg { color: var(--success); }
 .hub-pill.live { border-color: var(--accent); }
@@ -141,7 +142,7 @@
 .hub .link { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
 
 /* Merkez → Yonetici tusu */
-.hub-manager { margin-bottom: 14px; }
+.hub-manager { margin-bottom: 0; }
 .hub-manager.is-running { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .hub-manager-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .hub-manager-text { flex: 1; min-width: 240px; }
@@ -160,7 +161,7 @@
 .hub-bridge { margin-top: 6px; line-height: 1.6; }
 
 /* Merkez → Gun ozeti */
-.hub-day { margin-bottom: 14px; }
+.hub-day { margin-bottom: 0; }
 .hub-day-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hub-day-head h3 { margin: 0; }
 .hub-day-nav { display: flex; align-items: center; gap: 6px; }

@@ -1,13 +1,13 @@
 /**
- * Ajan ofisi ekrani: ortada 3B kopek ofisi; solda ozet karti, sagda onaylar ve canli akis, ustte calisan sayisi.
- * Tum veriler ajan reposundan (durum.json, onaylar, git gunlugu) ve "Hemen calistir" olaylarindan gelir.
+ * Ajan ofisi ekrani v3: ortada 3B kopek ofisi (Gece/Gunduz Studyosu); solda ozet karti, sagda onaylar ve canli akis,
+ * altta 4 departman hizli kamera odak cubugu. Tum veriler ajan reposundan ve "Hemen calistir" olaylarindan gelir.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, CircleAlert, FileText, Info, Maximize2, PanelRightClose, PanelRightOpen, Play, Tags, X, ZoomIn } from "lucide-react";
+import { Building2, CircleAlert, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, X, ZoomIn } from "lucide-react";
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
-import { DogOffice, type OfficeAgent, type OfficeState } from "../lib/dogOffice";
-import { toast } from "../store";
-import { deptBriefPath, deptInfo, deptOf, provider } from "../lib/departments";
+import { DogOffice, type OfficeAgent, type OfficeState, type OfficeTheme } from "../lib/dogOffice";
+import { toast, useStore } from "../store";
+import { DEPTS, deptBriefPath, deptInfo, deptOf, provider, type DeptId } from "../lib/departments";
 
 type Props = {
   snap: AgentsSnapshot;
@@ -18,6 +18,8 @@ type Props = {
   onChanged: () => void;
   ago: (iso: string | null | undefined) => string;
   modelLabel: (m: string) => string;
+  /** Merkez'deki departman kartindan "Ofiste Gor" ile gelindiyse kamera oraya odaklanir. */
+  focusDeptReq?: { id: DeptId; nonce: number } | null;
 };
 
 /** Gizli ofisin 3B sahnesi bu sureden sonra kapatilir (bellek geri gelir). */
@@ -25,16 +27,29 @@ const RELEASE_AFTER_MS = 30_000;
 const STATE_TR: Record<OfficeState, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitirdi", failed: "Hata", blocked: "Takıldı", planned: "Planlı" };
 const short = (s: string) => s.replace(/\s*\(.*\)\s*$/, "").split(/\s+/).slice(0, 3).join(" ");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
 
 function greeting(d = new Date()) {
   const h = d.getHours();
   return h < 6 ? "İyi geceler." : h < 12 ? "Günaydın." : h < 18 ? "İyi günler." : "İyi akşamlar.";
 }
 
-export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onChanged, ago, modelLabel }: Props) {
+/** v2 ("**Özet:**") ve v1 ("**Ne isteniyor:**") onay metinlerinden tek satirlik ozeti cikarir. */
+function approvalSummary(body: string): string {
+  const m = body.match(/\*\*(?:Özet|Ne isteniyor):\*\*\s*(.+)/);
+  if (m?.[1]) return m[1].trim();
+  const fallback = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith("#") && !l.startsWith("---") && !l.startsWith("|"));
+  return fallback ? fallback.replace(/\*\*/g, "").trim() : "";
+}
+
+export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onChanged, ago, modelLabel, focusDeptReq }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const office = useRef<DogOffice | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [focusedDept, setFocusedDept] = useState<DeptId | null>(null);
   const [running, setRunning] = useState<{ role: string; tool: string } | null>(null);
   const [feed, setFeed] = useState<{ at: number; who: string; text: string; tone?: "ok" | "bad" }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +63,28 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   const showHello = helloOpen ?? !compact;
   const showSide = sideOpen ?? width > 1050;
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Atolye temasina otomatik uyum + istege bagli Gece/Gunduz Studyosu gecisi
+  const appDark = useStore((s) => s.settings?.theme === "dark" || (s.settings?.theme !== "light" && s.systemDark));
+  const [studioOverride, setStudioOverride] = useState<OfficeTheme | null>(() => {
+    try {
+      const v = localStorage.getItem("atolye.office.studio");
+      return v === "dark" || v === "light" ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const studioTheme: OfficeTheme = studioOverride ?? (appDark ? "dark" : "light");
+  const toggleStudio = () => {
+    const next: OfficeTheme = studioTheme === "dark" ? "light" : "dark";
+    setStudioOverride(next);
+    try {
+      localStorage.setItem("atolye.office.studio", next);
+    } catch {
+      /* yok sayilir */
+    }
+  };
+
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -57,7 +94,9 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   }, []);
   const cb = useRef({ onApprovals });
   cb.current = { onApprovals };
-  const roleName = (id: string) => snap.roles.find((r) => r.id === id)?.ad ?? id;
+
+  const roleMap = useMemo(() => new Map(snap.roles.map((r) => [r.id, r])), [snap.roles]);
+  const roleName = (id: string) => roleMap.get(id)?.ad ?? roleMap.get(id)?.name ?? id;
 
   // "Hemen calistir" olaylari: calisan kopek + canli akis
   useEffect(() => {
@@ -128,7 +167,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     [snap.roles, running, ago],
   );
 
-  // Ofis 30 sn gizli kalirsa 3B sahne kapatilir (ekran karti bellegi ~0,5 GB geri gelir); donunce yeniden kurulur.
+  // Ofis 30 sn gizli kalirsa 3B sahne kapatilir (ekran karti bellegi geri gelir); donunce yeniden kurulur.
   const [alive, setAlive] = useState(active);
   useEffect(() => {
     if (active) {
@@ -139,10 +178,14 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     return () => window.clearTimeout(t);
   }, [active]);
 
+  const initialThemeRef = useRef(studioTheme);
+  initialThemeRef.current = studioTheme;
+
   useEffect(() => {
     if (!alive || !host.current) return;
     try {
       office.current = new DogOffice(host.current, {
+        theme: initialThemeRef.current,
         onSelect: (hit) => {
           if (hit?.kind === "approvals") cb.current.onApprovals();
           else setSelected(hit?.kind === "agent" ? hit.id : null);
@@ -160,17 +203,43 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
 
   const pending = snap.approvals.pending.filter((a) => !hidden.includes(a.name));
   useEffect(() => office.current?.setAgents(agents, snap.approvals.pending.length), [agents, snap.approvals.pending.length, alive]);
+  useEffect(() => office.current?.setTheme(studioTheme), [studioTheme, alive]);
   useEffect(() => office.current?.setActive(active), [active, alive]);
   useEffect(() => office.current?.select(selected), [selected, alive]);
   useEffect(() => office.current?.setInsets(showHello ? 296 : 16, showSide ? (compact ? 280 : 326) : 16), [showHello, showSide, compact, alive]);
   useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive]);
+
+  // Merkez'den "Ofiste Gor" istegi geldiginde kamerayi ilgili departmana odaklar
+  useEffect(() => {
+    if (!focusDeptReq || !alive) return;
+    setFocusedDept(focusDeptReq.id);
+    const t = window.setTimeout(() => office.current?.focusDepartment(focusDeptReq.id), 120);
+    return () => window.clearTimeout(t);
+  }, [focusDeptReq, alive]);
+
+  const focusDept = (id: DeptId | null) => {
+    const next = id && focusedDept === id ? null : id;
+    setFocusedDept(next);
+    office.current?.focusDepartment(next);
+  };
 
   const counts = useMemo(() => {
     const c = { working: 0, idle: 0, planned: 0, done: 0, blocked: 0 };
     for (const a of agents) if (a.state in c) c[a.state as keyof typeof c]++;
     return c;
   }, [agents]);
-  const lastCloud = snap.roles.find((r) => r.id === "manager")?.live;
+
+  const deptStats = useMemo(
+    () =>
+      DEPTS.map((d) => {
+        const list = agents.filter((a) => a.department === d.id);
+        return { dept: d, total: list.length, working: list.filter((a) => a.state === "working").length };
+      }).filter((x) => x.total > 0),
+    [agents],
+  );
+
+  const lastCloud = roleMap.get("manager")?.live;
+  const activeAppName = baseName(snap.appPath);
 
   const decide = async (name: string) => {
     setBusy(name);
@@ -184,25 +253,32 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     }
   };
 
-  const role: AgentRole | null = snap.roles.find((r) => r.id === selected) ?? null;
+  const role: AgentRole | null = selected ? (roleMap.get(selected) ?? null) : null;
   const roleState = agents.find((a) => a.id === selected)?.state ?? "idle";
   const roleDept = role ? deptInfo(deptOf(role)) : null;
+  const focusedInfo = focusedDept ? deptInfo(focusedDept) : null;
   const commits = snap.commits.slice(0, 8);
 
   return (
-    <div className={`office${compact ? " compact" : ""}`} ref={rootRef}>
+    <div className={`office studio-${studioTheme}${compact ? " compact" : ""}`} ref={rootRef}>
       <div ref={host} className="office-stage" />
       {error && <div className="ag-error office-error"><CircleAlert size={14} /> {error}</div>}
 
       <div className="office-tools">
+        <button className="office-tool glass" title={studioTheme === "dark" ? "Gündüz Stüdyosu (açık)" : "Gece Stüdyosu (koyu)"} onClick={toggleStudio}>
+          {studioTheme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
         <button className={`office-tool glass${showHello ? " on" : ""}`} title="Özet" onClick={() => setHelloOpen(!showHello)}><Info size={15} /></button>
-        <button className="office-tool glass" title="Tüm ofisi göster" onClick={() => office.current?.focus(null)}><Maximize2 size={15} /></button>
+        <button className="office-tool glass" title="Tüm ofisi göster" onClick={() => { setFocusedDept(null); office.current?.focus(null); }}><Maximize2 size={15} /></button>
         <button className={`office-tool glass${allLabels ? " on" : ""}`} title={allLabels ? "Uyuyanların etiketlerini gizle" : "Tüm etiketleri göster"} onClick={() => setAllLabels(!allLabels)}><Tags size={15} /></button>
         <button className={`office-tool glass${showSide ? " on" : ""}`} title="Onaylar ve akış paneli" onClick={() => setSideOpen(!showSide)}>{showSide ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}</button>
       </div>
 
       {showHello && <section className="office-hello glass">
-        <small>{new Date().toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" })}</small>
+        <div className="office-hello-top">
+          <small>{new Date().toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" })}</small>
+          {activeAppName && <span className="office-repo-pill" title="Aktif uygulama reposu"><GitBranch size={11} /> {activeAppName}</span>}
+        </div>
         <h2>{greeting()}</h2>
         <p>
           Ofiste <b>{counts.working} ajan</b> çalışıyor, <b>{counts.idle} ajan</b> hazır bekliyor
@@ -214,28 +290,57 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
 
       <div className="office-pill glass"><i className={`dot${counts.working ? " live" : ""}`} /> {counts.working} ajan çalışıyor</div>
 
+      {/* 4 departman hizli kamera odak cubugu */}
+      <nav className="office-dock glass" aria-label="Departman odağı">
+        <button className={`office-dock-btn${focusedDept === null ? " on" : ""}`} onClick={() => focusDept(null)}>Tümü</button>
+        {deptStats.map(({ dept, total, working }) => (
+          <button
+            key={dept.id}
+            className={`office-dock-btn dept-${dept.id}${focusedDept === dept.id ? " on" : ""}`}
+            title={`${dept.title} (${total} rol) — kamerayı odaklar`}
+            onClick={() => focusDept(dept.id)}
+          >
+            <i className="office-dock-dot" />
+            <span>{dept.short}</span>
+            {working > 0 && <b className="office-dock-live">{working}</b>}
+          </button>
+        ))}
+        {focusedInfo && (
+          <button
+            className="office-dock-btn office-dock-brief"
+            title={`${deptBriefPath(focusedInfo.id)} dosyasını aç`}
+            onClick={() => onOpen(`${focusedInfo.title} · Departman Özeti`, deptBriefPath(focusedInfo.id))}
+          >
+            <Building2 size={12} /> Özet
+          </button>
+        )}
+      </nav>
+
       {showSide && <aside className="office-side">
         <section className="glass office-box">
           <header><b>Yönetici soruyor</b>{pending.length > 0 && <span className="muted">{pending.length} onay bekliyor</span>}</header>
           {pending.length === 0 && <p className="muted small">Şu an sana sorulacak önemli bir iş yok.</p>}
-          {pending.slice(0, 3).map((a) => (
-            <article key={a.name} className="office-ask">
-              <small className="muted">{roleName(a.fm.from ?? "")} · {ago(a.fm.created)}</small>
-              <b>{a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name}</b>
-              <p>{clip((a.body.match(/\*\*Ne isteniyor:\*\*\s*(.+)/)?.[1] ?? "").trim(), 120)}</p>
-              <div className="office-ask-actions">
-                <button className="btn dark" disabled={busy === a.name} onClick={() => void decide(a.name)}>Onayla</button>
-                <button className="btn" onClick={() => setHidden([...hidden, a.name])}>Sonra</button>
-                <button className="link-btn" onClick={onApprovals}>Ayrıntı</button>
-              </div>
-            </article>
-          ))}
+          {pending.slice(0, 3).map((a) => {
+            const summary = approvalSummary(a.body);
+            return (
+              <article key={a.name} className="office-ask">
+                <small className="muted">{roleName(a.fm.from ?? "")} · {ago(a.fm.created)}</small>
+                <b>{a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name}</b>
+                {summary && <p>{clip(summary, 120)}</p>}
+                <div className="office-ask-actions">
+                  <button className="btn dark" disabled={busy === a.name} onClick={() => void decide(a.name)}>Onayla</button>
+                  <button className="btn" onClick={() => setHidden([...hidden, a.name])}>Sonra</button>
+                  <button className="link-btn" onClick={onApprovals}>Ayrıntı</button>
+                </div>
+              </article>
+            );
+          })}
         </section>
         <section className="glass office-box office-feed">
           <header><b>Az önce olanlar</b>{running && <span className="live-tag"><i className="dot live" /> Canlı</span>}</header>
           {feed.map((f, i) => (
             <div key={`f${i}`} className={`office-feed-row${f.tone ? ` ${f.tone}` : ""}`}>
-              <span className={`avatar pv-${provider(snap.roles.find((r) => r.id === f.who)?.model ?? "")}`} />
+              <span className={`avatar pv-${provider(roleMap.get(f.who)?.model ?? "")}`} />
               <div><b>{roleName(f.who)}</b> {f.text}<small className="muted"> · {new Date(f.at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</small></div>
             </div>
           ))}

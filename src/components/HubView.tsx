@@ -69,13 +69,15 @@ type Props = {
   onOpen: (title: string, rel: string) => void;
   onDoc: (title: string, text: string) => void;
   onTab: (tab: "approvals" | "reports" | "office" | "board" | "runs") => void;
+  /** Departman kartindan dogrudan 3B Ofis'te o departmana odaklanmak icin. */
+  onOpenDept?: (id: DeptId) => void;
   syncing: boolean;
   onSync: () => void;
   /** "Aktif Yap": uygulama reposunu degistirir (canli.json'daki kimlikle). */
   onSetApp: (id: string) => Promise<void>;
 };
 
-export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync, onSetApp }: Props) {
+export function HubView({ snap, active, onOpen, onDoc, onTab, onOpenDept, syncing, onSync, onSetApp }: Props) {
   const [robots, setRobots] = useState<RobotView[]>([]);
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [gh, setGh] = useState<GhInfo | null>(null);
@@ -136,17 +138,21 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync, o
     }
   };
 
+  // Ilk acilista ve aktif uygulama reposu degisince yukle (20 sn'lik snap dongusuyle gereksiz 6 IPC tetikleme)
   useEffect(() => {
     void load();
-  }, [load, snap]);
-  useEffect(() => api.hub.onSynced((s) => setStatus(s)), []);
-  // ekran acikken saatler ve "x dk once" yazilari tazelensin
+  }, [load, snap.appPath]);
+  useEffect(() => api.hub.onSynced((s) => {
+    setStatus(s);
+    void load();
+  }), [load]);
+  // ekran acikken saatler ve canli robot durumu tazelensin
+  const hasLiveJob = robots.some((r) => r.live?.state === "running") || (!!bridge?.request && bridge.result?.id !== bridge.request.id);
   useEffect(() => {
     if (!active) return;
-    const busy = robots.some((r) => r.live?.state === "running") || (!!bridge?.request && bridge.result?.id !== bridge.request.id);
-    const t = window.setInterval(() => void load(), busy ? 15_000 : 60_000);
+    const t = window.setInterval(() => void load(), hasLiveJob ? 15_000 : 60_000);
     return () => window.clearInterval(t);
-  }, [active, load, robots, bridge]);
+  }, [active, load, hasLiveJob]);
 
   const run = (p: Promise<unknown>) => void p.catch((e) => toast(errText(e), "error"));
   // Antigravity "simdi": Atolye yalniz istek birakir, Antigravity'nin kendi zamanlayicisi en gec 1 dk icinde baslatir
@@ -265,9 +271,16 @@ Kalan adım: ${gate.step}`}`;
             <div className="hub-dept-last muted small" title={last?.live?.did ?? ""}>
               {working.length ? `Şu an: ${working.map((r) => r.ad ?? r.name).slice(0, 2).join(", ")}` : last ? `Son: ${last.ad ?? last.name} · ${ago(last.live?.lastRun)}` : "Henüz iş kaydı yok"}
             </div>
-            <button className="btn small hub-dept-brief" onClick={() => onOpen(`${dept.title} · Departman Özeti`, deptBriefPath(dept.id as DeptId))}>
-              <Building2 size={12} /> Departman Özeti
-            </button>
+            <div className="hub-dept-actions">
+              <button className="btn small hub-dept-brief" onClick={() => onOpen(`${dept.title} · Departman Özeti`, deptBriefPath(dept.id as DeptId))}>
+                <Building2 size={12} /> Özet
+              </button>
+              {onOpenDept && (
+                <button className="btn small hub-dept-go" title={`${dept.short} departmanını 3B Ofis'te göster`} onClick={() => onOpenDept(dept.id as DeptId)}>
+                  <Bot size={12} /> Ofiste Gör
+                </button>
+              )}
+            </div>
           </article>
         ))}
       </section>

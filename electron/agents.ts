@@ -15,6 +15,15 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.md$/;
 const ROLE = /^[a-z][a-z0-9-]{0,40}$/;
 const MAX_FILE = 256 * 1024;
 
+/** Yol siniri: candidate, base klasorunun icinde (ya da kendisi) mi? Windows'ta harf buyuklugu goz ardi edilir. */
+export function isInsideDir(base: string, candidate: string): boolean {
+  const b = path.resolve(base);
+  const c = path.resolve(candidate);
+  const norm = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const rel = path.relative(norm(b), norm(c));
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 export function guessPaths(home: string): AgentsConfig {
   const base = path.join(home, "Desktop", "Basketball APP");
   const repo = path.join(base, "basketball-agents");
@@ -24,7 +33,7 @@ export function guessPaths(home: string): AgentsConfig {
       const canli = JSON.parse(readFileSync(path.join(repo, "durum", "canli.json"), "utf8")) as { primaryApp?: { relPath?: string } };
       if (canli?.primaryApp?.relPath) {
         const resolved = path.resolve(repo, canli.primaryApp.relPath);
-        if (existsSync(resolved)) app = resolved;
+        if (isInsideDir(path.dirname(path.resolve(repo)), resolved) && existsSync(path.join(resolved, ".git"))) app = resolved;
       }
     } catch { /* fallback below */ }
   }
@@ -41,12 +50,13 @@ export type AppRepo = { id: string; label: string; path: string; tag: string; do
 const REPO_ID = /^[a-z0-9][a-z0-9._-]{0,60}$/;
 
 /**
- * canli.json'daki uygulama repolari. Yol yalniz ajan reposuna gore cozulur; canli.json'u bozan biri
- * keyfi bir klasoru isaret etse bile git deposu olmayan ya da var olmayan yollar alinmaz.
+ * canli.json'daki uygulama repolari. Yol yalniz ajan reposunun ust klasoru (calisma alani) icinde cozulur;
+ * canli.json'u bozan biri calisma alani disina tasan ya da git deposu olmayan bir yol yazsa bile reddedilir.
  */
 export function appRepos(repoRoot: string): AppRepo[] {
   if (!repoRoot) return [];
   try {
+    const workspaceRoot = path.dirname(path.resolve(repoRoot));
     const canli = JSON.parse(readFileSync(path.join(repoRoot, "durum", "canli.json"), "utf8")) as {
       repos?: { id?: unknown; label?: unknown; kind?: unknown; relPath?: unknown; isGit?: unknown; latestTag?: unknown; dormant?: unknown }[];
     };
@@ -54,6 +64,7 @@ export function appRepos(repoRoot: string): AppRepo[] {
     for (const r of Array.isArray(canli?.repos) ? canli.repos : []) {
       if (r?.kind !== "app" || r.isGit !== true || typeof r.id !== "string" || !REPO_ID.test(r.id) || typeof r.relPath !== "string") continue;
       const abs = path.resolve(repoRoot, r.relPath);
+      if (!isInsideDir(workspaceRoot, abs) || abs === workspaceRoot) continue;
       if (!existsSync(path.join(abs, ".git"))) continue;
       out.push({ id: r.id, label: typeof r.label === "string" ? r.label : r.id, path: abs, tag: typeof r.latestTag === "string" ? r.latestTag : "", dormant: r.dormant === true });
     }
@@ -272,8 +283,9 @@ export async function snapshot(cfg: AgentsConfig) {
 export async function readDoc(cfg: AgentsConfig, rel: string): Promise<string> {
   const root = requireRepo(cfg);
   const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter)\.md|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
-  if (!ok || rel.includes("..")) throw new Error("Bu dosya okunamaz");
-  return readText(path.join(root, rel));
+  const abs = path.resolve(root, rel);
+  if (!ok || rel.includes("..") || !isInsideDir(root, abs)) throw new Error("Bu dosya okunamaz");
+  return readText(abs);
 }
 
 // Ayni repoda iki git islemi ayni anda calismasin (arka plan esitlemesi + onay/gorev yazimi)

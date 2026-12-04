@@ -86,6 +86,12 @@ export function AgentsView({ active }: { active: boolean }) {
       return "3d";
     }
   });
+  const [focusDeptReq, setFocusDeptReq] = useState<{ id: DeptId; nonce: number } | null>(null);
+  const openDeptInOffice = (id: DeptId) => {
+    pickView("3d");
+    setTab("office");
+    setFocusDeptReq({ id, nonce: Date.now() });
+  };
   const pickView = (v: "3d" | "cards") => {
     setOfficeView(v);
     try {
@@ -191,7 +197,7 @@ export function AgentsView({ active }: { active: boolean }) {
       {snap && (
         <div className="ag-body">
           {tab === "hub" && (
-            <HubView snap={snap} active={active && tab === "hub"} onOpen={open} onDoc={(title, text) => setDoc({ title, text })} onTab={setTab} syncing={syncing} onSync={() => void sync()} onSetApp={setApp} />
+            <HubView snap={snap} active={active && tab === "hub"} onOpen={open} onDoc={(title, text) => setDoc({ title, text })} onTab={setTab} onOpenDept={openDeptInOffice} syncing={syncing} onSync={() => void sync()} onSetApp={setApp} />
           )}
           {tab === "office" && (
             <>
@@ -201,7 +207,7 @@ export function AgentsView({ active }: { active: boolean }) {
               </div>
               {officeView === "3d" ? (
                 <AgentsOffice3D snap={snap} active={active && tab === "office"} onChanged={refresh}
-                  onOpen={open} onRun={() => setTab("runs")} onApprovals={() => setTab("approvals")} ago={ago} modelLabel={modelLabel} />
+                  onOpen={open} onRun={() => setTab("runs")} onApprovals={() => setTab("approvals")} ago={ago} modelLabel={modelLabel} focusDeptReq={focusDeptReq} />
               ) : (
                 <Office snap={snap} onOpen={open} onRun={() => setTab("runs")} />
               )}
@@ -412,7 +418,7 @@ function Reports({ snap, onOpen, onDoc }: { snap: AgentsSnapshot; onOpen: (t: st
   }, []);
   useEffect(() => {
     load();
-  }, [load, snap]);
+  }, [load, snap.appPath, snap.reports.length]);
   useEffect(() => api.hub.onSynced(() => load()), [load]);
   const shown = items.filter((r) => filter === "all" || r.origin === filter);
   const day = (iso: string) => (iso ? new Date(iso).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
