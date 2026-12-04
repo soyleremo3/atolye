@@ -14,8 +14,11 @@ import { isRunning, listMd, postsCommits, readJson, requireRepo, run, withGitLoc
 import { robotRuns, type AgyRun } from "./antigravity";
 
 // ---------------------------------------------------------------- otomatik esitleme
-/** Antigravity'nin ve yerel truth-sync'in yazdigi, Atolye'nin kaydettigi yollar (baska hicbir dosyaya dokunulmaz). */
-const SAFE = /^(board\/(inbox|doing|done|results)\/[^/]+\.md|roller\/[a-z0-9-]+\/(durum\.json|defter\.md)|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|durum\/(canli\.json|usage\.json|ozet\.md)|departmanlar\/[a-z0-9-]+\/ozet\.md)$/;
+/** Antigravity rolleri ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz). */
+const AGY_ROLES = "ads|audience|budget|marketing|news|sponsor|store|tech";
+const SAFE = new RegExp(
+  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|raporlar\\/(gunluk|haftalik|aylik)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
+);
 
 export type RepoSync = { ok: boolean; text: string; at: string };
 export type SyncStatus = { agents: RepoSync; app: RepoSync | null; saved: number; at: string };
@@ -40,12 +43,19 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
   if (isRunning()) return { r: { ok: true, text: "Bu PC'de ajan çalışıyor; bitince eşitlenecek", at }, saved: 0 };
   const st = await run("git", ["-c", "core.quotePath=false", "status", "--porcelain", "-z", "-uall"], root, 20_000);
   if (st.code !== 0) return { r: { ok: false, text: `git okunamadı: ${st.out.slice(-160)}`, at }, saved: 0 };
-  const mine = [...new Set(porcelainPaths(st.out).filter((p) => SAFE.test(p)))];
+  const allDirty = [...new Set(porcelainPaths(st.out))];
+  const externalEdits = allDirty.filter((p) => !SAFE.test(p));
+  // Harici bir oturum (or. terminaldeki Claude Code) baska dosyalari duzenliyorsa otomatik commit'i ertele
+  const mine = externalEdits.length ? [] : allDirty.filter((p) => SAFE.test(p));
   let saved = 0;
   if (mine.length) {
     const add = await run("git", ["add", "-A", "--", ...mine], root, 20_000);
     if (add.code === 0) {
-      const c = await run("git", ["commit", "-m", "chore(board): save Antigravity results from the owner's PC"], root, 20_000);
+      const onlyTruth = mine.every((p) => p.startsWith("durum/") || p.startsWith("departmanlar/"));
+      const msg = onlyTruth
+        ? "chore(sync): refresh live truth, quotas and department briefs"
+        : "chore(board): save Antigravity results from the owner's PC";
+      const c = await run("git", ["commit", "-m", msg], root, 20_000);
       if (c.code === 0) saved = mine.length;
     }
   }
