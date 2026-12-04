@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Bot, Cloud, CloudOff, ExternalLink, FileText, Gauge, GitBranch, Laptop, Loader2, Play, RefreshCw, ShieldCheck, SquareTerminal, TriangleAlert,
 } from "lucide-react";
-import { api, type AgentsSnapshot, type BridgeStatus, type GhInfo, type ReportItem, type RobotView, type SyncStatus } from "../api";
+import { api, type AgentsSnapshot, type BridgeStatus, type GhInfo, type LiveTruth, type ReportItem, type RobotView, type SyncStatus } from "../api";
 import { requestTerminal } from "../lib/terminalState";
 import { ManagerCard } from "./ManagerCard";
 import { DayCard } from "./DayCard";
@@ -47,16 +47,56 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync }:
   const openAtLogin = useStore((s) => s.settings?.openAtLogin !== false);
 
   const [bridge, setBridge] = useState<BridgeStatus | null>(null);
+  const [truth, setTruth] = useState<LiveTruth | null>(null);
+  const [truthBusy, setTruthBusy] = useState(false);
+  const [editSvc, setEditSvc] = useState<string | null>(null);
+  const [editPct, setEditPct] = useState("");
   const [ask, setAsk] = useState<string | null>(null);
 
   const load = useCallback(async (forceGh = false) => {
-    const [r, rep, st, br] = await Promise.all([api.hub.robots().catch(() => []), api.hub.reports().catch(() => []), api.hub.status().catch(() => null), api.hub.bridgeStatus().catch(() => null)]);
+    const [r, rep, st, br, tr] = await Promise.all([
+      api.hub.robots().catch(() => []),
+      api.hub.reports().catch(() => []),
+      api.hub.status().catch(() => null),
+      api.hub.bridgeStatus().catch(() => null),
+      api.hub.truth(false).catch(() => null),
+    ]);
     setRobots(r);
     setBridge(br);
     setReports(rep);
     if (st) setStatus(st);
+    if (tr) setTruth(tr);
     setGh(await api.hub.github(forceGh).catch((e) => ({ ok: false, error: errText(e), issues: [], release: null, gate: null })));
   }, []);
+
+  const refreshTruth = async () => {
+    setTruthBusy(true);
+    try {
+      setTruth(await api.hub.truth(true));
+      toast("Canlı durum ve kotalar tarandı.");
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setTruthBusy(false);
+    }
+  };
+
+  const saveUsagePct = async (svc: string) => {
+    const raw = editPct.trim();
+    const num = raw === "" ? null : Number(raw);
+    if (num !== null && (Number.isNaN(num) || num < 0 || num > 100)) {
+      toast("0 ile 100 arasında bir yüzde gir.", "error");
+      return;
+    }
+    try {
+      setTruth(await api.hub.saveUsage(svc, num, ""));
+      setEditSvc(null);
+      setEditPct("");
+      toast("Kota bilgisi kaydedildi.");
+    } catch (e) {
+      toast(errText(e), "error");
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -97,6 +137,11 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, syncing, onSync }:
   const gateTitle = !gate ? "Uygulamanın kontrolü (node scripts/ci-local.mjs) bu bilgisayarda henüz çalışmadı." : `Son kontrol: ${gate.commit}${gate.behind ? ` · sonra ${gate.behind} değişiklik geldi (yönetici kendi kontrolünü yapar)` : ""}${gate.ok ? "" : `
 Kalan adım: ${gate.step}`}`;
   const pendingReports = reports.filter((r) => r.pending).length;
+  const activeAppName = truth?.canli?.primaryApp?.id || snap.appPath.split(/[\\/]/).filter(Boolean).pop() || "uygulama";
+  const staleItems = truth?.canli?.staleItems ?? [];
+  const highStale = staleItems.filter((s) => s.severity === "high").length;
+  const liveRepos = (truth?.canli?.repos ?? []).filter((r) => r.isGit);
+  const usageSvcs = truth?.usage?.services ?? null;
 
   return (
     <div className="hub">
@@ -166,7 +211,7 @@ Kalan adım: ${gate.step}`}`;
           </table>
           <div className="hub-sync">
             <div><b>Ajan klasörü:</b> {status?.agents.text ?? "—"}</div>
-            <div><b>Uygulama (version6):</b> {status?.app?.text ?? "—"}</div>
+            <div><b>Uygulama ({activeAppName}):</b> {status?.app?.text ?? "—"}</div>
             <div className="hub-bridge">
               <b>Antigravity'yi buradan başlatma:</b>{" "}
               {!bridge ? "—" : !bridge.installed ? (
@@ -187,7 +232,7 @@ Kalan adım: ${gate.step}`}`;
         {/* --- tek tikla araclar */}
         <section className="hub-card hub-launch">
           <h3><SquareTerminal size={16} /> Çalış</h3>
-          <p className="muted small">Uygulama projesinde (version6) açılır; terminal Atölye'nin altında.</p>
+          <p className="muted small">Uygulama projesinde ({activeAppName}) açılır; terminal Atölye'nin altında.</p>
           <div className="hub-buttons">
             <button className="btn" onClick={() => requestTerminal("claude", "app")}><Bot size={14} /> Claude Code</button>
             <button className="btn" onClick={() => requestTerminal("codex", "app")}><SquareTerminal size={14} /> Codex</button>
@@ -260,6 +305,140 @@ Kalan adım: ${gate.step}`}`;
             <p className="small">
               Son sürüm <button className="link" onClick={() => run(api.hub.openUrl(gh.release!.url))}>{gh.release.tag}</button> · {when(gh.release.date)}
             </p>
+          )}
+        </section>
+
+        {/* --- canli repolar & guncellik */}
+        <section className="hub-card hub-truth">
+          <h3>
+            <GitBranch size={16} /> Aktif Repolar &amp; Güncellik
+            {highStale > 0 && <span className="hub-tag bad">{highStale} kritik</span>}
+            <button className="btn small hub-more" onClick={() => onOpen("Canlı Sistem Özeti", "durum/ozet.md")}>Özet</button>
+            <button className="btn small" onClick={() => void refreshTruth()} disabled={truthBusy} title="0-token canlı tarama">
+              {truthBusy ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />} Tara
+            </button>
+          </h3>
+          {liveRepos.length ? (
+            <ul className="hub-list">
+              {liveRepos.slice(0, 8).map((r) => (
+                <li key={r.id}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "4px 6px" }}>
+                    <span className={`hub-tag ${truth?.canli?.primaryApp?.id === r.id ? "live" : r.dormant ? "warn" : "pc"}`}>
+                      {truth?.canli?.primaryApp?.id === r.id ? "ANA" : r.kind}
+                    </span>
+                    <b>{r.id}</b>
+                    {r.latestTag && <span className="muted small">{r.latestTag}</span>}
+                    {r.dirtyCount > 0 && <span className="hub-tag warn">{r.dirtyCount} kirli</span>}
+                    <span className="muted small" style={{ marginLeft: "auto" }}>
+                      {r.lastCommit ? `${r.lastCommit.hash} · ${when(r.lastCommit.date)}` : "—"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">Canlı tarama henüz çalıştırılmadı; "Tara" düğmesine bas.</p>
+          )}
+          {staleItems.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <div className="muted small" style={{ marginBottom: 4 }}><b>Güncellik uyarıları ({staleItems.length}):</b></div>
+              <ul className="hub-list">
+                {staleItems.slice(0, 5).map((s, idx) => (
+                  <li key={`${s.kind}-${idx}`}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", fontSize: 12 }}>
+                      <span className={`hub-tag ${s.severity === "high" ? "bad" : s.severity === "medium" ? "warn" : "pc"}`}>{s.severity}</span>
+                      <span>{s.message}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        {/* --- kullanim & kotalar */}
+        <section className="hub-card hub-usage">
+          <h3>
+            <Gauge size={16} /> Kullanım &amp; Kotalar
+            <span className="muted small" style={{ marginLeft: "auto" }}>{truth?.usage?.updatedAt ? when(truth.usage.updatedAt) : "—"}</span>
+          </h3>
+          {usageSvcs ? (
+            <ul className="hub-list">
+              {[
+                {
+                  key: "claudePro",
+                  editable: true,
+                  title: "Claude Pro",
+                  detail: `Sıfırlanma: ${when(usageSvcs.claudePro?.weeklyResetAt ?? null)} · Son 5s: ${usageSvcs.claudePro?.runsLast5h ?? 0} koşu`,
+                  pct: usageSvcs.claudePro?.manualRemainingPct,
+                },
+                {
+                  key: "antigravity",
+                  editable: true,
+                  title: "Antigravity (AI Pro)",
+                  detail: `${usageSvcs.antigravity?.sidecarCount ?? 0} otomasyon · Son: ${when(usageSvcs.antigravity?.lastRunAt ?? null)}`,
+                  pct: usageSvcs.antigravity?.manualRemainingPct,
+                },
+                {
+                  key: "eas",
+                  editable: false,
+                  title: "Expo EAS (Android)",
+                  detail: `Bu ay: ${usageSvcs.eas?.usedThisMonth ?? "?"}/${usageSvcs.eas?.softCap ?? 8} (limit ${usageSvcs.eas?.monthlyLimit ?? 15}) · Yenileme: ${String(usageSvcs.eas?.resetAt ?? "").slice(0, 10)}`,
+                  pct: null,
+                },
+                {
+                  key: "linkedin",
+                  editable: false,
+                  title: "LinkedIn API",
+                  detail: usageSvcs.linkedin?.daysRemaining != null ? `${usageSvcs.linkedin.daysRemaining} gün kaldı (${String(usageSvcs.linkedin.tokenExpiresAt ?? "").slice(0, 10)})` : "Bilinmiyor",
+                  pct: null,
+                },
+                {
+                  key: "colab",
+                  editable: true,
+                  title: "Colab / Drive / Flow",
+                  detail: usageSvcs.colab?.manualUpdatedAt ? `Güncellendi: ${when(usageSvcs.colab.manualUpdatedAt)}` : "Elle takip",
+                  pct: usageSvcs.colab?.manualRemainingPct,
+                },
+              ].map((item) => (
+                <li key={item.key}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%", padding: "4px 6px", flexWrap: "wrap" }}>
+                    <b>{item.title}</b>
+                    {typeof item.pct === "number" && (
+                      <span className={`hub-tag ${item.pct <= 20 ? "bad" : item.pct <= 45 ? "warn" : "live"}`}>%{item.pct} kalan</span>
+                    )}
+                    <span className="muted small">{item.detail}</span>
+                    {item.editable && (
+                      editSvc === item.key ? (
+                        <span style={{ marginLeft: "auto", display: "flex", gap: 4, alignItems: "center" }}>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={editPct}
+                            onChange={(e) => setEditPct(e.target.value)}
+                            placeholder="%"
+                            style={{ width: 52, padding: "2px 4px", fontSize: 12 }}
+                          />
+                          <button className="btn small primary" onClick={() => void saveUsagePct(item.key)}>Kaydet</button>
+                          <button className="btn small" onClick={() => setEditSvc(null)}>İptal</button>
+                        </span>
+                      ) : (
+                        <button
+                          className="btn small"
+                          style={{ marginLeft: "auto" }}
+                          onClick={() => { setEditSvc(item.key); setEditPct(typeof item.pct === "number" ? String(item.pct) : ""); }}
+                        >
+                          % Güncelle
+                        </button>
+                      )
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">Kota verisi yok; "Tara" düğmesine bas.</p>
           )}
         </section>
       </div>

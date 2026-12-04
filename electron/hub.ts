@@ -14,8 +14,8 @@ import { isRunning, listMd, postsCommits, readJson, requireRepo, run, withGitLoc
 import { robotRuns, type AgyRun } from "./antigravity";
 
 // ---------------------------------------------------------------- otomatik esitleme
-/** Antigravity'nin yazdigi ve Atolye'nin onun yerine kaydettigi yollar (baska hicbir dosyaya dokunulmaz). */
-const SAFE = /^(board\/(inbox|doing|done|results)\/[^/]+\.md|roller\/[a-z0-9-]+\/(durum\.json|defter\.md)|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md)$/;
+/** Antigravity'nin ve yerel truth-sync'in yazdigi, Atolye'nin kaydettigi yollar (baska hicbir dosyaya dokunulmaz). */
+const SAFE = /^(board\/(inbox|doing|done|results)\/[^/]+\.md|roller\/[a-z0-9-]+\/(durum\.json|defter\.md)|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|durum\/(canli\.json|usage\.json|ozet\.md)|departmanlar\/[a-z0-9-]+\/ozet\.md)$/;
 
 export type RepoSync = { ok: boolean; text: string; at: string };
 export type SyncStatus = { agents: RepoSync; app: RepoSync | null; saved: number; at: string };
@@ -78,15 +78,74 @@ async function syncApp(root: string): Promise<RepoSync> {
   return ff.code === 0 ? { ok: true, text: `Buluttan ${behind} yeni kayıt indirildi`, at } : { ok: false, text: "İleri sarılamadı; dokunulmadı", at };
 }
 
+let lastTruthSyncMs = 0;
+const TRUTH_INTERVAL_MS = 10 * 60_000;
+
+async function runTruthSyncScript(root: string, offline = false): Promise<void> {
+  const script = path.join(root, "scripts", "truth-sync.mjs");
+  if (!existsSync(script)) return;
+  const args = [script, ...(offline ? ["--offline"] : [])];
+  await run("node", args, root, 25_000);
+  lastTruthSyncMs = Date.now();
+}
+
 /** Iki repoyu esitler (sirayla, git kilidiyle). Hata atmaz; durumu dondurur. */
 export function autoSync(cfg: AgentsConfig): Promise<SyncStatus> {
   return withGitLock(async () => {
     const root = requireRepo(cfg);
+    if (!isRunning() && Date.now() - lastTruthSyncMs >= TRUTH_INTERVAL_MS) {
+      await runTruthSyncScript(root, false).catch(() => undefined);
+    }
     const a = await syncAgents(root);
     const app = cfg.appPath && existsSync(path.join(cfg.appPath, ".git")) ? await syncApp(cfg.appPath) : null;
     lastStatus = { agents: a.r, app, saved: a.saved, at: new Date().toISOString() };
     return lastStatus;
   });
+}
+
+export type LiveTruth = { canli: Record<string, any> | null; usage: Record<string, any> | null };
+
+export async function liveTruth(cfg: AgentsConfig, refresh = false): Promise<LiveTruth> {
+  const root = requireRepo(cfg);
+  const canliFile = path.join(root, "durum", "canli.json");
+  const usageFile = path.join(root, "durum", "usage.json");
+  const st = await fs.stat(canliFile).catch(() => null);
+  const stale = !st || Date.now() - st.mtimeMs >= TRUTH_INTERVAL_MS;
+  if (refresh || stale) {
+    await runTruthSyncScript(root, false).catch(() => undefined);
+  }
+  const [canli, usage] = await Promise.all([
+    readJson<Record<string, any> | null>(canliFile, null),
+    readJson<Record<string, any> | null>(usageFile, null),
+  ]);
+  return { canli, usage };
+}
+
+const MANUAL_SERVICES = new Set(["claudePro", "antigravity", "eas", "colab"]);
+
+export async function saveManualUsage(
+  cfg: AgentsConfig,
+  service: string,
+  remainingPct: number | null,
+  note = ""
+): Promise<LiveTruth> {
+  if (!MANUAL_SERVICES.has(service)) throw new Error("Bilinmeyen kota servisi");
+  const root = requireRepo(cfg);
+  const usageFile = path.join(root, "durum", "usage.json");
+  const current = await readJson<Record<string, any>>(usageFile, { services: {} });
+  if (!current.services || typeof current.services !== "object") current.services = {};
+  const prev = current.services[service] ?? {};
+  const pct = remainingPct === null || Number.isNaN(Number(remainingPct)) ? null : Math.max(0, Math.min(100, Math.round(Number(remainingPct))));
+  current.services[service] = {
+    ...prev,
+    manualRemainingPct: pct,
+    manualNote: String(note ?? "").trim().slice(0, 140),
+    manualUpdatedAt: new Date().toISOString(),
+  };
+  await fs.mkdir(path.dirname(usageFile), { recursive: true });
+  await fs.writeFile(usageFile, JSON.stringify(current, null, 2) + "\n", "utf8");
+  await runTruthSyncScript(root, true).catch(() => undefined);
+  return liveTruth(cfg, false);
 }
 
 // ---------------------------------------------------------------- robotlar

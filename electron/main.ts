@@ -471,7 +471,7 @@ function registerIpc(): void {
   };
   handle("agents:config", () => agentsCfg());
   handle("agents:choose", async (which: "repo" | "app") => {
-    const res = await dialog.showOpenDialog(win!, { title: which === "app" ? "Uygulama reposu (version6)" : "Ajan reposu (basketball-agents)", properties: ["openDirectory"] });
+    const res = await dialog.showOpenDialog(win!, { title: which === "app" ? "Aktif uygulama reposu (örn. version7)" : "Ajan reposu (basketball-agents)", properties: ["openDirectory"] });
     if (res.canceled || !res.filePaths[0]) return agentsCfg();
     settings.agents = { ...agentsCfg(), [which === "app" ? "appPath" : "repoPath"]: res.filePaths[0] };
     saveSettingsSoon();
@@ -505,6 +505,8 @@ function registerIpc(): void {
   handle("hub:status", () => hub.getSyncStatus());
   handle("hub:robots", () => hub.robots(agentsCfg()));
   handle("hub:reports", () => hub.allReports(agentsCfg()));
+  handle("hub:truth", (refresh: boolean) => hub.liveTruth(agentsCfg(), !!refresh));
+  handle("hub:saveUsage", (service: string, pct: number | null, note: string) => hub.saveManualUsage(agentsCfg(), String(service), pct, String(note ?? "")));
   handle("hub:github", (force: boolean) => hub.github(agentsCfg(), !!force));
   handle("hub:issue", (repo: "app" | "agents", n: number) => hub.issueBody(agentsCfg(), repo === "app" ? "app" : "agents", Number(n)));
   handle("hub:openApp", async (which: string) => {

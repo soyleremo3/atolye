@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld("atolye", {
     status: () => invoke("hub:status"),
     robots: () => invoke("hub:robots"),
     reports: () => invoke("hub:reports"),
+    truth: (refresh: boolean) => invoke("hub:truth", refresh),
+    saveUsage: (service: string, pct: number | null, note: string) => invoke("hub:saveUsage", service, pct, note),
     github: (force: boolean) => invoke("hub:github", force),
     issue: (repo: string, n: number) => invoke("hub:issue", repo, n),
     openApp: (which: string) => invoke("hub:openApp", which),

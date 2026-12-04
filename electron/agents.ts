@@ -18,8 +18,22 @@ const MAX_FILE = 256 * 1024;
 export function guessPaths(home: string): AgentsConfig {
   const base = path.join(home, "Desktop", "Basketball APP");
   const repo = path.join(base, "basketball-agents");
-  const app = path.join(base, "version6");
-  return { repoPath: existsSync(repo) ? repo : "", appPath: existsSync(app) ? app : "" };
+  let app = "";
+  if (existsSync(repo)) {
+    try {
+      const canli = JSON.parse(readFileSync(path.join(repo, "durum", "canli.json"), "utf8")) as { primaryApp?: { relPath?: string } };
+      if (canli?.primaryApp?.relPath) {
+        const resolved = path.resolve(repo, canli.primaryApp.relPath);
+        if (existsSync(resolved)) app = resolved;
+      }
+    } catch { /* fallback below */ }
+  }
+  if (!app) {
+    const v7 = path.join(base, "version7");
+    const v6 = path.join(base, "version6");
+    app = existsSync(v7) ? v7 : existsSync(v6) ? v6 : "";
+  }
+  return { repoPath: existsSync(repo) ? repo : "", appPath: app };
 }
 
 export async function readText(file: string): Promise<string> {
@@ -214,7 +228,7 @@ export async function snapshot(cfg: AgentsConfig) {
 /** Ajan reposundaki bir metin dosyasini okur (yalniz bilinen klasorler). */
 export async function readDoc(cfg: AgentsConfig, rel: string): Promise<string> {
   const root = requireRepo(cfg);
-  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|roller\/[a-z0-9-]+\/(rol|defter)\.md|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
+  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter)\.md|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
   if (!ok || rel.includes("..")) throw new Error("Bu dosya okunamaz");
   return readText(path.join(root, rel));
 }

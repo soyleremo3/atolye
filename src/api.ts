@@ -29,6 +29,35 @@ export type RobotView = { id: string; ad: string; where: "cloud" | "pc"; cron: s
 export type ManagerFire = { at: string; url: string };
 export type ManagerStatus = { hasToken: boolean; canEncrypt: boolean; routine: string | null; last: ManagerFire | null; phase: "idle" | "starting" | "running" | "done"; managerState: string | null; managerDid: string; managerLastRun: string | null };
 export type AgyRun = { sidecar: string; name: string; state: "running" | "done" | "failed"; started: string; updated: string; model: string | null; note: string };
+export type LiveRepoInfo = {
+  id: string;
+  label: string;
+  kind: string;
+  relPath: string;
+  isGit: boolean;
+  githubSlug: string | null;
+  branch: string | null;
+  lastCommit: { hash: string; date: string; author: string; subject: string } | null;
+  dirtyCount: number;
+  latestTag: string | null;
+  gate: { ok: boolean; step: string; commit: string; at: string } | null;
+  dormant: boolean;
+};
+export type StaleItem = { severity: "high" | "medium" | "low"; kind: string; target: string; message: string };
+export type LiveTruth = {
+  canli: {
+    schemaVersion: number;
+    updatedAt: string;
+    primaryApp: { id: string; relPath: string; reason: string } | null;
+    repos: LiveRepoInfo[];
+    staleItems: StaleItem[];
+  } | null;
+  usage: {
+    updatedAt: string;
+    zeroSpendPolicy: boolean;
+    services: Record<string, any>;
+  } | null;
+};
 export type ReportItem = { rel: string; title: string; kind: string; origin: "cloud" | "pc"; pending: boolean; date: string };
 export type GhIssue = { number: number; title: string; labels: string[]; updatedAt: string; url: string; repo: "app" | "agents" };
 /** Son yerel kontrol (uygulamanin scripts/ci-local.mjs); GitHub CI ucretsiz planda kapali. */
@@ -151,6 +180,8 @@ type AtolyeApi = {
     status(): Promise<SyncStatus | null>;
     robots(): Promise<RobotView[]>;
     reports(): Promise<ReportItem[]>;
+    truth(refresh: boolean): Promise<LiveTruth>;
+    saveUsage(service: string, pct: number | null, note: string): Promise<LiveTruth>;
     github(force: boolean): Promise<GhInfo>;
     issue(repo: "app" | "agents", n: number): Promise<string>;
     openApp(which: "antigravity" | "claudeUsage" | "claudeRoutines" | "github"): Promise<boolean>;
