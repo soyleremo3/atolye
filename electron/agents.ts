@@ -377,11 +377,11 @@ export function claudeBinary(): string {
 function promptFor(role: string, task: string, cfg: AgentsConfig): string {
   return [
     `You are role "${role}" of the Basketball APP agent system, started by the owner from Atölye ("Hemen çalıştır").`,
-    `Agent repo: ${cfg.repoPath}. App repo: ${cfg.appPath || "(not set)"}.`,
-    "First read ANAYASA.md, roller/" + role + "/rol.md, roller/" + role + "/defter.md and defter/genel.md in the agent repo; for app work also CLAUDE.md and RULES.md in the app repo.",
+    `Agent repo: ${cfg.repoPath}. Active app repo: ${cfg.appPath || "(check durum/ozet.md)"}.`,
+    "First read ANAYASA.md, durum/ozet.md, your department brief (departmanlar/<department>/ozet.md per roster.json), roller/" + role + "/rol.md, roller/" + role + "/defter.md and defter/genel.md in the agent repo; for app work also CLAUDE.md and RULES.md in the target app repo.",
     task.trim() ? `Task from the owner: ${task.trim()}` : "Task: take the highest-score ticket for you in board/inbox (lock it by moving it to board/doing and pushing), or report that there is none.",
     "Important actions (builds, emails, posts, dependencies, deletions, money, rule files) are never done: write an approval request in approvals/pending/ instead.",
-    "Run the gate for app changes. Commit named files only, short English messages, no AI attribution; push. Update roller/" + role + "/durum.json and add at most one lesson to its defter.md. End with a 3-line Turkish summary for the owner.",
+    "Run the gate for app changes. Commit named files only, short English messages, no AI attribution; push. Update roller/" + role + "/durum.json, add at most one lesson to its defter.md, run `npm run sync && npm run check` in the agent repo, and end with a 3-line Turkish summary for the owner.",
   ].join("\n");
 }
 
@@ -438,13 +438,13 @@ const MANAGER_DENY = withRtk("Bash(npm run build*),Bash(npm ci*),Bash(npm instal
 export function managerPrompt(cfg: AgentsConfig): string {
   return [
     "You are the manager (roles 11 + 23) of the Basketball APP agent system, started by the owner with the Atölye button on the owner's PC: a LOCAL OWNER RUN. Nobody answers questions during the run; decide by the rules.",
-    `Agent repo (your working directory): ${cfg.repoPath}. App repo (the owner's working copy): ${cfg.appPath || "(not set: agent-repo work only)"}.`,
-    "0. If roller/manager/durum.json says \"working\" and its last commit is under 3 hours old, another manager run is active: stop at once without changing anything.",
-    "1. Run git pull --rebase in both repos. Read ANAYASA.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md as an owner run: skip the idle check and pick up to " + LOCAL_MAX_TASKS + " tasks, one after another. Set your durum.json to working and push at once.",
-    "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). Gate = npm run typecheck, npm run lint and npm test in the app repo. Push your commits to main (agents) and master (app).",
-    "3. You manage, you do not build: delegate code to the auto-worker-opus (Shoot engine, coach), auto-worker (Sonnet) and auto-scout (Haiku) subagents, one at a time, with a tight brief. Google/research work goes to Antigravity as a for: agy ticket in board/inbox (Antigravity runs it on this PC by its own automation; never call agy yourself). Important actions (builds, emails, posts, dependencies, deletions, money, rule files) are never done: file an approval request in approvals/pending/.",
-    "4. Commits: named files only, short English 'type(scope): summary', NO AI attribution of any kind. Zero spending (a usage-limit sign means stop). Never print, log or commit a token or secret; never invent facts; never touch other repos, version5 or version2.",
-    "5. Always end by updating state.md, roller/manager/durum.json and raporlar/gunluk/<date>.md (say 'local owner run'), pushing both repos, then a short Turkish summary for the owner (max 6 lines): which task went to which agent, what finished, what waits for Antigravity or for the owner.",
+    `Agent repo (your working directory): ${cfg.repoPath}. Primary app repo (owner's working copy): ${cfg.appPath || "(see durum/ozet.md)"}.`,
+    "0. Run `npm run sync` and `node scripts/manager-preflight.mjs --owner-run --json` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.",
+    "1. Read ANAYASA.md, durum/ozet.md, all 4 departmanlar/*/ozet.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the target app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md as an owner run: pick up to " + LOCAL_MAX_TASKS + " tasks, one after another. Set your durum.json to working and push at once.",
+    "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). Gate = npm run typecheck, npm run lint and npm test in the target app repo. Push your commits to main (agents) and master (app).",
+    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (Shoot engine, coach), auto-worker (Sonnet: quality, design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Research & growth decision briefs (ads, budget, marketing, audience, sponsor, store, tech) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself). Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
+    "4. Commits: named files only, short English 'type(scope): summary', NO AI attribution of any kind. Zero spending (a usage-limit sign means stop). Never print, log or commit a token or secret; never invent facts; never touch version5, version2 or gereksizler.",
+    "5. Always end by updating state.md (keep newest 10 lines per log), roller/manager/durum.json and raporlar/gunluk/<date>.md (say 'local owner run'), running `npm run sync && npm run check`, pushing both repos, then a short Turkish summary for the owner (max 6 lines): which task went to which agent, what finished, what waits for Antigravity or for the owner.",
   ].join("\n");
 }
 
