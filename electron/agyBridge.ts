@@ -17,7 +17,11 @@ import path from "node:path";
 import { agyRuns } from "./antigravity";
 
 export const BRIDGE_ID = "atolye-now";
-export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning"] as const;
+export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot"] as const;
+/** Shoot (rol 4) bilet ya da sahip cevabi gelince kendiliginden baslar; kota korumalari. */
+export const SHOOT_GAP_MIN = 15;
+export const SHOOT_LOCK_MIN = 180;
+export const SHOOT_DAILY_MAX = 6;
 export type BridgeTarget = (typeof BRIDGE_TARGETS)[number];
 /** Antigravity kapaliyken basilan istek, sonradan acilinca beklenmedik is baslatmasin. */
 const STALE_MIN = 10;
@@ -46,7 +50,7 @@ async function readJson<T>(file: string): Promise<T | null> {
 
 /** Antigravity'nin zamanlayicisinin dakikada bir calistirdigi betik (CommonJS, bagimlilik yok). */
 export const BRIDGE_SCRIPT = `// Atolye -> Antigravity koprusu. Antigravity'nin zamanlayicisi dakikada bir calistirir.
-// Istek yoksa hicbir sey yapmaz (model kullanmaz). Yalniz bilinen 4 otomasyonu, KENDI istemi ve modeliyle baslatir.
+// Istek ya da is yoksa hicbir sey yapmaz (model kullanmaz). Yalniz bilinen otomasyonlari, KENDI istemi ve modeliyle baslatir.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -55,27 +59,71 @@ const { spawnSync } = require("child_process");
 const REPO = process.argv[2];
 const ALLOWED = ${JSON.stringify(BRIDGE_TARGETS)};
 const STALE_MS = ${STALE_MIN} * 60 * 1000;
+const SHOOT_GAP_MS = ${SHOOT_GAP_MIN} * 60 * 1000;
+const SHOOT_LOCK_MS = ${SHOOT_LOCK_MIN} * 60 * 1000;
+const SHOOT_DAILY_MAX = ${SHOOT_DAILY_MAX};
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
-const reqF = path.join(REPO, ".atolye", "agy-now.json");
-const resF = path.join(REPO, ".atolye", "agy-now-result.json");
-const r = read(reqF);
-if (!r || !r.id) process.exit(0);
-const prev = read(resF);
-if (prev && prev.id === r.id) process.exit(0);
-const write = (o) => fs.writeFileSync(resF, JSON.stringify(Object.assign({ id: r.id, which: r.which, at: new Date().toISOString() }, o)));
-if (!ALLOWED.includes(r.which)) { write({ ok: false, error: "Bilinmeyen otomasyon" }); process.exit(0); }
-if (!(Date.now() - new Date(r.at).getTime() < STALE_MS)) { write({ ok: false, error: "İstek eskidi (Antigravity kapalıydı); yeniden bas" }); process.exit(0); }
 const home = process.env.ATOLYE_AGY_HOME || path.join(os.homedir(), ".gemini");
-const sc = read(path.join(home, "config", "sidecars", r.which, "sidecar.json"));
-const args = (sc && sc.args) || [];
-const i = args.indexOf("new-conversation");
-if (i < 0) { write({ ok: false, error: "Otomasyon ayarı okunamadı" }); process.exit(0); }
-write({ ok: true, state: "starting" }); // ayni istek ikinci kez baslamasin
 const exe = process.env.ATOLYE_AGENTAPI_EXE || path.join(process.env.LOCALAPPDATA || "", "Programs", "Antigravity", "resources", "bin", "language_server.exe");
-const out = spawnSync(exe, ["agentapi"].concat(args.slice(i)), { encoding: "utf8", timeout: 120000, windowsHide: true });
-const m = /"conversationId":\\s*"([0-9a-f-]{36})"/.exec(String(out.stdout || ""));
-if (m) write({ ok: true, state: "started", conversationId: m[1] });
-else write({ ok: false, error: ("Antigravity işi başlatamadı: " + String(out.stderr || out.stdout || (out.error && out.error.message) || "")).slice(0, 300) });
+// Otomasyonu kendi sidecar.json istemi ve modeliyle baslatir: {ok, conversationId} ya da {ok:false, error}
+function start(which) {
+  const sc = read(path.join(home, "config", "sidecars", which, "sidecar.json"));
+  const args = (sc && sc.args) || [];
+  const i = args.indexOf("new-conversation");
+  if (i < 0) return { ok: false, error: "Otomasyon ayarı okunamadı" };
+  const out = spawnSync(exe, ["agentapi"].concat(args.slice(i)), { encoding: "utf8", timeout: 120000, windowsHide: true });
+  const m = /"conversationId":\\s*"([0-9a-f-]{36})"/.exec(String(out.stdout || ""));
+  if (m) return { ok: true, state: "started", conversationId: m[1] };
+  return { ok: false, error: ("Antigravity işi başlatamadı: " + String(out.stderr || out.stdout || (out.error && out.error.message) || "")).slice(0, 300) };
+}
+// 1) Sahibin "simdi calistir" istegi
+function manual() {
+  const reqF = path.join(REPO, ".atolye", "agy-now.json");
+  const resF = path.join(REPO, ".atolye", "agy-now-result.json");
+  const r = read(reqF);
+  if (!r || !r.id) return;
+  const prev = read(resF);
+  if (prev && prev.id === r.id) return;
+  const write = (o) => fs.writeFileSync(resF, JSON.stringify(Object.assign({ id: r.id, which: r.which, at: new Date().toISOString() }, o)));
+  if (!ALLOWED.includes(r.which)) return write({ ok: false, error: "Bilinmeyen otomasyon" });
+  if (!(Date.now() - new Date(r.at).getTime() < STALE_MS)) return write({ ok: false, error: "İstek eskidi (Antigravity kapalıydı); yeniden bas" });
+  write({ ok: true, state: "starting" }); // ayni istek ikinci kez baslamasin
+  if (r.which === "shoot") { // elle baslatilan Shoot da otomatik sayaca girer: ayni dakikada ikinci kez baslamaz
+    const autoF = path.join(REPO, ".atolye", "shoot-auto.json");
+    const a = read(autoF) || {};
+    const day = new Date().toISOString().slice(0, 10);
+    fs.writeFileSync(autoF, JSON.stringify({ lastStart: new Date().toISOString(), day, count: (a.day === day ? a.count || 0 : 0) + 1, why: "sahip elle başlattı" }));
+  }
+  write(start(r.which));
+}
+// 2) Shoot (rol 4, sahip karari 2026-12-09): yonetici "for: shoot" bileti yazinca, sahip Shoot'un sorusunu
+//    cevaplayinca ya da cok adimli is devam ederken kendiliginden baslar. Is yoksa model kullanmaz.
+function shootAuto() {
+  const now = Date.now();
+  const fm = (f) => { try { const m = /^---\\r?\\n([\\s\\S]*?)\\r?\\n---/.exec(fs.readFileSync(f, "utf8")); return m ? m[1] : ""; } catch { return ""; } };
+  const mds = (d) => { try { return fs.readdirSync(path.join(REPO, d)).filter((f) => f.endsWith(".md")).map((f) => path.join(REPO, d, f)); } catch { return []; } };
+  const forShoot = (f) => /^for:\\s*shoot\\s*$/m.test(fm(f));
+  const st = read(path.join(REPO, "roller", "shoot", "durum.json")) || {};
+  const last = Date.parse(st.lastRun || "") || 0;
+  const autoF = path.join(REPO, ".atolye", "shoot-auto.json");
+  const a = read(autoF) || {};
+  const lastStart = Date.parse(a.lastStart || "") || 0;
+  const day = new Date(now).toISOString().slice(0, 10);
+  const count = a.day === day ? a.count || 0 : 0;
+  if (now - lastStart < SHOOT_GAP_MS) return; // ust uste baslatma yok
+  if (count >= SHOOT_DAILY_MAX) return; // gunluk kota korumasi
+  if (st.state === "working" && now - last < SHOOT_LOCK_MS) return; // zaten calisiyor
+  if (lastStart > last && now - lastStart < SHOOT_LOCK_MS) return; // onceki calisma durumunu henuz yazmadi
+  const answered = mds("approvals/decided").some((f) => /^from:\\s*shoot\\s*$/m.test(fm(f)) && fs.statSync(f).mtimeMs > last);
+  const why = answered ? "sahip cevapladı" : st.state === "blocked" ? "" : mds("board/inbox").some(forShoot) ? "yeni iş" : st.state === "done" && mds("board/doing").some(forShoot) ? "işe devam" : "";
+  if (!why) return;
+  fs.mkdirSync(path.dirname(autoF), { recursive: true });
+  const rec = { lastStart: new Date(now).toISOString(), day, count: count + 1, why };
+  fs.writeFileSync(autoF, JSON.stringify(Object.assign({ state: "starting" }, rec)));
+  fs.writeFileSync(autoF, JSON.stringify(Object.assign(rec, start("shoot"))));
+}
+manual();
+shootAuto();
 `;
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
@@ -87,7 +135,7 @@ export function bridgeSidecar(repo: string, nodeExe: string): unknown {
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine bakar. İstek yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler) kendi istemi ve modeliyle hemen başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine ve Shoot'un işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u başlatır.",
     agent_permissions: {
       workspace_uris: [`file:///${repo.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, (_m, d: string) => `${d.toLowerCase()}:`)}`],
       // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi

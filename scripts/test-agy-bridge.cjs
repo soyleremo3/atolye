@@ -71,4 +71,40 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   let off = "";
   try { await b.requestRun(REPO, "critic"); } catch (e) { off = e.message; }
   check("köprü Antigravity'de kapalıyken anlaşılır uyarı", /kapalı/.test(off), off);
+
+  // --- Shoot (rol 4): bilet ya da sahip cevabı gelince kendiliğinden başlar ---
+  const SHOOT_PROMPT = "Read roller/shoot/rol.md; one step.";
+  fs.mkdirSync(path.join(HOME, "config", "sidecars", "shoot"), { recursive: true });
+  fs.writeFileSync(path.join(HOME, "config", "sidecars", "shoot", "sidecar.json"), JSON.stringify({ args: ["CRON_TZ=Europe/Istanbul 0 4 1 1 *", "agentapi", "new-conversation", "--model=gemini-4-neon-high", "--", SHOOT_PROMPT] }));
+  for (const d of ["board/inbox", "board/doing", "approvals/decided", "roller/shoot"]) fs.mkdirSync(path.join(REPO, d), { recursive: true });
+  const auto = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "shoot-auto.json"), "utf8"));
+  const resetAuto = () => fs.rmSync(path.join(REPO, ".atolye", "shoot-auto.json"), { force: true });
+  const durum = (o) => fs.writeFileSync(path.join(REPO, "roller", "shoot", "durum.json"), JSON.stringify(Object.assign({ role: "shoot", lastRun: new Date(Date.now() - 3600000).toISOString() }, o)));
+  const shootCalls = () => calls().filter((c) => c[c.length - 1] === SHOOT_PROMPT).length;
+  durum({ state: "done" });
+  fs.writeFileSync(path.join(REPO, "board", "inbox", "2026-12-09-agy-x.md"), "---\nfor: agy\nrole: tech\n---\n# x\n");
+  bridge();
+  check("Shoot: başka rolün bileti Shoot'u başlatmaz", shootCalls() === 0);
+  fs.writeFileSync(path.join(REPO, "board", "inbox", "2026-12-09-engine.md"), "---\nfor: shoot\nrole: shoot\nscore: 20\n---\n# e\n");
+  bridge();
+  check("Shoot: yeni for: shoot bileti Shoot'u kendi istemi ve modeliyle başlatır", shootCalls() === 1 && calls().at(-1)[1] === "--model=gemini-4-neon-high" && auto().ok === true && auto().why === "yeni iş", JSON.stringify(auto()));
+  bridge();
+  check("Shoot: 15 dk içinde ikinci kez başlamaz", shootCalls() === 1);
+  resetAuto(); durum({ state: "working", lastRun: new Date().toISOString() });
+  bridge();
+  check("Shoot: çalışırken yeniden başlamaz", shootCalls() === 1);
+  resetAuto(); durum({ state: "blocked" });
+  bridge();
+  check("Shoot: sahibin cevabını beklerken başlamaz", shootCalls() === 1);
+  fs.writeFileSync(path.join(REPO, "approvals", "decided", "2026-12-09-shoot-q.md"), "---\ndecision: approved\nfrom: shoot\naction: question\n---\n# q\n");
+  bridge();
+  check("Shoot: sahip cevaplayınca başlar", shootCalls() === 2 && auto().why === "sahip cevapladı", JSON.stringify(auto()));
+  resetAuto(); durum({ state: "done", lastRun: new Date(Date.now() + 60000).toISOString() });
+  fs.rmSync(path.join(REPO, "board", "inbox", "2026-12-09-engine.md"));
+  bridge();
+  check("Shoot: iş yokken model kullanmaz", shootCalls() === 2);
+  fs.writeFileSync(path.join(REPO, ".atolye", "shoot-auto.json"), JSON.stringify({ lastStart: new Date(Date.now() - 3600000).toISOString(), day: new Date().toISOString().slice(0, 10), count: 6 }));
+  fs.writeFileSync(path.join(REPO, "board", "inbox", "2026-12-09-engine2.md"), "---\nfor: shoot\n---\n# e2\n");
+  bridge();
+  check("Shoot: günde en fazla 6 kez başlar", shootCalls() === 2);
 })();
