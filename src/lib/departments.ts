@@ -6,6 +6,29 @@
 import type { AgentRole } from "../api";
 
 export type DeptId = "yonetim" | "muhendislik" | "buyume" | "istihbarat";
+export type TierId = "main" | "side";
+
+/** Fallback set of core team roles when roster.json lacks an explicit tier field. */
+export const MAIN_IDS = new Set<string>([
+  "manager",
+  "auditor",
+  "shoot",
+  "coach",
+  "quality",
+  "social",
+  "sponsor",
+  "store",
+  "tech",
+]);
+
+export function isTier(v: unknown): v is TierId {
+  return v === "main" || v === "side";
+}
+
+export function tierOf(r: Pick<AgentRole, "id" | "tier">): TierId {
+  if (isTier(r.tier)) return r.tier;
+  return MAIN_IDS.has(r.id) ? "main" : "side";
+}
 
 export type Dept = {
   id: DeptId;

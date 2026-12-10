@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "electron .",
     "dist": "npm run build && electron-builder --dir",
-    "test:bridge": "esbuild electron/agyBridge.ts --bundle --platform=node --format=cjs --outfile=dist-test/agyBridge.cjs --log-level=warning && node scripts/test-agy-bridge.cjs dist-test/agyBridge.cjs"
+    "test:bridge": "esbuild electron/agyBridge.ts --bundle --platform=node --format=cjs --outfile=dist-test/agyBridge.cjs --log-level=warning && node scripts/test-agy-bridge.cjs dist-test/agyBridge.cjs",
+    "test:office": "esbuild src/lib/office/layout.ts --bundle --platform=node --format=cjs --outfile=dist-test/officeLayout.cjs --log-level=warning && node scripts/test-office-layout.cjs dist-test/officeLayout.cjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",
