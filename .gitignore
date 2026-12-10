@@ -6,3 +6,4 @@ release-staging/
 public/fonts/
 *.log
 dist-test/
+release-*/
