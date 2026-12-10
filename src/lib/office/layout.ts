@@ -4,17 +4,20 @@
  *
  * Layout (top-down, -Z = back/upper-right, +Z = front/lower-left, -X = left, +X = right):
  *
- *                [   shoot   ] [   coach   ] [  quality  ]      (Row 0: Engineering)
- *  [ auditor ]   [        MANAGER ATRIUM (open)          ]  [ social ]  (Row 1)
- *  [  tech   ]   [    sponsor    ]  [    store    ]  [stairs]   (Row 2: Growth & Intel)
- *  ────────────────────────────────────────────────────────────────────
- *  [   SIDE TEAM HALL: 13 desks (2 rows) + lounge cushions   ]  (Lower terrace, y = -0.36)
+ *                [   shoot   ]   [   coach   ]   [  quality  ]      (Row 0: Engineering)
+ *  ─────────────────────────── walkway ───────────────────────────
+ *  [ auditor ]   [          MANAGER ATRIUM (open)            ]   [ social ]  (Row 1)
+ *  ─────────────────────────── walkway ───────────────────────────
+ *  [  tech   ]   [    sponsor    ]   [    store    ]   [stairs]    (Row 2: Growth & Intel)
+ *  ═══════════════════════════════════════════════════════════════
+ *  [  SIDE TEAM HALL: 13 desks (2 rows)  |  cozy lounge (2 rows) ] (Lower terrace, y = -0.36)
  */
 import { deptOf, tierOf, type DeptId, type TierId } from "../departments";
 import type { OfficeAgent, OfficeFilter } from "./types";
 
 export type Vec3 = { x: number; y: number; z: number };
 export type Rect = { x: number; z: number; w: number; d: number };
+export type Box3Data = { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
 
 export type SlotKind = "atrium" | "main-room" | "side-desk" | "furniture";
 export type FurnitureKind = "server-rack" | "bookshelf";
@@ -46,7 +49,7 @@ export type AgentSlot = {
   chair: Vec3;
   /** Desk top center (target for work packets & laptop placement). */
   desk: Vec3;
-  /** Resting bed / lounge cushion position (where idle dog sleeps). */
+  /** Resting bed / lounge bed position (where idle dog sleeps). */
   bed: Vec3;
   /** Ordered walk waypoints from bed to chair (in world space). */
   waypoints: Vec3[];
@@ -58,7 +61,7 @@ export type AgentSlot = {
   furnitureKind?: FurnitureKind;
   /** Desk index inside Side Hall InstancedMesh (0..N-1) when kind === "side-desk". */
   deskIndex?: number;
-  /** Cushion index inside Side Hall lounge when kind === "side-desk". */
+  /** Bed index inside Side Hall lounge when kind === "side-desk". */
   cushionIndex?: number;
 };
 
@@ -72,39 +75,54 @@ export type OfficeLayout = {
   byId: Map<string, AgentSlot>;
   mainDeck: Rect & { elevation: number };
   sideDeck: Rect & { elevation: number };
-  /** Total diorama footprint including border padding. */
+  /** Walkway path strips between main rooms. */
+  walkways: Rect[];
+  /** Cozy lounge footprint inside the Side Hall. */
+  loungeRect: Rect;
+  /** Total diorama footprint. */
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number; w: number; d: number };
-  /** Static lounge cushion positions in Side Hall. */
+  /** Static low-profile dog bed positions in the Side Hall cozy corner. */
   cushions: Vec3[];
-  /** Camera presets for filters and departments. */
+  /** Exact 3D bounding boxes for camera preset framing. */
+  presetBoxes: Record<OfficeFilter, Box3Data>;
+  deptBoxes: Record<DeptId, Box3Data>;
+  /** Legacy fallback center/zoom presets. */
   presets: Record<OfficeFilter, CameraTarget>;
   deptPresets: Record<DeptId, CameraTarget>;
 };
 
 export const MAIN_ELEVATION = 0;
 export const SIDE_ELEVATION = -0.36;
-export const WALL_HEIGHT = 1.65;
-export const WALL_THICKNESS = 0.16;
+export const WALL_HEIGHT = 2.22;
+export const WALL_THICKNESS = 0.22;
 
-const DECK_W = 19.6;
-const HALF_W = DECK_W / 2; // 9.8
-const GAP = 0.44;
+const DECK_W = 21.6;
+const HALF_W = DECK_W / 2; // 10.8
+const GAP = 0.92;
 
-/** Main deck occupies z in [-10.5, +4.2], side deck occupies z in [+4.85, +10.85]. */
+/** Main deck occupies z in [-11.6, +4.2], side deck occupies z in [+5.05, +11.0]. */
 export const MAIN_DECK: Rect & { elevation: number } = {
   x: -HALF_W,
-  z: -10.5,
+  z: -11.6,
   w: DECK_W,
-  d: 14.7,
+  d: 15.8,
   elevation: MAIN_ELEVATION,
 };
 
 export const SIDE_DECK: Rect & { elevation: number } = {
   x: -HALF_W,
-  z: 4.85,
+  z: 5.05,
   w: DECK_W,
-  d: 6.0,
+  d: 5.95,
   elevation: SIDE_ELEVATION,
+};
+
+/** Compact cozy corner in Side Hall (~half the previous lounge footprint: 4.1 x 2.5 = 10.25 sq units). */
+export const LOUNGE_RECT: Rect = {
+  x: 5.85,
+  z: 6.35,
+  w: 4.1,
+  d: 2.5,
 };
 
 type MainRoomSpec = {
@@ -119,15 +137,15 @@ type MainRoomSpec = {
   waypointLocal: [number, number];
 };
 
-const ROW0_Z = -10.3;
+const ROW0_Z = -11.35;
 const ROW0_D = 4.4;
-const ROW0_W = 4.9;
-const ROW0_X0 = -(ROW0_W * 3 + GAP * 2) / 2; // -7.79
+const ROW0_W = 5.1;
+const ROW0_X0 = -(ROW0_W * 3 + GAP * 2) / 2; // -8.57
 
-const ROW1_Z = -5.46;
+const ROW1_Z = ROW0_Z + ROW0_D + GAP; // -6.03
 const ROW1_D = 4.6;
 
-const ROW2_Z = -0.42;
+const ROW2_Z = ROW1_Z + ROW1_D + GAP; // -0.51
 const ROW2_D = 4.4;
 
 export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
@@ -137,106 +155,124 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.75, 1.35],
-    chairLocal: [2.75, 2.08],
-    bedLocal: [1.15, 3.25],
-    waypointLocal: [2.15, 2.8],
+    deskLocal: [2.85, 1.4],
+    chairLocal: [2.85, 2.12],
+    bedLocal: [1.2, 3.22],
+    waypointLocal: [2.2, 2.8],
   },
   {
     id: "coach",
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0 + ROW0_W + GAP, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.75, 1.35],
-    chairLocal: [2.75, 2.08],
-    bedLocal: [1.15, 3.25],
-    waypointLocal: [2.15, 2.8],
+    deskLocal: [2.85, 1.4],
+    chairLocal: [2.85, 2.12],
+    bedLocal: [1.2, 3.22],
+    waypointLocal: [2.2, 2.8],
   },
   {
     id: "quality",
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0 + (ROW0_W + GAP) * 2, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.75, 1.35],
-    chairLocal: [2.75, 2.08],
-    bedLocal: [1.15, 3.25],
-    waypointLocal: [2.15, 2.8],
+    deskLocal: [2.85, 1.4],
+    chairLocal: [2.85, 2.12],
+    bedLocal: [1.2, 3.22],
+    waypointLocal: [2.2, 2.8],
   },
   // Row 1 — Auditor | Manager Atrium (wall-less) | Social
   {
     id: "auditor",
     kind: "main-room",
     department: "yonetim",
-    rect: { x: -HALF_W, z: ROW1_Z, w: 4.6, d: ROW1_D },
-    deskLocal: [2.65, 1.4],
-    chairLocal: [2.65, 2.12],
-    bedLocal: [1.1, 3.35],
-    waypointLocal: [2.05, 2.85],
+    rect: { x: -HALF_W, z: ROW1_Z, w: 4.7, d: ROW1_D },
+    deskLocal: [2.72, 1.44],
+    chairLocal: [2.72, 2.16],
+    bedLocal: [1.15, 3.3],
+    waypointLocal: [2.1, 2.85],
   },
   {
     id: "manager",
     kind: "atrium",
     department: "yonetim",
-    rect: { x: -4.76, z: ROW1_Z, w: 9.52, d: ROW1_D },
-    deskLocal: [4.76, 1.95],
-    chairLocal: [4.76, 2.75],
-    bedLocal: [2.15, 3.45],
-    waypointLocal: [3.55, 3.1],
+    rect: { x: -HALF_W + 4.7 + GAP, z: ROW1_Z, w: 10.36, d: ROW1_D },
+    deskLocal: [5.18, 1.98],
+    chairLocal: [5.18, 2.78],
+    bedLocal: [2.3, 3.38],
+    waypointLocal: [3.8, 3.1],
   },
   {
     id: "social",
     kind: "main-room",
     department: "buyume",
-    rect: { x: 5.2, z: ROW1_Z, w: 4.6, d: ROW1_D },
-    deskLocal: [2.65, 1.4],
-    chairLocal: [2.65, 2.12],
-    bedLocal: [1.1, 3.35],
-    waypointLocal: [2.05, 2.85],
+    rect: { x: HALF_W - 4.7, z: ROW1_Z, w: 4.7, d: ROW1_D },
+    deskLocal: [2.72, 1.44],
+    chairLocal: [2.72, 2.16],
+    bedLocal: [1.15, 3.3],
+    waypointLocal: [2.1, 2.85],
   },
-  // Row 2 — Tech | Sponsor | Store (+ right staircase terrace)
+  // Row 2 — Tech | Sponsor | Store (+ right staircase landing)
   {
     id: "tech",
     kind: "main-room",
     department: "istihbarat",
-    rect: { x: -HALF_W, z: ROW2_Z, w: 4.6, d: ROW2_D },
-    deskLocal: [2.65, 1.35],
-    chairLocal: [2.65, 2.08],
-    bedLocal: [1.1, 3.25],
-    waypointLocal: [2.05, 2.78],
+    rect: { x: -HALF_W, z: ROW2_Z, w: 4.7, d: ROW2_D },
+    deskLocal: [2.72, 1.4],
+    chairLocal: [2.72, 2.12],
+    bedLocal: [1.15, 3.2],
+    waypointLocal: [2.1, 2.78],
   },
   {
     id: "sponsor",
     kind: "main-room",
     department: "buyume",
-    rect: { x: -4.76, z: ROW2_Z, w: 5.68, d: ROW2_D },
-    deskLocal: [3.15, 1.35],
-    chairLocal: [3.15, 2.08],
-    bedLocal: [1.25, 3.25],
-    waypointLocal: [2.35, 2.78],
+    rect: { x: -HALF_W + 4.7 + GAP, z: ROW2_Z, w: 5.8, d: ROW2_D },
+    deskLocal: [3.2, 1.4],
+    chairLocal: [3.2, 2.12],
+    bedLocal: [1.3, 3.2],
+    waypointLocal: [2.4, 2.78],
   },
   {
     id: "store",
     kind: "main-room",
     department: "buyume",
-    rect: { x: 1.36, z: ROW2_Z, w: 5.68, d: ROW2_D },
-    deskLocal: [3.15, 1.35],
-    chairLocal: [3.15, 2.08],
-    bedLocal: [1.25, 3.25],
-    waypointLocal: [2.35, 2.78],
+    rect: { x: -HALF_W + 4.7 + GAP + 5.8 + GAP, z: ROW2_Z, w: 5.8, d: ROW2_D },
+    deskLocal: [3.2, 1.4],
+    chairLocal: [3.2, 2.12],
+    bedLocal: [1.3, 3.2],
+    waypointLocal: [2.4, 2.78],
   },
 ];
 
 const MAIN_SPEC_BY_ID = new Map<string, MainRoomSpec>(MAIN_ROOM_SPECS.map((s) => [s.id, s]));
 
+/** Walkway strips between rooms for crisp architectural separation. */
+const WALKWAYS: Rect[] = [
+  // Horizontal corridor between Row 0 and Row 1
+  { x: -HALF_W + 0.15, z: ROW0_Z + ROW0_D + 0.08, w: DECK_W - 0.3, d: GAP - 0.16 },
+  // Horizontal corridor between Row 1 and Row 2
+  { x: -HALF_W + 0.15, z: ROW1_Z + ROW1_D + 0.08, w: DECK_W - 0.3, d: GAP - 0.16 },
+  // Vertical walkways inside Row 0
+  { x: ROW0_X0 + ROW0_W + 0.08, z: ROW0_Z + 0.1, w: GAP - 0.16, d: ROW0_D - 0.1 },
+  { x: ROW0_X0 + ROW0_W * 2 + GAP + 0.08, z: ROW0_Z + 0.1, w: GAP - 0.16, d: ROW0_D - 0.1 },
+  // Vertical walkways flanking Manager Atrium
+  { x: -HALF_W + 4.7 + 0.08, z: ROW1_Z, w: GAP - 0.16, d: ROW1_D + GAP + ROW2_D },
+  { x: HALF_W - 4.7 - GAP + 0.08, z: ROW1_Z, w: GAP - 0.16, d: ROW1_D },
+  // Vertical walkway between Sponsor and Store
+  { x: -HALF_W + 4.7 + GAP + 5.8 + 0.08, z: ROW2_Z, w: GAP - 0.16, d: ROW2_D },
+  // Vertical walkway between Store and right stairs landing
+  { x: -HALF_W + 4.7 + GAP + 5.8 * 2 + GAP + 0.08, z: ROW2_Z, w: GAP - 0.16, d: ROW2_D },
+];
+
 /** Non-agent roles rendered as physical furniture in the Manager Atrium corners. */
 const FURNITURE_SPECS: Record<string, { furnitureKind: FurnitureKind; rect: Rect }> = {
   bridge: {
     furnitureKind: "server-rack",
-    rect: { x: -4.45, z: ROW1_Z + 0.35, w: 1.05, d: 0.95 },
+    rect: { x: -4.85, z: ROW1_Z + 0.38, w: 1.05, d: 0.95 },
   },
   info: {
     furnitureKind: "bookshelf",
-    rect: { x: 3.35, z: ROW1_Z + 0.35, w: 1.15, d: 0.95 },
+    rect: { x: 3.75, z: ROW1_Z + 0.38, w: 1.15, d: 0.95 },
   },
 };
 
@@ -257,30 +293,33 @@ const SIDE_DESK_ORDER = [
   "news",
 ];
 
-const SIDE_DESK_W = 1.65;
-const SIDE_DESK_D = 1.95;
-const SIDE_DESK_STEP_X = 2.05;
-const SIDE_ROW_A_Z = 5.45;
-const SIDE_ROW_B_Z = 8.15;
-const SIDE_X0 = -9.15;
+const SIDE_DESK_W = 1.68;
+const SIDE_DESK_D = 1.92;
+const SIDE_DESK_STEP_X = 2.15;
+const SIDE_ROW_A_Z = 5.65;
+const SIDE_ROW_B_Z = 8.35;
+const SIDE_X0 = -9.95;
 
-/** Pre-allocated 13 lounge cushion positions in the right corner of the Side Hall. */
+/**
+ * 13 low-profile dog beds loosely arranged in 2 organic rows inside the compact cozy corner.
+ * Walk targets for idle side dogs in Phase 3.
+ */
 export const LOUNGE_CUSHIONS: readonly Vec3[] = [
-  // 3 cols x 4 rows in lounge corner (x: 6.1..8.8, z: 5.95..9.7)
-  { x: 6.1, y: SIDE_ELEVATION + 0.08, z: 5.95 },
-  { x: 7.45, y: SIDE_ELEVATION + 0.08, z: 5.95 },
-  { x: 8.8, y: SIDE_ELEVATION + 0.08, z: 5.95 },
-  { x: 6.1, y: SIDE_ELEVATION + 0.08, z: 7.2 },
-  { x: 7.45, y: SIDE_ELEVATION + 0.08, z: 7.2 },
-  { x: 8.8, y: SIDE_ELEVATION + 0.08, z: 7.2 },
-  { x: 6.1, y: SIDE_ELEVATION + 0.08, z: 8.45 },
-  { x: 7.45, y: SIDE_ELEVATION + 0.08, z: 8.45 },
-  { x: 8.8, y: SIDE_ELEVATION + 0.08, z: 8.45 },
-  { x: 6.1, y: SIDE_ELEVATION + 0.08, z: 9.7 },
-  { x: 7.45, y: SIDE_ELEVATION + 0.08, z: 9.7 },
-  { x: 8.8, y: SIDE_ELEVATION + 0.08, z: 9.7 },
-  // 13th cushion along lounge rug border (used if 13 active side agents exist)
-  { x: 4.85, y: SIDE_ELEVATION + 0.08, z: 9.7 },
+  // Row 1 (7 beds, gentle organic stagger)
+  { x: 6.18, y: SIDE_ELEVATION + 0.08, z: 6.82 },
+  { x: 6.76, y: SIDE_ELEVATION + 0.08, z: 6.96 },
+  { x: 7.34, y: SIDE_ELEVATION + 0.08, z: 6.80 },
+  { x: 7.92, y: SIDE_ELEVATION + 0.08, z: 6.94 },
+  { x: 8.50, y: SIDE_ELEVATION + 0.08, z: 6.82 },
+  { x: 9.08, y: SIDE_ELEVATION + 0.08, z: 6.98 },
+  { x: 9.64, y: SIDE_ELEVATION + 0.08, z: 6.84 },
+  // Row 2 (6 beds, loosely offset between Row 1 spots)
+  { x: 6.46, y: SIDE_ELEVATION + 0.08, z: 8.12 },
+  { x: 7.06, y: SIDE_ELEVATION + 0.08, z: 7.96 },
+  { x: 7.66, y: SIDE_ELEVATION + 0.08, z: 8.14 },
+  { x: 8.26, y: SIDE_ELEVATION + 0.08, z: 7.98 },
+  { x: 8.86, y: SIDE_ELEVATION + 0.08, z: 8.12 },
+  { x: 9.46, y: SIDE_ELEVATION + 0.08, z: 7.98 },
 ];
 
 function sideDeskRect(index: number): Rect {
@@ -292,10 +331,9 @@ function sideDeskRect(index: number): Rect {
     return { x: SIDE_X0 + col * SIDE_DESK_STEP_X, z: SIDE_ROW_B_Z, w: SIDE_DESK_W, d: SIDE_DESK_D };
   }
   if (index === 13) {
-    // 14th slot sits neatly at Row B, column 6 (x = +3.15)
+    // 14th slot sits neatly at Row B, column 6
     return { x: SIDE_X0 + 6 * SIDE_DESK_STEP_X, z: SIDE_ROW_B_Z, w: SIDE_DESK_W, d: SIDE_DESK_D };
   }
-  // Overflow row in front of side hall (never clashes)
   const extra = index - 14;
   const col = extra % 7;
   const row = Math.floor(extra / 7);
@@ -311,9 +349,9 @@ function cushionPosition(index: number): Vec3 {
   if (index < LOUNGE_CUSHIONS.length) return { ...LOUNGE_CUSHIONS[index] };
   const extra = index - LOUNGE_CUSHIONS.length;
   return {
-    x: 5.9 + (extra % 3) * 1.35,
+    x: 6.2 + (extra % 6) * 0.62,
     y: SIDE_ELEVATION + 0.08,
-    z: 10.65 + Math.floor(extra / 3) * 1.15,
+    z: 9.15 + Math.floor(extra / 6) * 0.85,
   };
 }
 
@@ -332,7 +370,7 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
   const sideDeskRoles: { role: LayoutRoleInput; department: DeptId }[] = [];
 
   for (const r of roles) {
-    if (byId.has(r.id)) continue; // guard against duplicate ids in input
+    if (byId.has(r.id)) continue;
     const tier = tierOf({ id: r.id, tier: r.tier });
     const department = deptOf({ department: r.department as DeptId | undefined, team: r.team });
 
@@ -349,7 +387,7 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
         zone: "atrium",
         rect: { ...furn.rect },
         elevation: MAIN_ELEVATION,
-        center: { x: cx, y: MAIN_ELEVATION + 0.7, z: cz },
+        center: { x: cx, y: MAIN_ELEVATION + 0.75, z: cz },
         desk: { x: cx, y: MAIN_ELEVATION + 0.85, z: cz },
         chair: { x: cx, y: MAIN_ELEVATION + 0.12, z: cz + 0.6 },
         bed: { x: cx, y: MAIN_ELEVATION + 0.12, z: cz + 0.6 },
@@ -381,7 +419,7 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
         zone: mainSpec.kind === "atrium" ? "atrium" : "main",
         rect: { ...rect },
         elevation: y,
-        center: { x: rect.x + rect.w / 2, y: y + 0.6, z: rect.z + rect.d / 2 },
+        center: { x: rect.x + rect.w / 2, y: y + 0.7, z: rect.z + rect.d / 2 },
         desk,
         chair,
         bed,
@@ -398,7 +436,6 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
     sideDeskRoles.push({ role: r, department });
   }
 
-  // Deterministic ordering inside Side Hall: known roles first in grouped order, then unknowns alphabetically
   sideDeskRoles.sort((a, b) => {
     const ia = SIDE_DESK_ORDER.indexOf(a.role.id);
     const ib = SIDE_DESK_ORDER.indexOf(b.role.id);
@@ -419,9 +456,8 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
     const bed = cushionPosition(idx);
     if (idx >= cushions.length) cushions.push({ ...bed });
 
-    // Corridor waypoint at z = 7.62 (between Row A & Row B) so dogs walk cleanly around desks
-    const aisleZ = idx < 7 ? 7.62 : 10.3;
-    const wp1: Vec3 = { x: Math.min(bed.x, 5.2), y: y + 0.1, z: aisleZ };
+    const aisleZ = idx < 7 ? 7.82 : 10.45;
+    const wp1: Vec3 = { x: Math.min(bed.x, 5.45), y: y + 0.1, z: aisleZ };
     const wp2: Vec3 = { x: deskX, y: y + 0.1, z: aisleZ };
     const chair: Vec3 = { x: deskX, y: y + 0.1, z: chairZ };
 
@@ -446,7 +482,6 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
     byId.set(r.id, slot);
   });
 
-  // Compute total bounds (handles overflow side rows gracefully)
   let minX = MAIN_DECK.x;
   let maxX = MAIN_DECK.x + MAIN_DECK.w;
   let minZ = MAIN_DECK.z;
@@ -468,21 +503,43 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
 
   const bounds = { minX, maxX, minZ, maxZ, w: maxX - minX, d: maxZ - minZ };
 
-  // Camera presets for filters
-  const presets: Record<OfficeFilter, CameraTarget> = {
-    all: { center: { x: 0, y: 0, z: (minZ + maxZ) / 2 }, zoom: 1.05 },
-    main: { center: { x: 0, y: 0.25, z: -3.1 }, zoom: 1.24 },
-    side: { center: { x: -0.35, y: SIDE_ELEVATION + 0.2, z: 7.8 }, zoom: 1.38 },
+  // Exact 3D framing boxes for each filter preset
+  const presetBoxes: Record<OfficeFilter, Box3Data> = {
+    all: {
+      minX: bounds.minX - 0.45,
+      maxX: bounds.maxX + 0.45,
+      minY: SIDE_ELEVATION - 0.65,
+      maxY: WALL_HEIGHT + 0.15,
+      minZ: bounds.minZ - 0.45,
+      maxZ: bounds.maxZ + 0.45,
+    },
+    main: {
+      minX: MAIN_DECK.x + 1.0,
+      maxX: MAIN_DECK.x + MAIN_DECK.w - 1.0,
+      minY: MAIN_ELEVATION,
+      maxY: WALL_HEIGHT + 0.25,
+      minZ: MAIN_DECK.z + 0.6,
+      maxZ: MAIN_DECK.z + MAIN_DECK.d - 0.8,
+    },
+    side: {
+      minX: sideDeck.x + 0.6,
+      maxX: sideDeck.x + sideDeck.w - 0.6,
+      minY: SIDE_ELEVATION - 0.15,
+      maxY: SIDE_ELEVATION + 1.0,
+      minZ: sideDeck.z + 0.15,
+      maxZ: sideDeck.z + sideDeck.d - 0.15,
+    },
   };
 
-  // Department camera presets (computed from main rooms of each department, falling back to all roles)
+  const deptBoxes = {} as Record<DeptId, Box3Data>;
   const deptPresets = {} as Record<DeptId, CameraTarget>;
   const depts: DeptId[] = ["yonetim", "muhendislik", "buyume", "istihbarat"];
   for (const d of depts) {
     const mainMatches = slots.filter((s) => s.department === d && s.tier === "main");
     const matches = mainMatches.length ? mainMatches : slots.filter((s) => s.department === d);
     if (!matches.length) {
-      deptPresets[d] = { ...presets.all };
+      deptBoxes[d] = { ...presetBoxes.all };
+      deptPresets[d] = { center: { x: 0, y: 0, z: (minZ + maxZ) / 2 }, zoom: 1.0 };
       continue;
     }
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -492,20 +549,38 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
       z0 = Math.min(z0, m.rect.z);
       z1 = Math.max(z1, m.rect.z + m.rect.d);
     }
+    deptBoxes[d] = {
+      minX: x0 - 0.7,
+      maxX: x1 + 0.7,
+      minY: MAIN_ELEVATION - 0.1,
+      maxY: WALL_HEIGHT + 0.65,
+      minZ: z0 - 0.7,
+      maxZ: z1 + 0.7,
+    };
     const span = Math.max(x1 - x0, z1 - z0);
     deptPresets[d] = {
       center: { x: (x0 + x1) / 2, y: 0.4, z: (z0 + z1) / 2 },
-      zoom: span <= 6 ? 2.35 : span <= 12 ? 1.8 : 1.55,
+      zoom: span <= 6 ? 2.2 : span <= 12 ? 1.7 : 1.45,
     };
   }
+
+  const presets: Record<OfficeFilter, CameraTarget> = {
+    all: { center: { x: 0, y: 0, z: (minZ + maxZ) / 2 }, zoom: 1.0 },
+    main: { center: { x: 0, y: 0.3, z: MAIN_DECK.z + MAIN_DECK.d / 2 }, zoom: 1.35 },
+    side: { center: { x: 0, y: SIDE_ELEVATION + 0.2, z: sideDeck.z + sideDeck.d / 2 }, zoom: 1.65 },
+  };
 
   return {
     slots,
     byId,
     mainDeck: MAIN_DECK,
     sideDeck,
+    walkways: WALKWAYS,
+    loungeRect: LOUNGE_RECT,
     bounds,
     cushions,
+    presetBoxes,
+    deptBoxes,
     presets,
     deptPresets,
   };

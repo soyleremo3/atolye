@@ -23,7 +23,7 @@ export function buildRoomProp(
     case "shoot": {
       // Mini basketball hoop mounted on left wall + ball basket with 3 orange basketballs
       const hoop = new THREE.Group();
-      hoop.position.set(WALL_THICKNESS + 0.04, 1.24, 1.95);
+      hoop.position.set(WALL_THICKNESS + 0.04, 1.58, 1.95);
       hoop.rotation.y = Math.PI / 2;
 
       const board = kit.rbox(0.84, 0.56, 0.04, kit.mat(pal.offWhite, { roughness: 0.55 }), 0.015);
@@ -76,7 +76,7 @@ export function buildRoomProp(
     case "coach": {
       // Tactical coaching whiteboard mounted on left wall with basketball court play diagram
       const wb = new THREE.Group();
-      wb.position.set(WALL_THICKNESS + 0.05, 1.05, 1.95);
+      wb.position.set(WALL_THICKNESS + 0.05, 1.36, 1.95);
       wb.rotation.y = Math.PI / 2;
 
       const frame = kit.rbox(1.32, 0.84, 0.05, kit.mat(pal.woodDark, { roughness: 0.72 }), 0.015);
@@ -287,7 +287,7 @@ export function buildRoomProp(
       badgeColors.forEach((col, i) => {
         const badge = kit.cyl(0.11, 0.11, 0.03, kit.mat(col, { roughness: 0.5 }), 16, false);
         badge.rotation.z = Math.PI / 2;
-        badge.position.set(WALL_THICKNESS + 0.025, 1.32, 1.45 + i * 0.32);
+        badge.position.set(WALL_THICKNESS + 0.025, 1.62, 1.45 + i * 0.32);
         g.add(badge);
       });
       break;
@@ -358,7 +358,7 @@ export function buildRoomProp(
 
       // Wall clock mounted on back wall
       const clock = new THREE.Group();
-      clock.position.set(1.05, WALL_HEIGHT - 0.42, WALL_THICKNESS + 0.03);
+      clock.position.set(1.1, WALL_HEIGHT - 0.52, WALL_THICKNESS + 0.03);
       const bezel = kit.cyl(0.25, 0.25, 0.05, kit.mat(pal.woodDark, { roughness: 0.7 }), 24, false);
       bezel.rotation.x = Math.PI / 2;
       clock.add(bezel);

@@ -1,19 +1,41 @@
 /**
- * Frosted-glass HTML CSS2D cards for Office v4.
- * - Main team: larger frosted-glass card with name + status line (expands on hover with did/next)
- * - Side team: compact pill card (name + status dot; expands on hover; idle reads "yönetici iş verince")
- * - Non-agent furniture (`bridge`, `info`): subtle architectural furniture tag
+ * Frosted-glass HTML CSS2D cards for Office v4 with screen-space collision avoidance.
+ *
+ * Rules:
+ * - Main cards: compact (max ~170px), anchored above each room's back-left wall corner.
+ *   "Yönetici ve dağıtıcı" shortened to "Yönetici". Full card (did/next) only on hover or click.
+ * - Side hall labels:
+ *   - In "Hepsi" & "Ana ekip": visible ONLY for working / blocked / failed (or hovered/selected).
+ *   - In "Yan ekip": all pills visible, small, above the desk's back edge.
+ *   - Dot colors: idle/waiting = grey, working = pulsing orange, done = green,
+ *     blocked = amber, failed = red, planned = dashed grey. Never green for an idle side role.
+ * - Non-agent furniture (`bridge`, `info`): tags shown ONLY on hover (or selected).
  */
+import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { WALL_HEIGHT, type AgentSlot } from "./layout";
-import type { OfficeAgent, OfficeFilter } from "./types";
+import type { OfficeAgent, OfficeFilter, OfficeState } from "./types";
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** Short compact label for Side Hall pills so 13 desks stay crisp and non-overlapping. */
+/** Recent completion window (10 min): older side "done" states render as idle/waiting (grey), never green. */
+const RECENT_DONE_MS = 10 * 60_000;
+
+const MAIN_CARD_LABELS: Record<string, string> = {
+  manager: "Yönetici",
+  shoot: "Shoot",
+  coach: "Coach",
+  quality: "Kalite",
+  auditor: "Denetçi",
+  social: "Sosyal medya",
+  sponsor: "Sponsorluk",
+  store: "Mağaza",
+  tech: "Yeni teknoloji",
+};
+
 const SIDE_SHORT_LABELS: Record<string, string> = {
   reporter: "Raporcu",
   design: "Tasarım",
@@ -37,6 +59,17 @@ export type CardEntry = {
   obj: CSS2DObject;
 };
 
+/** Determines visual status for dots/badges (old side-role "done" displays as idle/waiting grey). */
+export function displayStateOf(slot: AgentSlot, agent: OfficeAgent, nowMs = Date.now()): OfficeState {
+  if (agent.state === "planned") return "planned";
+  if (agent.state === "working" || agent.state === "blocked" || agent.state === "failed") return agent.state;
+  if (slot.tier === "side" && agent.state === "done") {
+    const t = agent.lastRun ? Date.parse(agent.lastRun) : NaN;
+    if (Number.isNaN(t) || nowMs - t > RECENT_DONE_MS) return "idle";
+  }
+  return agent.state;
+}
+
 export function createCard(
   slot: AgentSlot,
   agent: OfficeAgent,
@@ -54,14 +87,16 @@ export function createCard(
 
   const obj = new CSS2DObject(el);
   if (slot.kind === "atrium") {
-    obj.position.set(slot.center.x, slot.elevation + WALL_HEIGHT + 0.95, slot.rect.z + 1.0);
+    // Back-left edge of Atrium so it never covers the central floor/desk
+    obj.position.set(slot.rect.x + 2.35, slot.elevation + WALL_HEIGHT + 0.12, slot.rect.z + 0.45);
   } else if (slot.kind === "main-room") {
-    obj.position.set(slot.center.x, slot.elevation + WALL_HEIGHT + 0.72, slot.rect.z + 0.85);
+    // Anchored above the room's back-left wall corner so the room floor stays completely clear
+    obj.position.set(slot.rect.x + 0.45, slot.elevation + WALL_HEIGHT + 0.42, slot.rect.z + 0.42);
   } else if (slot.kind === "furniture") {
     obj.position.set(slot.center.x, slot.elevation + 1.85, slot.center.z);
   } else {
-    // Side hall desk
-    obj.position.set(slot.desk.x, slot.elevation + 1.38, slot.desk.z);
+    // Anchored above the side desk's back edge so desks stay fully visible
+    obj.position.set(slot.desk.x, slot.elevation + 1.04, slot.desk.z - 0.34);
   }
 
   const entry: CardEntry = { id: slot.id, slot, el, obj };
@@ -76,9 +111,8 @@ export function updateCardContent(
   hovered: boolean,
 ): void {
   const { slot, el } = entry;
-  const st = agent.state;
 
-  // Non-agent furniture tag (`bridge`, `info`)
+  // Non-agent furniture tag (`bridge`, `info`) — visible only on hover/select
   if (slot.kind === "furniture") {
     const tag = slot.furnitureKind === "server-rack" ? "Köprü · sunucu" : "Bilgi · kitaplık";
     el.className = `office-card v4-furn${selected ? " sel" : ""}${hovered ? " hov" : ""}`;
@@ -88,32 +122,34 @@ export function updateCardContent(
   }
 
   const isSide = slot.tier === "side";
+  const st = displayStateOf(slot, agent);
   const isUrgent = st === "working" || st === "blocked" || st === "failed";
-  const isQuiet = !isUrgent && st !== "done";
-  const mark =
+  const expanded = hovered || selected;
+
+  const dotCls =
     st === "working"
-      ? '<i class="dot live"></i>'
+      ? "dot st-dot-working"
       : st === "done"
-        ? isSide
-          ? '<i class="dot ready"></i>'
-          : '<i class="ok">✓</i>'
+        ? "dot st-dot-done"
         : st === "blocked"
-          ? '<i class="warn">!</i>'
+          ? "dot st-dot-blocked"
           : st === "failed"
-            ? '<i class="bad">✗</i>'
+            ? "dot st-dot-failed"
             : st === "planned"
-              ? '<i class="dot planned"></i>'
-              : '<i class="dot ready"></i>';
+              ? "dot st-dot-planned"
+              : "dot st-dot-idle";
+
+  const mark = `<i class="${dotCls}"></i>`;
 
   const statusLine =
     st === "planned"
       ? "yakında"
-      : isSide && !isUrgent
+      : isSide && st === "idle"
         ? "yönetici iş verince"
         : agent.line;
 
   const extraDetail =
-    hovered && (agent.did || agent.next || agent.blockedOn)
+    expanded && (agent.did || agent.next || agent.blockedOn)
       ? `<small class="v4-card-extra">${escHtml(
           clip(
             agent.blockedOn
@@ -121,14 +157,17 @@ export function updateCardContent(
               : agent.did
                 ? `Son: ${agent.did}${agent.next ? ` · Sıradaki: ${agent.next}` : ""}`
                 : agent.next || "",
-            96,
+            110,
           ),
         )}</small>`
       : "";
 
-  // Side cards stay compact (dot + short name) unless actively working/blocked/failed or hovered/selected
-  const compactSide = isSide && !isUrgent && !hovered && !selected;
-  const displayName = compactSide ? (SIDE_SHORT_LABELS[slot.id] ?? agent.label.split(/\s+/)[0]) : agent.label;
+  const compactSide = isSide && !isUrgent && !expanded;
+  const displayName = isSide
+    ? compactSide
+      ? SIDE_SHORT_LABELS[slot.id] ?? agent.label.split(/\s+/)[0]
+      : agent.label
+    : MAIN_CARD_LABELS[slot.id] ?? agent.label;
 
   el.className = [
     "office-card",
@@ -136,9 +175,8 @@ export function updateCardContent(
     `st-${st}`,
     `pv-${agent.provider}`,
     compactSide ? "v4-compact" : "",
-    isQuiet && !isSide ? "quiet" : "",
+    expanded ? "hov" : "",
     selected ? "sel" : "",
-    hovered ? "hov" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -148,7 +186,7 @@ export function updateCardContent(
   if (compactSide) {
     el.innerHTML = `<b>${mark}<span class="v4-lbl">${escHtml(displayName)}</span></b>`;
   } else {
-    el.innerHTML = `<b>${escHtml(displayName)}</b><span>${mark}<span class="v4-line-txt">${escHtml(clip(statusLine, isSide ? 34 : 42))}</span></span>${extraDetail}`;
+    el.innerHTML = `<b>${escHtml(displayName)}</b><span class="v4-status">${mark}<span class="v4-line-txt">${escHtml(clip(statusLine, isSide ? 30 : 34))}</span></span>${extraDetail}`;
   }
 }
 
@@ -164,23 +202,149 @@ export function updateCardVisibility(
   },
 ): void {
   const { slot, obj } = entry;
-  const st = agent.state;
+  const st = displayStateOf(slot, agent);
   const isSel = entry.id === opts.selected;
   const isHov = entry.id === opts.hovered;
+  const isUrgent = st === "working" || st === "blocked" || st === "failed";
 
-  if (opts.filter === "main" && slot.tier === "side" && slot.kind !== "furniture") {
-    obj.visible = false;
-    return;
-  }
-  if (opts.filter === "side" && slot.tier === "main") {
-    obj.visible = false;
-    return;
-  }
+  // 1. Non-agent furniture (`bridge`, `info`): ONLY on hover or selection
   if (slot.kind === "furniture") {
-    obj.visible = opts.filter !== "side" && (opts.showAllLabels || opts.zoom > 1.35 || isSel || isHov);
+    obj.visible = isHov || isSel;
     return;
   }
 
-  const important = st === "working" || st === "blocked" || st === "failed" || st === "done" || !!agent.lead;
-  obj.visible = opts.showAllLabels || opts.zoom > 1.45 || important || isSel || isHov;
+  // 2. Side hall labels:
+  //    - In "Hepsi" & "Ana ekip": ONLY for working / blocked / failed (or hovered/selected)
+  //    - In "Yan ekip": ALL side pills visible
+  if (slot.tier === "side") {
+    if (opts.filter === "side") {
+      obj.visible = opts.showAllLabels || isUrgent || isHov || isSel;
+    } else {
+      obj.visible = isUrgent || isHov || isSel;
+    }
+    return;
+  }
+
+  // 3. Main team cards:
+  //    - Hidden in "Yan ekip" filter unless hovered/selected
+  if (opts.filter === "side") {
+    obj.visible = isHov || isSel;
+    return;
+  }
+
+  const important = isUrgent || st === "done" || !!agent.lead;
+  obj.visible = opts.showAllLabels || opts.zoom > 1.35 || important || isSel || isHov;
+}
+
+type PlacedRect = { left: number; right: number; top: number; bottom: number };
+
+function overlaps(a: PlacedRect, b: PlacedRect, pad = 4): boolean {
+  return a.left < b.right + pad && a.right + pad > b.left && a.top < b.bottom + pad && a.bottom + pad > b.top;
+}
+
+/**
+ * Simple screen-space collision avoidance for visible cards:
+ * - Nudges colliding cards vertically via marginTop (never conflicts with CSS2DRenderer transform)
+ * - At overview zoom ("all"), if a main card still overlaps after nudging, collapses to name-only
+ */
+export function resolveCardCollisions(
+  cards: Map<string, CardEntry>,
+  agents: Map<string, OfficeAgent>,
+  camera: THREE.Camera,
+  hostW: number,
+  hostH: number,
+  opts: { filter: OfficeFilter; selected: string | null; hovered: string | null },
+): void {
+  if (hostW <= 0 || hostH <= 0) return;
+
+  type Item = {
+    entry: CardEntry;
+    sx: number;
+    sy: number;
+    w: number;
+    h: number;
+    priority: number;
+    pinned: boolean;
+  };
+
+  const items: Item[] = [];
+  const proj = new THREE.Vector3();
+
+  for (const [id, entry] of cards) {
+    entry.el.style.marginTop = "0px";
+    entry.el.classList.remove("v4-name-only");
+    if (!entry.obj.visible) continue;
+
+    entry.obj.getWorldPosition(proj);
+    proj.project(camera);
+    const sx = (proj.x * 0.5 + 0.5) * hostW;
+    const sy = (-proj.y * 0.5 + 0.5) * hostH;
+
+    const rect = entry.el.getBoundingClientRect();
+    const w = rect.width || entry.el.offsetWidth || (entry.slot.tier === "side" ? 74 : 122);
+    const h = rect.height || entry.el.offsetHeight || (entry.slot.tier === "side" ? 20 : 32);
+    const agent = agents.get(id);
+    const st = agent ? displayStateOf(entry.slot, agent) : "idle";
+    const pinned = id === opts.hovered || id === opts.selected || st === "working" || st === "blocked" || st === "failed";
+    const priority = id === opts.hovered ? 0 : id === opts.selected ? 1 : st === "working" ? 2 : pinned ? 3 : 4;
+    items.push({ entry, sx, sy, w, h, priority, pinned });
+  }
+
+  // Higher priority first, then top-to-bottom on screen
+  items.sort((a, b) => a.priority - b.priority || a.sy - b.sy);
+
+  const placed: PlacedRect[] = [];
+  const rectAt = (it: Item, dy: number, hOverride?: number): PlacedRect => {
+    const h = hOverride ?? it.h;
+    return {
+      left: it.sx - it.w / 2,
+      right: it.sx + it.w / 2,
+      top: it.sy - h / 2 + dy,
+      bottom: it.sy + h / 2 + dy,
+    };
+  };
+
+  const candidates = [0, -16, 16, -28, 28, -40, 40];
+
+  for (const it of items) {
+    if (it.pinned) {
+      placed.push(rectAt(it, 0));
+      continue;
+    }
+
+    let bestDy: number | null = null;
+    for (const dy of candidates) {
+      const r = rectAt(it, dy);
+      if (!placed.some((p) => overlaps(r, p))) {
+        bestDy = dy;
+        break;
+      }
+    }
+
+    if (bestDy !== null) {
+      if (bestDy !== 0) it.entry.el.style.marginTop = `${bestDy}px`;
+      placed.push(rectAt(it, bestDy));
+      continue;
+    }
+
+    // Still overlapping at overview zoom -> collapse non-pinned main card to name-only
+    if (opts.filter === "all" && it.entry.slot.tier === "main") {
+      it.entry.el.classList.add("v4-name-only");
+      const compactH = Math.min(it.h, 21);
+      let compactDy = 0;
+      for (const dy of [0, -12, 12, -22, 22]) {
+        const r = rectAt(it, dy, compactH);
+        if (!placed.some((p) => overlaps(r, p))) {
+          compactDy = dy;
+          break;
+        }
+      }
+      if (compactDy !== 0) it.entry.el.style.marginTop = `${compactDy}px`;
+      placed.push(rectAt(it, compactDy, compactH));
+    } else {
+      // Nudge slightly up as best effort
+      it.entry.el.style.marginTop = "-16px";
+      placed.push(rectAt(it, -16));
+    }
+  }
 }

@@ -1,11 +1,11 @@
 /**
- * Atolye Agent Office v4 — Isometric Diorama Engine (Phase 2: static diorama + lighting + props + cards).
+ * Atolye Agent Office v4 — Isometric Diorama Engine (Phase 2.5: polished framing, cards, walkways, cozy lounge).
  * Keeps the exact public API of legacy DogOffice so AgentsOffice3D switches cleanly via settings toggle.
  *
  * Performance commitments:
  * - pixelRatio <= 1.5
  * - shadow map updated only when layout or theme changes (autoUpdate = false)
- * - shared geometry/material pool (BuildKit) + InstancedMesh for Side Hall desks
+ * - shared geometry/material pool (BuildKit) + InstancedMesh for Side Hall desks & cozy beds
  * - 30 fps idle / 60 fps during camera interaction or tweening; 0 fps when hidden/inactive
  * - full GPU resource disposal in dispose()
  */
@@ -17,7 +17,13 @@ import { BuildKit } from "./build/furniture";
 import { buildMainRoom, type BuiltRoom } from "./build/room";
 import { buildSideHall, type BuiltSideHall } from "./build/sideHall";
 import { OfficeCamera } from "./camera";
-import { createCard, updateCardContent, updateCardVisibility, type CardEntry } from "./cards";
+import {
+  createCard,
+  resolveCardCollisions,
+  updateCardContent,
+  updateCardVisibility,
+  type CardEntry,
+} from "./cards";
 import { computeLayout, type OfficeLayout } from "./layout";
 import { PALETTES } from "./palette";
 import type { OfficeAgent, OfficeFilter, OfficeHit, OfficeOptions, OfficeState, OfficeTheme } from "./types";
@@ -36,6 +42,7 @@ export class Office {
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   private fill: THREE.DirectionalLight;
+  private rim: THREE.DirectionalLight;
 
   private theme: OfficeTheme;
   private filter: OfficeFilter = "all";
@@ -58,6 +65,7 @@ export class Office {
   private frameId = 0;
   private fastUntil = 0;
   private lastFrame = 0;
+  private cardsDirty = true;
 
   constructor(private host: HTMLElement, private opts: OfficeOptions) {
     this.theme = opts.theme ?? "light";
@@ -87,7 +95,7 @@ export class Office {
     this.scene.add(this.hemi);
 
     const sun = new THREE.DirectionalLight(0xfff3df, 1.95);
-    sun.position.set(-15, 28, 13);
+    sun.position.set(-16, 30, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
@@ -98,8 +106,14 @@ export class Office {
     this.scene.add(sun.target);
 
     this.fill = new THREE.DirectionalLight(0xffe5cc, 0.45);
-    this.fill.position.set(18, 11, -10);
+    this.fill.position.set(18, 12, -10);
     this.scene.add(this.fill);
+
+    // Soft rim light behind diorama to separate dark studio edges cleanly from backdrop
+    this.rim = new THREE.DirectionalLight(0x9ec0ff, 0.25);
+    this.rim.position.set(-14, 10, -24);
+    this.scene.add(this.rim);
+
     this.applyLighting();
 
     const el = this.renderer.domElement;
@@ -114,13 +128,16 @@ export class Office {
 
     const bumpFast = () => {
       this.fastUntil = performance.now() + 900;
+      this.cardsDirty = true;
     };
     this.camRig.controls.addEventListener("start", () => {
       this.fastUntil = Infinity;
+      this.camRig.clearActiveBox();
     });
     this.camRig.controls.addEventListener("end", bumpFast);
     this.camRig.controls.addEventListener("change", () => {
-      if (this.fastUntil !== Infinity) bumpFast();
+      this.cardsDirty = true;
+      if (this.fastUntil !== Infinity) this.fastUntil = performance.now() + 900;
     });
 
     this.frameId = requestAnimationFrame(this.loop);
@@ -157,7 +174,7 @@ export class Office {
       this.camRig.controls.target.copy(prevTarget);
       this.camRig.camera.position.copy(prevPos);
       this.camRig.camera.zoom = prevZoom;
-      this.handleResize();
+      this.camRig.updateFrustum(this.host);
       this.refreshDynamicState();
     }
   }
@@ -169,6 +186,7 @@ export class Office {
       this.camRig.flyToFilter(this.layout, filter, immediate);
     }
     this.refreshCardVisibility();
+    this.cardsDirty = true;
   }
 
   focus(id: string | null, zoom = 2.45): void {
@@ -180,8 +198,20 @@ export class Office {
     }
     const slot = this.layout.byId.get(id);
     if (!slot) return;
-    const z = slot.kind === "atrium" ? Math.min(zoom, 1.95) : slot.kind === "side-desk" ? Math.max(zoom, 2.55) : zoom;
-    this.camRig.flyTo({ center: slot.center, zoom: z }, 0.7);
+    const pad = slot.kind === "side-desk" ? 1.0 : 0.7;
+    this.camRig.flyToBox(
+      {
+        minX: slot.rect.x - pad,
+        maxX: slot.rect.x + slot.rect.w + pad,
+        minY: slot.elevation - 0.1,
+        maxY: slot.elevation + (slot.tier === "main" ? 2.4 : 1.3),
+        minZ: slot.rect.z - pad,
+        maxZ: slot.rect.z + slot.rect.d + pad,
+      },
+      zoom > 2.6 ? 0.05 : 0.14,
+      0.7,
+    );
+    this.cardsDirty = true;
   }
 
   focusDepartment(deptId: string | null): void {
@@ -195,8 +225,11 @@ export class Office {
       this.setFilter("side");
       return;
     }
-    const preset = this.layout.deptPresets[deptId as keyof OfficeLayout["deptPresets"]];
-    if (preset) this.camRig.flyTo(preset, 0.7);
+    const box = this.layout.deptBoxes[deptId as keyof OfficeLayout["deptBoxes"]];
+    if (box) {
+      this.camRig.flyToBox(box, 0.08, 0.7);
+      this.cardsDirty = true;
+    }
   }
 
   select(id: string | null): void {
@@ -205,6 +238,13 @@ export class Office {
     this.updateSelectionOutlines();
     if (prev && prev !== id) this.refreshSingleCard(prev);
     if (id) this.refreshSingleCard(id);
+    this.refreshCardVisibility();
+    this.cardsDirty = true;
+  }
+
+  /** Programmatic hover helper (also used by visual smoke verification). */
+  setHover(id: string | null): void {
+    this.setHovered(id);
   }
 
   setInsets(left: number, right: number): void {
@@ -215,6 +255,7 @@ export class Office {
   setShowAllLabels(all: boolean): void {
     this.showAllLabels = all;
     this.refreshCardVisibility();
+    this.cardsDirty = true;
   }
 
   setActive(active: boolean): void {
@@ -259,6 +300,8 @@ export class Office {
     this.sun.intensity = pal.sunInt;
     this.fill.color.setHex(pal.fillColor);
     this.fill.intensity = pal.fillInt;
+    this.rim.color.setHex(pal.rimColor);
+    this.rim.intensity = pal.rimInt;
   }
 
   private clearScene(): void {
@@ -281,7 +324,7 @@ export class Office {
     const layout = computeLayout(this.lastAgents);
     this.layout = layout;
 
-    // 1. Stepped diorama base, plinth, stairs, corner trees
+    // 1. Stepped diorama base, dark rim edge, walkways, stairs, corner trees
     this.world.add(buildDioramaBase(kit, layout));
 
     // 2. Main rooms & wall-less Manager Atrium
@@ -304,7 +347,7 @@ export class Office {
       }
     }
 
-    // 3. Lower-terrace Side Team Hall (InstancedMesh desks + lounge cushions)
+    // 3. Lower-terrace Side Team Hall (InstancedMesh desks + compact cozy lounge)
     const sideHall = buildSideHall(kit, layout, this.agentMap);
     this.world.add(sideHall.group);
     this.sideHall = sideHall;
@@ -328,24 +371,19 @@ export class Office {
 
     // Fit directional shadow frustum tightly around diorama bounds & refresh shadow map once
     const s = this.sun.shadow.camera as THREE.OrthographicCamera;
-    const half = Math.max(layout.bounds.w, layout.bounds.d) / 2 + 4.5;
+    const half = Math.max(layout.bounds.w, layout.bounds.d) / 2 + 5.0;
     s.left = s.bottom = -half;
     s.right = s.top = half;
     s.near = 2;
-    s.far = 75;
+    s.far = 80;
     s.updateProjectionMatrix();
     this.renderer.shadowMap.needsUpdate = true;
 
     if (resetCamera) {
-      this.camRig.resetToOverview(layout, this.host);
-      if (this.filter !== "all") {
-        this.camRig.flyToFilter(layout, this.filter, true);
-      }
-    } else {
-      this.camRig.setBounds(layout);
+      this.camRig.resetToFilter(layout, this.filter, this.host);
     }
-
     this.updateSelectionOutlines();
+    this.cardsDirty = true;
   }
 
   private refreshDynamicState(): void {
@@ -364,6 +402,7 @@ export class Office {
       updateCardContent(entry, a, id === this.selected, id === this.hovered);
     }
     this.refreshCardVisibility();
+    this.cardsDirty = true;
   }
 
   private refreshSingleCard(id: string): void {
@@ -393,17 +432,23 @@ export class Office {
     if (this.hovered === id) return;
     const prev = this.hovered;
     this.hovered = id;
-    this.fastUntil = performance.now() + 500;
+    this.fastUntil = performance.now() + 600;
     if (prev) this.refreshSingleCard(prev);
     if (id) this.refreshSingleCard(id);
     this.updateSelectionOutlines();
     this.refreshCardVisibility();
+    this.cardsDirty = true;
   }
 
   private updateSelectionOutlines(): void {
     for (const [id, room] of this.mainRooms) {
       room.selectOutline.visible = id === this.selected;
       room.hoverOutline.visible = id === this.hovered && id !== this.selected;
+      // Gently brighten room walls on hover
+      for (const m of room.wallMats) {
+        m.emissive.setHex(id === this.hovered ? 0xffffff : 0x000000);
+        m.emissiveIntensity = id === this.hovered ? (this.theme === "dark" ? 0.1 : 0.08) : 0;
+      }
     }
     if (this.atrium) {
       this.atrium.selectOutline.visible = this.atrium.id === this.selected;
@@ -424,7 +469,8 @@ export class Office {
     const h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.labels.setSize(w, h);
-    this.camRig.fit(this.host);
+    this.camRig.refit(this.host);
+    this.cardsDirty = true;
   }
 
   private hitTest(e: MouseEvent): OfficeHit | null {
@@ -461,7 +507,7 @@ export class Office {
   private onDouble = (e: MouseEvent): void => {
     const h = this.hitTest(e);
     if (h?.kind === "agent") {
-      this.focus(this.camRig.camera.zoom > 2.0 && this.selected === h.id ? null : h.id);
+      this.focus(this.camRig.camera.zoom > 2.2 && this.selected === h.id ? null : h.id);
     }
   };
 
@@ -488,14 +534,14 @@ export class Office {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.getElapsedTime();
 
-    // Subtle room hover lift (0.08 units)
+    // Smooth room hover lift (0.08 units)
     const liftK = 1 - Math.exp(-dt * 12);
     for (const [id, room] of this.mainRooms) {
       const targetY = room.baseY + (id === this.hovered ? 0.08 : 0);
       room.group.position.y += (targetY - room.group.position.y) * liftK;
     }
 
-    // Subtle bridge server rack LED shimmer (non-agent hardware indicator)
+    // Subtle bridge server rack LED shimmer
     if (this.atrium) {
       const baseInt = this.theme === "dark" ? 1.35 : 0.75;
       this.atrium.bridgeLeds.forEach((m, i) => {
@@ -503,9 +549,21 @@ export class Office {
       });
     }
 
-    this.camRig.update(dt);
+    const moved = this.camRig.update(dt);
     this.refreshCardVisibility();
     this.renderer.render(this.scene, this.camRig.camera);
     this.labels.render(this.scene, this.camRig.camera);
+
+    if (moved || this.cardsDirty) {
+      resolveCardCollisions(
+        this.cards,
+        this.agentMap,
+        this.camRig.camera,
+        this.host.clientWidth || 1,
+        this.host.clientHeight || 1,
+        { filter: this.filter, selected: this.selected, hovered: this.hovered },
+      );
+      this.cardsDirty = false;
+    }
   };
 }

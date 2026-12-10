@@ -27,7 +27,7 @@ export type BuiltAtrium = {
 export function buildAtrium(
   kit: BuildKit,
   slot: AgentSlot,
-  agent: OfficeAgent,
+  _agent: OfficeAgent,
   bridgeSlot?: AgentSlot,
   infoSlot?: AgentSlot,
 ): BuiltAtrium {
@@ -61,12 +61,12 @@ export function buildAtrium(
   rug.receiveShadow = true;
   g.add(rug);
 
-  // Floor label along front edge
-  const labelTex = kit.trackTexture(makeFloorLabelTexture(agent.label || "Yönetici Atriyumu", accent, pal, "center"));
+  // Floor label along front edge (large & bold)
+  const labelTex = kit.trackTexture(makeFloorLabelTexture("Yönetici Atriyumu", accent, pal, "center", 122));
   const labelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false }));
-  const label = new THREE.Mesh(kit.planeGeo(4.8, 0.56), labelMat);
+  const label = new THREE.Mesh(kit.planeGeo(5.6, 0.78), labelMat);
   label.rotation.x = -Math.PI / 2;
-  label.position.set(w / 2, 0.149, d - 0.34);
+  label.position.set(w / 2, 0.149, d - 0.38);
   g.add(label);
 
   // Freestanding architectural status monolith screen behind executive desk

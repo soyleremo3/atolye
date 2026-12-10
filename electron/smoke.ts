@@ -106,9 +106,19 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
 
       await pickTheme("light");
       await pickFilter("Hepsi");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(300);
       await shot("v4-light-all");
       await pickFilter("Ana ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(300);
       await shot("v4-light-main");
+      // Hover on a main room (Coach) to verify room lift, wall brightening, and expanded did/next card
+      await js(`window.__office?.setHover?.('coach')`);
+      await wait(600);
+      await shot("v4-light-hover");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(400);
       await pickFilter("Yan ekip");
       await shot("v4-light-side");
 

@@ -9,7 +9,7 @@ import * as THREE from "three";
 import { SIDE_ELEVATION, type AgentSlot, type OfficeLayout } from "../layout";
 import {
   DEPT_PASTELS,
-  LOUNGE_CUSHION_COLORS,
+  LOUNGE_BED_COLORS,
   makeFloorLabelTexture,
   makeRugTexture,
   shadeColor,
@@ -52,8 +52,8 @@ export function buildSideHall(
   const railGlassMat = kit.mat(pal.glass, { opacity: kit.isDark ? 0.28 : 0.44, roughness: 0.22 });
   const railFrameMat = kit.mat(pal.woodDark, { roughness: 0.72 });
   for (const [rx, rw] of [
-    [-5.3, 8.6],
-    [4.4, 8.8],
+    [-5.85, 9.4],
+    [4.75, 9.4],
   ] as const) {
     const pane = kit.rbox(rw, 0.48, 0.05, railGlassMat, 0.01, false);
     pane.position.set(rx, floorY + 0.26, sideDeck.z + 0.12);
@@ -63,12 +63,12 @@ export function buildSideHall(
     g.add(cap);
   }
 
-  // Architectural signage on hall floor
-  const hallLabelTex = kit.trackTexture(makeFloorLabelTexture("YAN EKİP SALONU · YÖNETİCİ İŞ VERİNCE", pal.woodDark, pal, "left"));
+  // Architectural signage on hall floor (bold & readable)
+  const hallLabelTex = kit.trackTexture(makeFloorLabelTexture("YAN EKİP SALONU", pal.woodDark, pal, "left", 118));
   const hallLabelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: hallLabelTex, transparent: true, depthWrite: false }));
-  const hallLabel = new THREE.Mesh(kit.planeGeo(7.6, 0.52), hallLabelMat);
+  const hallLabel = new THREE.Mesh(kit.planeGeo(5.8, 0.66), hallLabelMat);
   hallLabel.rotation.x = -Math.PI / 2;
-  hallLabel.position.set(sideDeck.x + 4.2, floorY + 0.008, sideDeck.z + sideDeck.d - 0.34);
+  hallLabel.position.set(sideDeck.x + 3.2, floorY + 0.008, sideDeck.z + sideDeck.d - 0.36);
   g.add(hallLabel);
 
   // ---------------- InstancedMesh for all side desks, laptops, chairs, glass dividers ----------------
@@ -235,61 +235,79 @@ export function buildSideHall(
     g.add(topInst, legInst, lbaseInst, llidInst, seatInst, backInst, postInst, divInst);
   }
 
-  // ---------------- Lounge Corner ("Dinlenme Minderleri") ----------------
-  const loungeRugTex = kit.trackTexture(makeRugTexture(0xd99b66, pal, "dots"));
+  // ---------------- Compact Cozy Corner (low-profile dog beds in muted side-hall tones, 2 loose rows) ----------------
+  const lr = layout.loungeRect;
+  const loungeCenterX = lr.x + lr.w / 2;
+  const loungeCenterZ = lr.z + lr.d / 2;
+
+  const matBaseColor = kit.isDark ? 0x2c3446 : 0xe5d6be;
+  const loungeRugTex = kit.trackTexture(makeRugTexture(matBaseColor, pal, "woven"));
   const loungeRugMat = kit.trackMaterial(new THREE.MeshStandardMaterial({ map: loungeRugTex, roughness: 0.96 }));
-  const loungeRug = new THREE.Mesh(kit.planeGeo(4.3, 4.9), loungeRugMat);
+  const loungeRug = new THREE.Mesh(kit.planeGeo(lr.w + 0.25, lr.d + 0.2), loungeRugMat);
   loungeRug.rotation.x = -Math.PI / 2;
-  loungeRug.position.set(7.45, floorY + 0.01, 7.82);
+  loungeRug.position.set(loungeCenterX, floorY + 0.01, loungeCenterZ);
   loungeRug.receiveShadow = true;
   g.add(loungeRug);
 
-  const loungeLabelTex = kit.trackTexture(makeFloorLabelTexture("DİNLENME MİNDERLERİ", 0xd99b66, pal, "center"));
+  const loungeLabelTex = kit.trackTexture(makeFloorLabelTexture("DİNLENME", pal.woodDark, pal, "center", 112));
   const loungeLabelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: loungeLabelTex, transparent: true, depthWrite: false }));
-  const loungeLabel = new THREE.Mesh(kit.planeGeo(3.9, 0.44), loungeLabelMat);
+  const loungeLabel = new THREE.Mesh(kit.planeGeo(2.8, 0.5), loungeLabelMat);
   loungeLabel.rotation.x = -Math.PI / 2;
-  loungeLabel.position.set(7.45, floorY + 0.012, sideDeck.z + sideDeck.d - 0.34);
+  loungeLabel.position.set(loungeCenterX, floorY + 0.012, lr.z + lr.d + 0.42);
   g.add(loungeLabel);
 
-  // Plush beanbag floor cushions (InstancedMesh)
-  const cushionGeo = kit.cylGeo(0.38, 0.43, 0.14, 18);
-  const cushionInst = new THREE.InstancedMesh(cushionGeo, kit.mat(0xffffff, { roughness: 0.94 }), layout.cushions.length);
-  cushionInst.castShadow = true;
-  cushionInst.receiveShadow = true;
+  // Low-profile dog beds (outer bolster rim + recessed soft inner pad) via InstancedMesh
+  const rimGeo = kit.trackGeometry(new THREE.TorusGeometry(0.21, 0.052, 10, 20));
+  rimGeo.rotateX(-Math.PI / 2);
+  const padGeo = kit.cylGeo(0.19, 0.2, 0.045, 16);
+
+  const rimInst = new THREE.InstancedMesh(rimGeo, kit.mat(0xffffff, { roughness: 0.94 }), layout.cushions.length);
+  const padInst = new THREE.InstancedMesh(padGeo, kit.mat(pal.cream, { roughness: 0.96 }), layout.cushions.length);
+  rimInst.castShadow = true;
+  rimInst.receiveShadow = true;
+  padInst.receiveShadow = true;
+
   const cdummy = new THREE.Object3D();
   const ccol = new THREE.Color();
   layout.cushions.forEach((c, idx) => {
-    cdummy.position.set(c.x, floorY + 0.075, c.z);
-    cdummy.rotation.set(0, idx * 0.5, 0);
-    cdummy.scale.set(1, 1, 1);
+    const yaw = ((idx * 37) % 11 - 5) * 0.08;
+    cdummy.position.set(c.x, floorY + 0.055, c.z);
+    cdummy.rotation.set(0, yaw, 0);
+    cdummy.scale.set(1.12, 0.78, 0.92);
     cdummy.updateMatrix();
-    cushionInst.setMatrixAt(idx, cdummy.matrix);
-    const hex = LOUNGE_CUSHION_COLORS[idx % LOUNGE_CUSHION_COLORS.length];
-    ccol.setHex(shadeColor(hex, kit.isDark ? -0.2 : 0.05));
-    cushionInst.setColorAt(idx, ccol);
-  });
-  cushionInst.instanceMatrix.needsUpdate = true;
-  if (cushionInst.instanceColor) cushionInst.instanceColor.needsUpdate = true;
-  g.add(cushionInst);
+    rimInst.setMatrixAt(idx, cdummy.matrix);
 
-  // Corner lounge plants & warm standing lamp
-  const p1 = makePlant(kit, 0.96, 1);
-  p1.position.set(9.32, floorY, 5.42);
+    const hex = LOUNGE_BED_COLORS[idx % LOUNGE_BED_COLORS.length];
+    ccol.setHex(shadeColor(hex, kit.isDark ? -0.42 : -0.02));
+    rimInst.setColorAt(idx, ccol);
+
+    cdummy.position.set(c.x, floorY + 0.032, c.z);
+    cdummy.scale.set(1.08, 1, 0.9);
+    cdummy.updateMatrix();
+    padInst.setMatrixAt(idx, cdummy.matrix);
+  });
+  rimInst.instanceMatrix.needsUpdate = true;
+  padInst.instanceMatrix.needsUpdate = true;
+  if (rimInst.instanceColor) rimInst.instanceColor.needsUpdate = true;
+  g.add(rimInst, padInst);
+
+  // Subtle corner plants & warm standing lamp framing the cozy corner
+  const p1 = makePlant(kit, 0.92, 1);
+  p1.position.set(10.18, floorY, 5.75);
   g.add(p1);
-  const p2 = makePlant(kit, 0.85, 0);
-  p2.position.set(-9.36, floorY, 5.38);
+  const p2 = makePlant(kit, 0.84, 0);
+  p2.position.set(-10.22, floorY, 5.65);
   g.add(p2);
 
-  // Warm standing floor lamp in lounge corner
   const floorLamp = new THREE.Group();
-  floorLamp.position.set(5.32, floorY, 5.45);
-  const lFoot = kit.cyl(0.14, 0.16, 0.04, kit.mat(pal.charcoal), 12);
-  lFoot.position.y = 0.02;
+  floorLamp.position.set(5.48, floorY, 6.28);
+  const lFoot = kit.cyl(0.13, 0.15, 0.035, kit.mat(pal.charcoal), 12);
+  lFoot.position.y = 0.018;
   floorLamp.add(lFoot);
-  const lPole = kit.cyl(0.018, 0.02, 1.15, kit.mat(pal.charcoal), 8);
-  lPole.position.y = 0.58;
+  const lPole = kit.cyl(0.016, 0.018, 1.08, kit.mat(pal.charcoal), 8);
+  lPole.position.y = 0.55;
   floorLamp.add(lPole);
-  const lShadeGeo = kit.trackGeometry(new THREE.CylinderGeometry(0.12, 0.19, 0.24, 16, 1, true));
+  const lShadeGeo = kit.trackGeometry(new THREE.CylinderGeometry(0.11, 0.17, 0.22, 16, 1, true));
   const lShade = new THREE.Mesh(
     lShadeGeo,
     kit.mat(pal.lampShade, {
@@ -299,7 +317,7 @@ export function buildSideHall(
       side: THREE.DoubleSide,
     }),
   );
-  lShade.position.y = 1.18;
+  lShade.position.y = 1.1;
   floorLamp.add(lShade);
   g.add(floorLamp);
 

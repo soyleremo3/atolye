@@ -92,6 +92,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
+    setWidth(el.clientWidth);
     const ro = new ResizeObserver(() => setWidth(el.clientWidth));
     ro.observe(el);
     return () => ro.disconnect();

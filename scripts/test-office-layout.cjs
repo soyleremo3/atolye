@@ -132,14 +132,23 @@ for (let i = 0; i < sideDesks.length; i++) {
 }
 check("no overlapping side desks", deskClashes.length === 0, deskClashes.join(", "));
 
-// 4. Lounge cushions spaced cleanly
+// 4. Compact cozy lounge beds spaced cleanly (2 rows, inside loungeRect)
 let minCushionDist = Infinity;
 for (let i = 0; i < layout.cushions.length; i++) {
   for (let j = i + 1; j < layout.cushions.length; j++) {
     minCushionDist = Math.min(minCushionDist, distXZ(layout.cushions[i], layout.cushions[j]));
   }
 }
-check("no overlapping lounge cushions", minCushionDist >= 0.9, `minDist=${minCushionDist.toFixed(2)}`);
+const lr = layout.loungeRect;
+const loungeArea = lr.w * lr.d;
+const allInsideLounge = layout.cushions.every(
+  (c) => c.x >= lr.x && c.x <= lr.x + lr.w && c.z >= lr.z && c.z <= lr.z + lr.d,
+);
+check(
+  "compact cozy lounge beds (2 rows, no overlap, ~half footprint)",
+  layout.cushions.length === 13 && minCushionDist >= 0.52 && allInsideLounge && loungeArea <= 12,
+  `count=${layout.cushions.length}, minDist=${minCushionDist.toFixed(2)}, area=${loungeArea.toFixed(1)}`,
+);
 
 // 5. Furniture inside atrium does not clash with each other or manager desk
 const mgr = layout.byId.get("manager");

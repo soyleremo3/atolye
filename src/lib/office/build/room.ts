@@ -35,6 +35,18 @@ const DEPT_RUG: Record<string, RugPattern> = {
   istihbarat: "dots",
 };
 
+/** Short, crisp architectural room names stamped on each main room's front floor edge. */
+const FLOOR_NAMES: Record<string, string> = {
+  shoot: "Shoot Motoru",
+  coach: "Coach",
+  quality: "Kalite Kontrol",
+  auditor: "Denetçi",
+  social: "Sosyal Medya",
+  tech: "Yeni Teknoloji",
+  sponsor: "Sponsorluk",
+  store: "Mağaza",
+};
+
 export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent, index: number): BuiltRoom {
   const { pal } = kit;
   const { w, d } = slot.rect;
@@ -58,7 +70,7 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   const lowerWallMat = kit.mat(pal.wainscot, { roughness: 0.88 });
   const trimMat = kit.mat(shadeColor(upperColor, kit.isDark ? 0.14 : -0.14), { roughness: 0.72 });
 
-  const wainscotH = 0.56;
+  const wainscotH = 0.72;
   const upperH = WALL_HEIGHT - wainscotH;
 
   // Back wall
@@ -110,12 +122,13 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   rug.receiveShadow = true;
   g.add(rug);
 
-  // Room name printed neatly along front edge of floor
-  const labelTex = kit.trackTexture(makeFloorLabelTexture(agent.label, accent, pal, "center"));
+  // Room name printed large & bold along front edge of floor (readable at "Hepsi" zoom)
+  const floorTitle = FLOOR_NAMES[slot.id] ?? agent.label;
+  const labelTex = kit.trackTexture(makeFloorLabelTexture(floorTitle, accent, pal, "center", 122));
   const labelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false }));
-  const labelMesh = new THREE.Mesh(kit.planeGeo(Math.min(w - 0.5, 3.8), 0.56), labelMat);
+  const labelMesh = new THREE.Mesh(kit.planeGeo(Math.min(w - 0.35, 4.35), 0.78), labelMat);
   labelMesh.rotation.x = -Math.PI / 2;
-  labelMesh.position.set(w / 2, 0.129, d - 0.32);
+  labelMesh.position.set(w / 2, 0.129, d - 0.38);
   g.add(labelMesh);
 
   // Desk + chair
@@ -143,11 +156,11 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   plant.position.set(w - 0.48, 0.12, 0.56);
   g.add(plant);
 
-  // Wall art frames on back wall
+  // Wall art frames on back wall (raised for taller walls)
   const frameCount = w >= 5.2 ? 2 : 1;
   for (let i = 0; i < frameCount; i++) {
     const f = makeWallFrame(kit, accent, i === 0 && frameCount === 1);
-    f.position.set(w * 0.42 + i * 0.72, 1.24, WALL_THICKNESS + 0.025);
+    f.position.set(w * 0.42 + i * 0.76, 1.56, WALL_THICKNESS + 0.025);
     g.add(f);
   }
 
