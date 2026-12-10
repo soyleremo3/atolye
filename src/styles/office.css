@@ -491,3 +491,45 @@
 .dog-studio-chip.on { background: #2a2420; color: #fff; border-color: transparent; }
 .dog-studio.studio-dark .dog-studio-chip.on { background: #ff8552; color: #141821; }
 .dog-studio-spec { display: flex; gap: 10px; font-size: 11.5px; white-space: nowrap; opacity: 0.85; }
+.dog-studio-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 500;
+  opacity: 0.75;
+  pointer-events: none;
+}
+.dog-studio-split-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.dog-studio-split-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 58%;
+  width: 1px;
+  background: rgba(128, 120, 108, 0.35);
+}
+.dog-studio-pane-label {
+  position: absolute;
+  top: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 250, 242, 0.86);
+  color: #2f261e;
+  border: 1px solid rgba(110, 90, 70, 0.16);
+}
+.studio-dark .dog-studio-pane-label {
+  background: rgba(24, 30, 44, 0.86);
+  color: #e6ecf8;
+  border-color: rgba(160, 180, 220, 0.22);
+}
+.dog-studio-pane-label.left { left: 14px; }
+.dog-studio-pane-label.right { left: calc(58% + 14px); }

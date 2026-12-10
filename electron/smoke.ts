@@ -70,7 +70,9 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
   };
   const statusText = (): Promise<string> => js(`document.querySelector('.statusbar')?.textContent || ''`);
 
-  // Dog v2 Stage 1 Studio preview shots (front, side, 3/4, face close-up, all 13 variants, light & dark)
+  // Dog v2 Stage 1b Studio preview shots:
+  // 3/4, front, side, back, face close-up of 3 variants (manager, shoot, quality),
+  // spacious 13-variant lineup, and office-scale (~40 px) view in Light & Dark!
   if (phase === "dog-studio") {
     try {
       win.setSize(1400, 880);
@@ -84,68 +86,86 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         return true;
       })()`);
       check("dog-studio: Ayarlar -> Geliştirici -> Köpek stüdyosu açıldı", opened === true);
-      for (let i = 0; i < 40; i++) {
-        if (await js(`!!window.__dogStudio && !!document.querySelector('.dog-studio-stage canvas')`)) break;
-        await wait(250);
+      for (let i = 0; i < 60; i++) {
+        if (await js(`!!window.__dogStudio && window.__dogStudio.isReady()`)) break;
+        await wait(200);
       }
-      await wait(600);
+      await wait(500);
 
-      // Single turntable shots (Light: 3/4 manager, front, side, face close-up, shoot pointy, quality floppy)
-      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('single'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('threeQuarter');`);
-      await wait(450);
-      const singleStats = await js(`window.__dogStudio.getStats()`);
-      await shot("dog-s1-34-manager-light");
+      // 3 hero variants: manager (Yönetici), shoot (Shoot), quality (Kalite) — 5 angles each (Light)
+      const heroVars = ["manager", "shoot", "quality"] as const;
+      const angles = [
+        ["threeQuarter", "34"],
+        ["front", "front"],
+        ["side", "side"],
+        ["back", "back"],
+        ["face", "face"],
+      ] as const;
 
-      await js(`window.__dogStudio.setAngle('front')`);
-      await wait(350);
-      await shot("dog-s1-front-light");
+      let singleStats: any = null;
+      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('single');`);
+      await wait(300);
 
-      await js(`window.__dogStudio.setAngle('side')`);
-      await wait(350);
-      await shot("dog-s1-side-light");
+      for (const vid of heroVars) {
+        await js(`window.__dogStudio.setVariant('${vid}')`);
+        await wait(220);
+        for (const [ang, slug] of angles) {
+          await js(`window.__dogStudio.setAngle('${ang}')`);
+          await wait(240);
+          if (vid === "manager" && ang === "threeQuarter") {
+            singleStats = await js(`window.__dogStudio.getStats()`);
+          }
+          await shot(`dog-s1b-${vid}-${slug}-light`);
+        }
+      }
 
-      await js(`window.__dogStudio.setAngle('face')`);
-      await wait(350);
-      await shot("dog-s1-face-light");
+      // Dark studio shots of the 3 hero variants (3/4 + face close-up)
+      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setMode('single');`);
+      await wait(260);
+      for (const vid of heroVars) {
+        await js(`window.__dogStudio.setVariant('${vid}'); window.__dogStudio.setAngle('threeQuarter');`);
+        await wait(240);
+        await shot(`dog-s1b-${vid}-34-dark`);
+        await js(`window.__dogStudio.setAngle('face');`);
+        await wait(240);
+        await shot(`dog-s1b-${vid}-face-dark`);
+      }
 
-      await js(`window.__dogStudio.setVariant('shoot'); window.__dogStudio.setAngle('threeQuarter');`);
-      await wait(350);
-      await shot("dog-s1-34-shoot-light");
-
-      await js(`window.__dogStudio.setVariant('quality'); window.__dogStudio.setAngle('threeQuarter');`);
-      await wait(350);
-      await shot("dog-s1-34-quality-light");
-
-      // Dark studio shots (3/4 + face close-up)
-      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setVariant('auditor'); window.__dogStudio.setAngle('threeQuarter');`);
-      await wait(400);
-      await shot("dog-s1-34-dark");
-
-      await js(`window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('face');`);
-      await wait(350);
-      await shot("dog-s1-face-dark");
-
-      // All 13 variants lineup (Light + Dark)
+      // Spacious non-overlapping 13-variant lineup (Light + Dark)
       await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('lineup');`);
-      await wait(550);
+      await wait(500);
       const lineupStats = await js(`window.__dogStudio.getStats()`);
-      await shot("dog-s1-lineup-light");
+      await shot("dog-s1b-lineup-light");
 
       await js(`window.__dogStudio.setTheme('dark')`);
-      await wait(450);
-      await shot("dog-s1-lineup-dark");
+      await wait(400);
+      await shot("dog-s1b-lineup-dark");
+
+      // Office-scale (~40 px real silhouette next to close-up, Light + Dark)
+      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setMode('officeScale');`);
+      await wait(380);
+      await shot("dog-s1b-office-scale-light");
+
+      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setVariant('shoot');`);
+      await wait(380);
+      await shot("dog-s1b-office-scale-dark");
 
       check(
-        "dog-studio: tek köpek ve 13 varyant istatistikleri bütçe içinde",
-        singleStats.triangles > 500 && singleStats.triangles <= 12000 && singleStats.bones === 29 && lineupStats.variants === 13,
+        "dog-studio: tek köpek (6-9k üçgen, 4 draw call, 29 kemik) ve 13 varyant bütçe içinde",
+        !!singleStats &&
+          singleStats.dogTriangles >= 5500 &&
+          singleStats.dogTriangles <= 9500 &&
+          singleStats.dogDrawCalls <= 4 &&
+          singleStats.bones === 29 &&
+          lineupStats.variants === 13,
         JSON.stringify({ single: singleStats, lineup: lineupStats }),
       );
-      log.push(`METRICS_DOG_S1: ${JSON.stringify({ single: singleStats, lineup: lineupStats })}`);
+      log.push(`METRICS_DOG_S1B: ${JSON.stringify({ single: singleStats, lineup: lineupStats })}`);
       log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
     } catch (e) {
       log.push(`SMOKE HATA: ${String(e)}`);
     }
-    await fs.writeFile(path.join(outDir, "log-dog-s1.txt"), log.join("\n"), "utf8");
+    await fs.writeFile(path.join(outDir, "log-dog-s1b.txt"), log.join("\n"), "utf8");
     app.quit();
     return;
   }

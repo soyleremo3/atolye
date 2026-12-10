@@ -394,7 +394,13 @@ function serveFile(base: string, rel: string): Promise<Response> | Response {
   );
 }
 
-const MIME: Record<string, string> = { ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".svg": "image/svg+xml" };
+const MIME: Record<string, string> = {
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".svg": "image/svg+xml",
+  ".glb": "model/gltf-binary",
+};
 
 // ------------------------------------------------------------------ IPC
 type Handler = (...args: any[]) => any;

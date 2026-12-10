@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node scripts/build-electron.mjs && vite build && electron .",
     "build": "node scripts/copy-assets.mjs && node scripts/build-electron.mjs && vite build",
+    "build:dogs": "node scripts/generate-dog-models.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "electron .",
     "dist": "npm run build && electron-builder --dir",

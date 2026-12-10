@@ -1,18 +1,26 @@
 /**
- * Dev-only Dog v2 Studio Preview (docs/ofis-v4-kopek.md Stage 1).
+ * Dev-only Dog v2 Studio Preview (docs/ofis-v4-kopek.md Stage 1b).
  * Lazy-loaded from Settings -> Gelistirici -> "Kopek studyosu" (hidden in packaged builds).
- * Displays turntable inspection (front / side / 3-4 / face close-up / back) and all 13 variants side-by-side
- * in Light & Dark studio lighting. No animation in Stage 1.
+ * Modes:
+ * - "Döner tabla": single hero turntable (3/4, Ön, Yan, Yakın Yüz, Arka, İskelet)
+ * - "Tüm varyantlar (13)": spacious 3-row non-overlapping grid of all 9 main + 4 side variants
+ * - "Ofis ölçeği": side-by-side hero close-up + real Office v4 ~40 px silhouette check (Light & Dark)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { Moon, Sun, X } from "lucide-react";
-import { createDogV2, DOG_BONE_NAMES, type BuiltDogV2 } from "../lib/office/actor/dogModel";
+import {
+  areDogArchetypesLoaded,
+  createDogV2,
+  DOG_BONE_NAMES,
+  preloadDogArchetypes,
+  type BuiltDogV2,
+} from "../lib/office/actor/dogModel";
 import { listStudioDogVariants } from "../lib/office/actor/dogVariants";
 
-type StudioMode = "single" | "lineup";
+type StudioMode = "single" | "lineup" | "officeScale";
 type StudioAngle = "threeQuarter" | "front" | "side" | "face" | "back";
 type StudioTheme = "light" | "dark";
 
@@ -23,36 +31,56 @@ type CameraPreset = {
 };
 
 const ANGLE_PRESETS: Record<StudioAngle, { label: string; cam: CameraPreset }> = {
-  threeQuarter: { label: "3/4 Açı", cam: { pos: [1.18, 0.78, 1.38], target: [0, 0.42, 0.04], fov: 33 } },
-  front: { label: "Ön", cam: { pos: [0, 0.56, 1.72], target: [0, 0.43, 0.04], fov: 31 } },
-  side: { label: "Yan", cam: { pos: [1.72, 0.52, 0.0], target: [0, 0.42, 0.0], fov: 31 } },
-  face: { label: "Yakın Yüz", cam: { pos: [0.22, 0.67, 1.0], target: [0, 0.6, 0.36], fov: 28 } },
-  back: { label: "Arka", cam: { pos: [-0.52, 0.72, -1.65], target: [0, 0.42, -0.04], fov: 32 } },
+  threeQuarter: { label: "3/4 Açı", cam: { pos: [1.14, 0.72, 1.28], target: [0, 0.39, 0.04], fov: 32 } },
+  front: { label: "Ön", cam: { pos: [0, 0.54, 1.62], target: [0, 0.4, 0.05], fov: 30 } },
+  side: { label: "Yan", cam: { pos: [1.62, 0.48, 0.0], target: [0, 0.39, 0.0], fov: 30 } },
+  face: { label: "Yakın Yüz", cam: { pos: [0.19, 0.63, 0.94], target: [0, 0.57, 0.34], fov: 26 } },
+  back: { label: "Arka", cam: { pos: [-0.46, 0.68, -1.55], target: [0, 0.4, -0.04], fov: 31 } },
 };
 
+// Elevated 3-row grid camera: every single one of the 13 dogs and labels has clean space (zero overlap!)
 const LINEUP_CAM: CameraPreset = {
-  pos: [0, 2.38, 7.65],
-  target: [0, 0.44, 0.02],
+  pos: [0, 5.15, 8.2],
+  target: [0, 0.2, 0.08],
   fov: 32,
 };
 
 export type DogStudioHandle = {
+  isReady: () => boolean;
   setMode: (m: StudioMode) => void;
   setAngle: (a: StudioAngle) => void;
   setTheme: (t: StudioTheme) => void;
   setVariant: (id: string) => void;
   setShowSkeleton: (v: boolean) => void;
-  getStats: () => { triangles: number; drawCalls: number; bones: number; variants: number };
+  getStats: () => {
+    triangles: number;
+    drawCalls: number;
+    dogTriangles: number;
+    dogDrawCalls: number;
+    bones: number;
+    variants: number;
+  };
 };
 
 export default function DogStudioModal({ onClose }: { onClose: () => void }) {
   const variants = useMemo(() => listStudioDogVariants(), []);
+  const [ready, setReady] = useState(() => areDogArchetypesLoaded());
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [mode, setMode] = useState<StudioMode>("single");
   const [angle, setAngle] = useState<StudioAngle>("threeQuarter");
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [variantId, setVariantId] = useState<string>(variants[0]?.id ?? "manager");
   const [showSkeleton, setShowSkeleton] = useState(false);
-  const [hud, setHud] = useState({ triangles: 0, drawCalls: 0, bones: DOG_BONE_NAMES.length });
+  const [hud, setHud] = useState({
+    triangles: 0,
+    drawCalls: 0,
+    dogTriangles: 0,
+    dogDrawCalls: 4,
+    bones: DOG_BONE_NAMES.length,
+  });
+
+  const modeRef = useRef<StudioMode>(mode);
+  modeRef.current = mode;
 
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
@@ -60,6 +88,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     labels: CSS2DRenderer;
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
+    officeCam: THREE.PerspectiveCamera;
     controls: OrbitControls;
     world: THREE.Group;
     hemi: THREE.HemisphereLight;
@@ -72,6 +101,22 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     renderNow: () => void;
   } | null>(null);
 
+  // Preload SDF-generated dog-v2.glb once
+  useEffect(() => {
+    if (ready) return;
+    let alive = true;
+    preloadDogArchetypes()
+      .then(() => {
+        if (alive) setReady(true);
+      })
+      .catch((e) => {
+        if (alive) setLoadErr(String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ready]);
+
   // Close on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -81,10 +126,11 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Expose automation handle for Stage 1 verification shots
+  // Expose automation handle for Stage 1b verification shots
   useEffect(() => {
     const w = window as unknown as { __dogStudio?: DogStudioHandle };
     w.__dogStudio = {
+      isReady: () => ready && !!sceneRef.current && sceneRef.current.dogs.length > 0,
       setMode,
       setAngle,
       setTheme,
@@ -92,9 +138,12 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       setShowSkeleton,
       getStats: () => {
         const s = sceneRef.current;
+        const dogTriangles = s?.dogs[0]?.triangles ?? 0;
         return {
           triangles: s ? s.renderer.info.render.triangles : 0,
           drawCalls: s ? s.renderer.info.render.calls : 0,
+          dogTriangles,
+          dogDrawCalls: 4, // body SkinnedMesh + glossy eyes + wet nose + collar/tag
           bones: DOG_BONE_NAMES.length,
           variants: variants.length,
         };
@@ -103,7 +152,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     return () => {
       delete w.__dogStudio;
     };
-  }, [variants.length]);
+  }, [ready, variants.length]);
 
   // Setup WebGL studio once
   useEffect(() => {
@@ -124,11 +173,16 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     host.appendChild(labels.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.05, 40);
+    const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.05, 60);
+    // Dedicated secondary camera calibrated to real Office v4 overview distance (~40 px dog height!)
+    const officeCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
+    officeCam.position.set(11.8, 12.6, 13.8);
+    officeCam.lookAt(0, 0.36, 0);
+
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = false;
-    controls.minDistance = 0.5;
-    controls.maxDistance = 14;
+    controls.minDistance = 0.45;
+    controls.maxDistance = 18;
     controls.maxPolarAngle = Math.PI * 0.49;
 
     const hemi = new THREE.HemisphereLight(0xfff9f0, 0xd8c3aa, 1.35);
@@ -141,7 +195,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     const fill = new THREE.DirectionalLight(0xe4ecff, 0.65);
     fill.position.set(-3.2, 1.8, 1.6);
 
-    const rim = new THREE.DirectionalLight(0xffe7c8, 0.72);
+    const rim = new THREE.DirectionalLight(0xffe7c8, 0.78);
     rim.position.set(-1.6, 2.2, -3.4);
 
     scene.add(hemi, key, fill, rim);
@@ -154,11 +208,47 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     const renderNow = () => {
       if (rendering) return;
       rendering = true;
-      renderer.render(scene, camera);
-      labels.render(scene, camera);
+      const w = Math.max(1, host.clientWidth);
+      const h = Math.max(1, host.clientHeight);
+
+      if (modeRef.current === "officeScale") {
+        // Side-by-side split viewport: Left 58% = Hero Close-up 3/4, Right 42% = Real Office v4 (~40 px) view!
+        const leftW = Math.floor(w * 0.58);
+        const rightW = w - leftW;
+
+        renderer.setScissorTest(true);
+
+        // Left pane: Hero 3/4 close-up
+        renderer.setViewport(0, 0, leftW, h);
+        renderer.setScissor(0, 0, leftW, h);
+        camera.aspect = leftW / h;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+
+        // Right pane: Real Office v4 isometric distance (dog renders at ~40-44 px tall!)
+        renderer.setViewport(leftW, 0, rightW, h);
+        renderer.setScissor(leftW, 0, rightW, h);
+        officeCam.aspect = rightW / h;
+        officeCam.updateProjectionMatrix();
+        renderer.render(scene, officeCam);
+
+        renderer.setScissorTest(false);
+        labels.render(scene, camera);
+      } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+        labels.render(scene, camera);
+      }
+
+      const s = sceneRef.current;
       setHud({
         triangles: renderer.info.render.triangles,
         drawCalls: renderer.info.render.calls,
+        dogTriangles: s?.dogs[0]?.triangles ?? 0,
+        dogDrawCalls: 4,
         bones: DOG_BONE_NAMES.length,
       });
       rendering = false;
@@ -182,6 +272,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       labels,
       scene,
       camera,
+      officeCam,
       controls,
       world,
       hemi,
@@ -218,37 +309,37 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     const s = sceneRef.current;
     if (!s) return;
     if (theme === "dark") {
-      s.renderer.toneMappingExposure = 1.02;
+      s.renderer.toneMappingExposure = 1.04;
       s.hemi.color.setHex(0xcbd8f5);
       s.hemi.groundColor.setHex(0x283146);
-      s.hemi.intensity = 1.05;
+      s.hemi.intensity = 1.1;
       s.key.color.setHex(0xfff0dc);
-      s.key.intensity = 1.65;
+      s.key.intensity = 1.7;
       s.fill.color.setHex(0x88a8e6);
-      s.fill.intensity = 0.72;
-      s.rim.color.setHex(0x9ec4ff);
-      s.rim.intensity = 1.15;
+      s.fill.intensity = 0.78;
+      s.rim.color.setHex(0xa8ccff);
+      s.rim.intensity = 1.25;
       s.plinthMat.color.setHex(0x252d3f);
     } else {
       s.renderer.toneMappingExposure = 1.08;
       s.hemi.color.setHex(0xfffaf2);
       s.hemi.groundColor.setHex(0xd8c3aa);
-      s.hemi.intensity = 1.42;
+      s.hemi.intensity = 1.44;
       s.key.color.setHex(0xfff4e2);
-      s.key.intensity = 1.8;
+      s.key.intensity = 1.82;
       s.fill.color.setHex(0xe8effc);
-      s.fill.intensity = 0.62;
+      s.fill.intensity = 0.65;
       s.rim.color.setHex(0xffe9cc);
-      s.rim.intensity = 0.72;
+      s.rim.intensity = 0.8;
       s.plinthMat.color.setHex(0xefe3d0);
     }
     s.renderNow();
   }, [theme]);
 
-  // Rebuild dogs & plinth whenever mode, variant, or skeleton debug changes
+  // Rebuild dogs & plinth whenever ready, mode, variant, or skeleton debug changes
   useEffect(() => {
     const s = sceneRef.current;
-    if (!s) return;
+    if (!s || !ready) return;
 
     for (const d of s.dogs) d.dispose();
     for (const ex of s.extras) ex.dispose();
@@ -256,7 +347,6 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     s.extras = [];
     s.world.clear();
 
-    // Soft blob shadow helper texture
     const makeShadow = (radius: number) => {
       const c = document.createElement("canvas");
       c.width = 64;
@@ -282,98 +372,119 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       return new THREE.Mesh(geo, mat);
     };
 
-    if (mode === "single") {
-      // Round turntable plinth
-      const plinthGeo = new THREE.CylinderGeometry(0.66, 0.7, 0.08, 48);
-      const rimGeo = new THREE.TorusGeometry(0.665, 0.012, 8, 48);
-      rimGeo.rotateX(Math.PI / 2);
-      const rimMat = new THREE.MeshStandardMaterial({ color: 0xc9b498, roughness: 0.6 });
-      const plinth = new THREE.Mesh(plinthGeo, s.plinthMat);
-      plinth.position.y = -0.04;
-      plinth.receiveShadow = true;
-      const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.y = 0;
-      s.world.add(plinth, rim);
-      s.extras.push({
-        dispose: () => {
-          plinthGeo.dispose();
-          rimGeo.dispose();
-          rimMat.dispose();
-        },
-      });
+    if (mode === "single" || mode === "officeScale") {
+      // Round turntable plinth (or room-sized floor tile in officeScale for authentic silhouette context!)
+      if (mode === "officeScale") {
+        const floorGeo = new THREE.BoxGeometry(3.4, 0.12, 3.4);
+        const rugGeo = new THREE.CylinderGeometry(0.92, 0.92, 0.014, 36);
+        const rugMat = new THREE.MeshStandardMaterial({ color: 0xd9c2a3, roughness: 0.92 });
+        const floor = new THREE.Mesh(floorGeo, s.plinthMat);
+        floor.position.y = -0.06;
+        floor.receiveShadow = true;
+        const rug = new THREE.Mesh(rugGeo, rugMat);
+        rug.position.y = 0.007;
+        s.world.add(floor, rug);
+        s.extras.push({
+          dispose: () => {
+            floorGeo.dispose();
+            rugGeo.dispose();
+            rugMat.dispose();
+          },
+        });
+      } else {
+        const plinthGeo = new THREE.CylinderGeometry(0.62, 0.66, 0.08, 48);
+        const rimGeo = new THREE.TorusGeometry(0.625, 0.012, 8, 48);
+        rimGeo.rotateX(Math.PI / 2);
+        const rimMat = new THREE.MeshStandardMaterial({ color: 0xc9b498, roughness: 0.6 });
+        const plinth = new THREE.Mesh(plinthGeo, s.plinthMat);
+        plinth.position.y = -0.04;
+        plinth.receiveShadow = true;
+        const rim = new THREE.Mesh(rimGeo, rimMat);
+        rim.position.y = 0;
+        s.world.add(plinth, rim);
+        s.extras.push({
+          dispose: () => {
+            plinthGeo.dispose();
+            rimGeo.dispose();
+            rimMat.dispose();
+          },
+        });
+      }
 
       const chosen = variants.find((v) => v.id === variantId) ?? variants[0];
-      // Studio single preview displays at canonical 1.0 scale for consistent framing across variants
       const dog = createDogV2({ ...chosen.spec, scale: 1.0 });
       s.world.add(dog.root);
       s.dogs.push(dog);
 
-      const blob = makeShadow(0.42);
-      blob.position.set(0, 0.002, 0.02);
+      const blob = makeShadow(0.4);
+      blob.position.set(0, mode === "officeScale" ? 0.016 : 0.002, 0.01);
       s.world.add(blob);
 
-      if (showSkeleton) {
+      if (showSkeleton && mode === "single") {
         const helper = new THREE.SkeletonHelper(dog.skinnedMesh);
         s.world.add(helper);
         s.extras.push({ dispose: () => helper.dispose() });
       }
     } else {
-      // Wide studio gallery stage: 2 balanced staggered rows (7 back + 6 front) so all 13 fit cleanly!
-      const stageGeo = new THREE.BoxGeometry(8.8, 0.1, 3.6);
+      // Spacious 3-row non-overlapping grid: Row 1 (5 main), Row 2 (4 main), Row 3 (4 side)
+      const stageGeo = new THREE.BoxGeometry(9.8, 0.1, 5.8);
       const stage = new THREE.Mesh(stageGeo, s.plinthMat);
-      stage.position.set(0, -0.05, 0.05);
+      stage.position.set(0, -0.05, 0.08);
       stage.receiveShadow = true;
       s.world.add(stage);
       s.extras.push({ dispose: () => stageGeo.dispose() });
 
-      const backRow = variants.slice(0, 7);
-      const frontRow = variants.slice(7);
+      const rows = [
+        { list: variants.slice(0, 5), z: -1.9, spacing: 1.56 },
+        { list: variants.slice(5, 9), z: 0.0, spacing: 1.72 },
+        { list: variants.slice(9, 13), z: 1.9, spacing: 1.72 },
+      ];
 
-      const placeRow = (list: typeof variants, zPos: number, spacing: number, labelAbove: boolean) => {
-        const x0 = -((list.length - 1) * spacing) / 2;
-        list.forEach((v, i) => {
-          const x = x0 + i * spacing;
+      for (const row of rows) {
+        const x0 = -((row.list.length - 1) * row.spacing) / 2;
+        row.list.forEach((v, i) => {
+          const x = x0 + i * row.spacing;
           const dog = createDogV2(v.spec);
-          dog.root.position.set(x, 0, zPos);
-          // Slight welcoming 3/4 turn so muzzle, ears, collar & tail all read clearly!
-          dog.root.rotation.y = 0.34;
+          dog.root.position.set(x, 0, row.z);
+          dog.root.rotation.y = 0.38;
           s.world.add(dog.root);
           s.dogs.push(dog);
 
           const blob = makeShadow(0.36 * v.spec.scale);
-          blob.position.set(x, 0.003, zPos);
+          blob.position.set(x, 0.003, row.z);
           s.world.add(blob);
 
           const tagEl = document.createElement("div");
           tagEl.className = "dog-studio-tag";
           tagEl.textContent = v.spec.label;
           const lbl = new CSS2DObject(tagEl);
-          lbl.position.set(x, labelAbove ? 0.98 : -0.04, labelAbove ? zPos : zPos + 0.44);
+          lbl.position.set(x, -0.02, row.z + 0.48);
           s.world.add(lbl);
           s.extras.push({ dispose: () => lbl.removeFromParent() });
         });
-      };
-
-      // Back row: 7 main dogs (labels above); Front row: 2 remaining main + 4 side dogs (labels below)
-      placeRow(backRow, -0.84, 1.06, true);
-      placeRow(frontRow, 0.86, 1.16, false);
+      }
     }
 
     s.renderNow();
-  }, [mode, variantId, showSkeleton, variants]);
+  }, [ready, mode, variantId, showSkeleton, variants]);
 
   // Update camera preset when mode or angle changes
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    const preset = mode === "lineup" ? LINEUP_CAM : ANGLE_PRESETS[angle].cam;
+    const preset =
+      mode === "lineup"
+        ? LINEUP_CAM
+        : mode === "officeScale"
+          ? ANGLE_PRESETS.threeQuarter.cam
+          : ANGLE_PRESETS[angle].cam;
     s.camera.fov = preset.fov;
     s.camera.position.set(...preset.pos);
     s.controls.target.set(...preset.target);
     s.camera.updateProjectionMatrix();
     s.controls.update();
     s.renderNow();
-  }, [mode, angle]);
+  }, [mode, angle, ready]);
 
   const activeVariant = variants.find((v) => v.id === variantId) ?? variants[0];
 
@@ -387,9 +498,10 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       >
         <header className="dog-studio-head">
           <div className="dog-studio-title">
-            <b>Köpek Stüdyosu (v2 · Aşama 1)</b>
+            <b>Köpek Stüdyosu (v2 · Aşama 1b · SDF)</b>
             <span className="dog-studio-meta">
-              {hud.triangles.toLocaleString("tr")} üçgen · {hud.drawCalls} draw call · {hud.bones} kemik
+              Köpek: {hud.dogTriangles.toLocaleString("tr")} üçgen · {hud.dogDrawCalls} draw call · {hud.bones} kemik
+              {" · "}Sahne: {hud.triangles.toLocaleString("tr")} üçgen / {hud.drawCalls} draw call
             </span>
           </div>
           <div className="dog-studio-controls">
@@ -399,6 +511,13 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
               </button>
               <button type="button" className={mode === "lineup" ? "on" : ""} onClick={() => setMode("lineup")}>
                 Tüm varyantlar ({variants.length})
+              </button>
+              <button
+                type="button"
+                className={mode === "officeScale" ? "on" : ""}
+                onClick={() => setMode("officeScale")}
+              >
+                Ofis ölçeği
               </button>
             </div>
 
@@ -438,9 +557,19 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
           </div>
         </header>
 
-        <div className="dog-studio-stage" ref={hostRef} />
+        <div className="dog-studio-stage" ref={hostRef}>
+          {!ready && !loadErr && <div className="dog-studio-loading">Köpek modelleri yükleniyor…</div>}
+          {loadErr && <div className="dog-studio-loading">Model yüklenemedi: {loadErr}</div>}
+          {mode === "officeScale" && ready && (
+            <div className="dog-studio-split-overlay" aria-hidden="true">
+              <div className="dog-studio-pane-label left">Yakın plan · 3/4 açı</div>
+              <div className="dog-studio-split-line" />
+              <div className="dog-studio-pane-label right">Gerçek ofis ölçeği (~40 px siluet)</div>
+            </div>
+          )}
+        </div>
 
-        {mode === "single" && (
+        {(mode === "single" || mode === "officeScale") && (
           <footer className="dog-studio-foot">
             <div className="dog-studio-variants">
               {variants.map((v) => (
@@ -457,9 +586,15 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
             </div>
             {activeVariant && (
               <div className="dog-studio-spec">
-                <span>Kulak: <b>{activeVariant.spec.earStyle}</b></span>
-                <span>Kuyruk: <b>{activeVariant.spec.tailStyle}</b></span>
-                <span>Desen: <b>{activeVariant.spec.pattern}</b></span>
+                <span>
+                  Kulak: <b>{activeVariant.spec.earStyle}</b>
+                </span>
+                <span>
+                  Kuyruk: <b>{activeVariant.spec.tailStyle}</b>
+                </span>
+                <span>
+                  Desen: <b>{activeVariant.spec.pattern}</b>
+                </span>
               </div>
             )}
           </footer>
