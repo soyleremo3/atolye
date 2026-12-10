@@ -128,19 +128,28 @@ shootAuto();
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
 
-/** sidecar.json: belgelenmis "schedule" otomasyonu; Automations sekmesinde "Paused" olarak gorunur, sahip acar. */
-export function bridgeSidecar(repo: string, nodeExe: string): unknown {
+type AgentPerms = { workspace_uris?: string[]; access_grants?: string[] };
+
+/**
+ * sidecar.json: belgelenmis "schedule" otomasyonu; Automations sekmesinde "Paused" olarak gorunur, sahip acar.
+ * Kopru baslattigi konusmaya KENDI izinlerini verir (agentapi'de klasor secimi yok), bu yuzden
+ * hedef otomasyonlarin izinleri (or. Shoot'un version7 erisimi) kopru izinlerine eklenir.
+ */
+export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentPerms[] = []): unknown {
+  const ws = [`file:///${repo.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, (_m, d: string) => `${d.toLowerCase()}:`)}`];
+  const grants = [`read_file(${fwd(repo)})`, `write_file(${fwd(repo)})`];
+  for (const p of targetPerms) {
+    for (const u of p.workspace_uris ?? []) if (typeof u === "string" && !ws.includes(u)) ws.push(u);
+    for (const g of p.access_grants ?? []) if (typeof g === "string" && !grants.includes(g)) grants.push(g);
+  }
   return {
     builtin: "schedule",
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
     description: "Dakikada bir Atölye'nin isteğine ve Shoot'un işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u başlatır.",
-    agent_permissions: {
-      workspace_uris: [`file:///${repo.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/").replace(/^([A-Za-z])%3A/, (_m, d: string) => `${d.toLowerCase()}:`)}`],
-      // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
-      access_grants: [`read_file(${fwd(repo)})`, `write_file(${fwd(repo)})`],
-    },
+    // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
+    agent_permissions: { workspace_uris: ws, access_grants: grants },
   };
 }
 
@@ -154,7 +163,12 @@ function nodeExe(): string {
 export async function installBridge(repo: string): Promise<void> {
   await fs.mkdir(bridgeDir(), { recursive: true });
   await fs.writeFile(path.join(bridgeDir(), "atolye-now.cjs"), BRIDGE_SCRIPT, "utf8");
-  await fs.writeFile(path.join(bridgeDir(), "sidecar.json"), JSON.stringify(bridgeSidecar(repo, nodeExe()), null, 2) + "\n", "utf8");
+  const perms: AgentPerms[] = [];
+  for (const t of BRIDGE_TARGETS) {
+    const sc = await readJson<{ agent_permissions?: AgentPerms }>(path.join(agyHome(), "config", "sidecars", t, "sidecar.json"));
+    if (sc?.agent_permissions) perms.push(sc.agent_permissions);
+  }
+  await fs.writeFile(path.join(bridgeDir(), "sidecar.json"), JSON.stringify(bridgeSidecar(repo, nodeExe(), perms), null, 2) + "\n", "utf8");
   await fs.mkdir(path.join(repo, ".atolye"), { recursive: true });
 }
 

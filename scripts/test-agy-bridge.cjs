@@ -35,6 +35,16 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   check("kurulum: belgelenmiş schedule otomasyonu, dakikada bir, adı doğru", sc.builtin === "schedule" && sc.args[0] === "CRON_TZ=Europe/Istanbul * * * * *" && sc.display_name === "Atölye: şimdi çalıştır" && sc.args[3] === REPO, JSON.stringify(sc.args.slice(0, 2)));
   check("kurulum: izinler yalnız ajan reposu (diğerleriyle aynı biçim)", /^file:\/\/\//.test(sc.agent_permissions.workspace_uris[0]) && sc.agent_permissions.access_grants.length === 2, sc.agent_permissions.workspace_uris[0]);
 
+  // hedef otomasyonun izinleri (Shoot: version7) kopruye eklenir; kopru baslattigi isi kendi izniyle calistirir
+  const V7 = "file:///c:/x/version7";
+  fs.mkdirSync(path.join(HOME, "config", "sidecars", "shoot"), { recursive: true });
+  fs.writeFileSync(path.join(HOME, "config", "sidecars", "shoot", "sidecar.json"), JSON.stringify({ args: ["CRON_TZ=Europe/Istanbul 0 4 1 1 *", "agentapi", "new-conversation", "--model=gemini-4-neon-high", "--", "shoot"], agent_permissions: { workspace_uris: [sc.agent_permissions.workspace_uris[0], V7], access_grants: ["read_file(c:/x/version7)", "command(git push)", sc.agent_permissions.access_grants[0]] } }));
+  await b.installBridge(REPO);
+  const sc2 = JSON.parse(fs.readFileSync(path.join(HOME, "config", "sidecars", "atolye-now", "sidecar.json"), "utf8"));
+  check("kurulum: Shoot'un izinleri köprüye eklenir, tekrar yok", sc2.agent_permissions.workspace_uris.length === 2 && sc2.agent_permissions.workspace_uris[1] === V7 && sc2.agent_permissions.access_grants.length === 4 && sc2.agent_permissions.access_grants.includes("command(git push)"), JSON.stringify(sc2.agent_permissions).slice(0, 200));
+  fs.rmSync(path.join(HOME, "config", "sidecars", "shoot"), { recursive: true, force: true });
+  await b.installBridge(REPO);
+
   let r0 = bridge();
   check("istek yokken hiçbir şey yapmaz", r0.status === 0 && calls().length === 0 && !fs.existsSync(path.join(REPO, ".atolye", "agy-now-result.json")));
 
