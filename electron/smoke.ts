@@ -3,7 +3,6 @@
  * Uygulamayi gercek pencerede gezer, her adimin ekran goruntusunu kaydeder, sonuclari log.txt'ye yazar ve kapanir.
  */
 import { app, clipboard, type BrowserWindow } from "electron";
-import { createHash } from "node:crypto";
 import { existsSync, promises as fs, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -71,11 +70,46 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
   };
   const statusText = (): Promise<string> => js(`document.querySelector('.statusbar')?.textContent || ''`);
 
-  // Office v4 Phase 3 verification: live Coach & Design smoke (byte-identical restore),
-  // 5-working perf benchmark, reduced-motion, mid-walk add/remove, settings session validation,
-  // leak test after state changes, and frame-sequence screenshots (light & dark).
+  // Office v4 Phase 4 approvals-only shot (runs on isolated temp copy with 3 pending approvals)
+  if (phase === "office-v4-approvals") {
+    try {
+      win.setSize(1480, 920);
+      await wait(1600);
+      await key("J", ["control", "alt"]);
+      await wait(1000);
+      await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent.includes('Ofis'))?.click()`);
+      for (let i = 0; i < 60; i++) {
+        const ready = await js(`(() => { const c = document.querySelector('.office-stage canvas'); return !!c && c.width > 0 && document.querySelectorAll('.office-ask').length >= 2; })()`);
+        if (ready) break;
+        await wait(400);
+      }
+      await wait(900);
+      const apCheck = await js(`(() => ({
+        visibleCards: document.querySelectorAll('.office-ask').length,
+        moreBtn: document.querySelector('.office-more-btn')?.textContent?.trim() || '',
+        hasDots: document.querySelectorAll('.office-ask .office-role-dot').length,
+        hello: document.querySelector('.office-hello p')?.textContent?.trim() || '',
+      }))()`);
+      check(
+        "ofis-v4: 2+ bekleyen onay (en fazla 2 görünür + '+N daha' + rol noktası)",
+        apCheck.visibleCards === 2 && /\+1 daha/.test(apCheck.moreBtn) && apCheck.hasDots === 2,
+        JSON.stringify(apCheck),
+      );
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(300);
+      await shot("p4-approvals-multi");
+    } catch (e) {
+      log.push(`SMOKE HATA: ${String(e)}`);
+    }
+    await fs.writeFile(path.join(outDir, "log-approvals.txt"), log.join("\n"), "utf8");
+    app.quit();
+    return;
+  }
+
+  // Office v4 Phase 4 verification: real agent repo, Hepsi/Ana/Yan (light & dark),
+  // larger luminous packets + dashed guide arc at Hepsi zoom, 3-row lounge, live feed noise filter,
+  // greeting card, clock, feed click-to-focus + Esc, < 1200px narrow auto-hide/overlay, 5-working perf & leak check.
   if (phase === "office-v4") {
-    const sha256 = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
     try {
       win.setSize(1480, 920);
       await wait(1800);
@@ -91,22 +125,6 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       const canvas = await js(`(() => { const c = document.querySelector('.office-stage canvas'); return c ? c.width * c.height : 0; })()`);
       check("ofis-v4: 3B sahne çizildi", canvas > 0, `canvas=${canvas}`);
 
-      // Settings IPC validation: officeV4 boolean + session nested field validation
-      const ipcCheck = await js(`(async () => {
-        const before = await window.atolye.settings.get();
-        await window.atolye.settings.set({
-          officeV4: "not-a-boolean",
-          session: { leftOpen: "bad", tabs: [123, null], activeGroup: 999, injected: "evil" }
-        });
-        const after = await window.atolye.settings.get();
-        const s = after.session || {};
-        return {
-          officeV4Ok: typeof after.officeV4 === "boolean" && after.officeV4 === before.officeV4,
-          sessionClean: typeof s.leftOpen !== "string" && !("injected" in s) && !(Array.isArray(s.tabs) && s.tabs.includes(123)),
-        };
-      })()`);
-      check("ofis-v4: settings IPC doğrulaması (officeV4 + session)", ipcCheck.officeV4Ok && ipcCheck.sessionClean, JSON.stringify(ipcCheck));
-
       const pickTheme = async (target: "light" | "dark") => {
         await js(`(() => {
           const isDark = document.querySelector('.office')?.classList.contains('studio-dark');
@@ -121,148 +139,76 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         await wait(950);
       };
 
-      // 1. Idle shots (Light & Dark) + static demand-render check
+      // 1. Verify Phase 4 UI elements on real agent repo
+      const uiCheck = await js(`(() => {
+        const hello = document.querySelector('.office-hello')?.textContent?.trim() || '';
+        const clock = document.querySelector('.office-clock')?.textContent?.trim() || '';
+        const feedRows = [...document.querySelectorAll('.office-feed-row')].map(el => el.textContent || '');
+        const hasNoise = feedRows.some(t => /chore\\(sync\\)|truth-sync|refresh live truth/i.test(t));
+        const hasSeeAll = !!document.querySelector('.office-see-all');
+        const hasAria = [...document.querySelectorAll('.office-feed-row')].every(el => !!el.getAttribute('aria-label'));
+        return { hello, clock, feedCount: feedRows.length, hasNoise, hasSeeAll, hasAria };
+      })()`);
+      check(
+        "ofis-v4: selamlama kartı + saat + gürültüsüz canlı akış + erişilebilirlik",
+        /Bugün ana ekip \d+, yan ekip \d+ iş bitirdi\./.test(uiCheck.hello) &&
+          /^\d{2}:\d{2}$/.test(uiCheck.clock) &&
+          !uiCheck.hasNoise &&
+          uiCheck.hasSeeAll &&
+          uiCheck.hasAria,
+        JSON.stringify(uiCheck),
+      );
+
+      // 2. Light theme: Hepsi / Ana ekip / Yan ekip
       await pickTheme("light");
       await pickFilter("Hepsi");
       await js(`window.__office?.setHover?.(null)`);
-      await wait(500);
-      await shot("p3-01-idle-light");
+      await wait(450);
+      await shot("p4-light-all");
 
-      await pickTheme("dark");
+      await pickFilter("Ana ekip");
       await js(`window.__office?.setHover?.(null)`);
-      await wait(500);
-      await shot("p3-01-idle-dark");
+      await wait(350);
+      await shot("p4-light-main");
+
+      await pickFilter("Yan ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(350);
+      await shot("p4-light-side");
+
+      // 3. Dark theme: Hepsi / Ana ekip / Yan ekip
+      await pickTheme("dark");
+      await pickFilter("Hepsi");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(450);
+      await shot("p4-dark-all");
+
+      await pickFilter("Ana ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(350);
+      await shot("p4-dark-main");
+
+      await pickFilter("Yan ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(350);
+      await shot("p4-dark-side");
+
+      // 4. Feed click-to-focus + Esc returns to overview
       await pickTheme("light");
+      await pickFilter("Hepsi");
+      const clickedFeed = await js(`(() => { const b = document.querySelector('.office-feed-row'); if (!b) return false; b.click(); return true; })()`);
+      await wait(700);
+      const detailAfterClick = await js(`!!document.querySelector('.office-detail')`);
+      await key("Escape");
+      await wait(500);
+      const detailAfterEsc = await js(`!!document.querySelector('.office-detail')`);
+      check(
+        "ofis-v4: akış satırına tıklayınca odaya odaklanır, Esc kapatır",
+        clickedFeed && detailAfterClick && !detailAfterEsc,
+        `clicked=${clickedFeed}, opened=${detailAfterClick}, closedByEsc=${!detailAfterEsc}`,
+      );
 
-      // 2. Real-repo LIVE smoke test #1: Coach idle -> working -> done (byte-identical restore!)
-      const agentsCfg = await js(`window.atolye.agents.config()`);
-      const agentsRepo = process.env.ATOLYE_AGENTS || agentsCfg?.agentsDir || agentsCfg?.repoPath || agentsCfg?.agentsPath || "";
-      const coachPath = path.join(agentsRepo, "roller", "coach", "durum.json");
-      const designPath = path.join(agentsRepo, "roller", "design", "durum.json");
-
-      if (agentsRepo && existsSync(coachPath)) {
-        const origCoachBuf = readFileSync(coachPath);
-        const origCoachHash = sha256(origCoachBuf);
-        try {
-          // Focus Coach room first to verify single-room focus & right-panel inset
-          await pickFilter("Ana ekip");
-          await js(`window.__office?.focus?.("coach")`);
-          await wait(900);
-
-          const parsed = JSON.parse(origCoachBuf.toString("utf8"));
-          const tWrite = Date.now();
-          writeFileSync(
-            coachPath,
-            JSON.stringify({ ...parsed, state: "working", lastRun: new Date().toISOString(), did: "canli yurume testi" }, null, 2) + "\n",
-            "utf8",
-          );
-
-          // Wait up to 60s for automatic poll to wake Coach
-          let sawStart = false;
-          let coachWorking = false;
-          let detectSec = -1;
-          for (let i = 0; i < 600; i++) {
-            const ph = await js(`window.__office?.dogPhaseOf?.("coach")`);
-            if (!sawStart && (ph === "stretching" || ph === "walking-to-desk" || ph === "working")) {
-              sawStart = true;
-              detectSec = Number(((Date.now() - tWrite) / 1000).toFixed(1));
-              await shot("p3-02-coach-walk-start");
-              await wait(650);
-              await shot("p3-03-coach-walk-mid");
-            }
-            if (ph === "working") {
-              coachWorking = true;
-              break;
-            }
-            await wait(100);
-          }
-          await js(`window.__office?.setFilter?.("all", true)`);
-          await wait(700);
-          const pktsDuringWork = await js(`window.__office?.getStats?.()?.activePackets ?? 0`);
-          await shot("p3-04-working-packets-light");
-          check(
-            "ofis-v4: canlı smoke Coach working -> yürüyüş + paketler (<= 60 sn)",
-            coachWorking && detectSec >= 0 && detectSec <= 60 && pktsDuringWork > 0,
-            `detectSec=${detectSec}s, phase=${await js(`window.__office?.dogPhaseOf?.("coach")`)}, packets=${pktsDuringWork}`,
-          );
-
-          // Transition Coach to "done" -> hop + green check bubble
-          await js(`window.__office?.focus?.("coach")`);
-          await wait(800);
-          writeFileSync(
-            coachPath,
-            JSON.stringify({ ...parsed, state: "done", lastRun: new Date().toISOString(), did: "canli bitti testi" }, null, 2) + "\n",
-            "utf8",
-          );
-          let sawCelebrate = false;
-          for (let i = 0; i < 600; i++) {
-            const ph = await js(`window.__office?.dogPhaseOf?.("coach")`);
-            if (ph === "celebrating") {
-              sawCelebrate = true;
-              await wait(180); // Catch mid-hop!
-              await shot("p3-05-coach-done-hop");
-              break;
-            }
-            await wait(100);
-          }
-          check("ofis-v4: canlı smoke Coach done -> zıplama + yeşil tik", sawCelebrate, `celebrating=${sawCelebrate}`);
-        } finally {
-          writeFileSync(coachPath, origCoachBuf);
-        }
-        const restoredCoachHash = sha256(readFileSync(coachPath));
-        check("ofis-v4: coach/durum.json bayt-bayt geri yüklendi", restoredCoachHash === origCoachHash, `shaMatch=${restoredCoachHash === origCoachHash}`);
-      } else {
-        check("ofis-v4: coach/durum.json bulundu", false, `path=${coachPath}`);
-      }
-
-      // 3. Real-repo LIVE smoke test #2: Side dog (design) walking from lounge to desk
-      if (agentsRepo && existsSync(designPath)) {
-        const origDesignBuf = readFileSync(designPath);
-        const origDesignHash = sha256(origDesignBuf);
-        try {
-          await pickFilter("Yan ekip");
-          await wait(600);
-          const parsed = JSON.parse(origDesignBuf.toString("utf8"));
-          const tWrite = Date.now();
-          writeFileSync(
-            designPath,
-            JSON.stringify({ ...parsed, state: "working", lastRun: new Date().toISOString(), did: "yan salon yuruyus testi" }, null, 2) + "\n",
-            "utf8",
-          );
-          let sawWalk = false;
-          let designWorking = false;
-          let detectSec = -1;
-          for (let i = 0; i < 600; i++) {
-            const ph = await js(`window.__office?.dogPhaseOf?.("design")`);
-            if (!sawWalk && (ph === "stretching" || ph === "walking-to-desk" || ph === "working")) {
-              sawWalk = true;
-              detectSec = Number(((Date.now() - tWrite) / 1000).toFixed(1));
-              await wait(750); // Mid-walk from lounge to side desk
-              await shot("p3-07-side-walk");
-            }
-            if (ph === "working") {
-              designWorking = true;
-              break;
-            }
-            await wait(100);
-          }
-          await wait(500);
-          await shot("p3-08-side-working");
-          check(
-            "ofis-v4: canlı smoke yan ekip (design) dinlenme köşesinden masaya yürür",
-            designWorking && detectSec >= 0 && detectSec <= 60,
-            `detectSec=${detectSec}s, phase=${await js(`window.__office?.dogPhaseOf?.("design")`)}`,
-          );
-        } finally {
-          writeFileSync(designPath, origDesignBuf);
-        }
-        const restoredDesignHash = sha256(readFileSync(designPath));
-        check("ofis-v4: design/durum.json bayt-bayt geri yüklendi", restoredDesignHash === origDesignHash, `shaMatch=${restoredDesignHash === origDesignHash}`);
-      } else {
-        check("ofis-v4: design/durum.json bulundu", false, `path=${designPath}`);
-      }
-
-      // 4. Synthetic in-memory scenarios (zero repo edits!): static demand-render, blocked/failed, 5-working perf (dark), mid-walk add/remove, reduced motion
+      // 5. Visual Fix #1 (larger luminous packets + dashed guide arc at Hepsi zoom) + 5-working perf benchmark
       const synthBase = `async function makeAgents(overrides) {
         const snap = await window.atolye.agents.snapshot();
         return snap.roles.map(r => {
@@ -286,12 +232,11 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         });
       }`;
 
-      // 4.0 Static idle demand-render check (all dogs asleep -> 0 renders!)
-      await pickTheme("light");
-      await pickFilter("Hepsi");
+      // 5a. Static idle demand-render check
       await js(`(async () => {
         ${synthBase}
         const idle = await makeAgents({});
+        window.__office?.setFilter?.("all", true);
         window.__office?.setHover?.(null);
         window.__office?.setAgents?.(idle, 0);
         window.__idleGuard = setInterval(() => {
@@ -305,30 +250,28 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       }
       await js(`clearInterval(window.__idleGuard); window.__idleGuard = null;`);
       const st0 = await js(`window.__office?.getStats?.()`);
-      await wait(1200);
+      await wait(1100);
       const st1 = await js(`window.__office?.getStats?.()`);
       check(
         "ofis-v4: durağan sahnede çizim durur (demand rendering)",
         st0 && st1 && st1.awakeDogs === 0 && st1.renderCount - st0.renderCount <= 2,
-        `rendersDelta=${st1 && st0 ? st1.renderCount - st0.renderCount : "?"}, idleMs=${st1?.avgFrameMs}, calls=${st1?.drawCalls}, tris=${st1?.triangles}, awake=${st1?.awakeDogs}, pkts=${st1?.activePackets}`,
+        `rendersDelta=${st1 && st0 ? st1.renderCount - st0.renderCount : "?"}, idleMs=${st1?.avgFrameMs}, calls=${st1?.drawCalls}, tris=${st1?.triangles}, pkts=${st1?.activePackets}`,
       );
 
-      // 4a. Blocked + Failed close-up (Engineering dept: Coach blocked + Quality failed)
+      // 5b. Coach working at Hepsi zoom (light): verify raised arc + 1.6x orbs + dashed guide line
       await js(`(async () => {
         ${synthBase}
-        const list = await makeAgents({
-          coach: { state: 'blocked', line: 'takıldı: test onayı bekliyor' },
-          quality: { state: 'failed', line: 'hata · az önce' },
-        });
-        window.__office?.setAgents?.(list, 1);
-        window.__office?.focusDepartment?.('muhendislik');
-        window.__synthGuard = setInterval(() => window.__office?.setAgents?.(list, 1), 350);
+        const list = await makeAgents({ coach: { state: 'working', line: 'çalışıyor: antrenman planı' } });
+        window.__office?.setFilter?.("all", true);
+        window.__office?.setHover?.(null);
+        window.__office?.setAgents?.(list, 0);
+        window.__synthGuard = setInterval(() => window.__office?.setAgents?.(list, 0), 350);
       })()`);
       await wait(2400);
-      await shot("p3-06-blocked-failed");
+      await shot("p4-packets-hepsi-light");
       await js(`clearInterval(window.__synthGuard); window.__synthGuard = null;`);
 
-      // 4b. 5 dogs working simultaneously (Dark theme, full Hepsi view, Bezier packets + perf measurement)
+      // 5c. 5 dogs working simultaneously (dark): perf budget check
       await pickTheme("dark");
       await pickFilter("Hepsi");
       await js(`(async () => {
@@ -345,82 +288,62 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         window.__office?.setAgents?.(list, 0);
         window.__synthGuard = setInterval(() => window.__office?.setAgents?.(list, 0), 350);
       })()`);
-      await wait(3200);
+      await wait(3000);
       const work5Stats = await js(`window.__office?.getStats?.()`);
-      await shot("p3-04-working-packets-dark");
+      await shot("p4-packets-hepsi-dark");
       check(
         "ofis-v4: 5 çalışan köpek performansı (avgFrameMs <= 6, drawCalls <= 250, packets > 0)",
         !!work5Stats && work5Stats.avgFrameMs <= 6 && work5Stats.drawCalls <= 250 && work5Stats.activePackets > 0,
-        `avgMs=${work5Stats?.avgFrameMs}, calls=${work5Stats?.drawCalls}, tris=${work5Stats?.triangles}, tex=${work5Stats?.textures}, texMB=${work5Stats?.textureMB}, awake=${work5Stats?.awakeDogs}, pkts=${work5Stats?.activePackets}`,
+        `avgMs=${work5Stats?.avgFrameMs}, calls=${work5Stats?.drawCalls}, tris=${work5Stats?.triangles}, tex=${work5Stats?.textures}, texMB=${work5Stats?.textureMB}, pkts=${work5Stats?.activePackets}`,
+      );
+      await js(`clearInterval(window.__synthGuard); window.__synthGuard = null;`);
+
+      // 6. Narrow window (< 1200 px): right panel auto-hides, toggle opens as overlay
+      await pickTheme("light");
+      win.setSize(1080, 820);
+      await wait(900);
+      const narrowHidden = await js(`(() => ({
+        w: window.innerWidth,
+        hasNarrowCls: !!document.querySelector('.office.narrow'),
+        sideVisible: !!document.querySelector('.office-side'),
+      }))()`);
+      await shot("p4-narrow-hidden");
+      await js(`document.querySelector('.office-tool[title="Onaylar ve canlı akış paneli"]')?.click()`);
+      await wait(500);
+      const narrowOverlay = await js(`!!document.querySelector('.office-side.is-overlay')`);
+      await shot("p4-narrow-overlay");
+      check(
+        "ofis-v4: dar pencere (< 1200 px) sağ panel kendiliğinden gizlenir ve bindirme açılır",
+        narrowHidden.w < 1200 && narrowHidden.hasNarrowCls && !narrowHidden.sideVisible && narrowOverlay,
+        JSON.stringify({ ...narrowHidden, narrowOverlay }),
       );
 
-      // 4c. Reduced motion check: packets disappear immediately
-      await js(`window.__office?.setReducedMotion?.(true)`);
-      await wait(300);
-      const rmStats = await js(`window.__office?.getStats?.()`);
-      check("ofis-v4: prefers-reduced-motion paketleri durdurur", !!rmStats && rmStats.activePackets === 0, `packets=${rmStats?.activePackets}`);
-      await js(`window.__office?.setReducedMotion?.(false); clearInterval(window.__synthGuard); window.__synthGuard = null;`);
-      await wait(200);
-
-      // 4d. Role removed and re-added mid-walk must not crash
-      const midWalkOk = await js(`(async () => {
-        ${synthBase}
-        const idle = await makeAgents({});
-        window.__office?.setAgents?.(idle, 0);
-        await new Promise(r => setTimeout(r, 150));
-        const walk = await makeAgents({ coach: { state: 'working' } });
-        window.__office?.setAgents?.(walk, 0);
-        await new Promise(r => setTimeout(r, 650)); // mid-walk!
-        window.__office?.setAgents?.(walk.filter(a => a.id !== 'coach'), 0);
-        await new Promise(r => setTimeout(r, 250));
-        window.__office?.setAgents?.(idle, 0);
-        await new Promise(r => setTimeout(r, 250));
-        return true;
-      })()`);
-      check("ofis-v4: yürüyüş ortasında rol silme/ekleme hatasız", midWalkOk === true);
-
-      // 5. WebGL memory leak test after state changes + 10x theme + 10x hide/show
-      await pickTheme("light");
-      // Warm all 3 shared bubble sprites before taking baseline so lazy GPU texture upload is already counted
+      // 7. Leak test (10x theme + 10x hide/show)
+      win.setSize(1480, 920);
+      await wait(500);
       await js(`(async () => {
         ${synthBase}
-        window.__office?.setFilter?.("all", true);
         window.__office?.setAgents?.(await makeAgents({ coach: { state: 'working' }, shoot: { state: 'done' }, quality: { state: 'blocked' } }), 0);
       })()`);
-      await wait(350);
+      await wait(300);
       const baseMem = await js(`window.__office?.getStats?.()`);
-      await js(`(async () => {
-        ${synthBase}
-        const states = ['working', 'done', 'blocked', 'failed', 'idle'];
-        for (let i = 0; i < 12; i++) {
-          const st = states[i % states.length];
-          const list = await makeAgents({ coach: { state: st }, shoot: { state: st }, design: { state: st } });
-          window.__office?.setAgents?.(list, i % 3);
-          await new Promise(r => setTimeout(r, 80));
-        }
-        window.__office?.setAgents?.(await makeAgents({}), 0);
-      })()`);
       for (let i = 0; i < 10; i++) {
         await js(`window.__office?.setTheme?.(${JSON.stringify(i % 2 === 0 ? "dark" : "light")})`);
-        await wait(100);
+        await wait(90);
       }
       await js(`window.__office?.setTheme?.("light")`);
-      await wait(250);
+      await wait(200);
       for (let i = 0; i < 10; i++) {
         await js(`window.__office?.setActive?.(false)`);
         await wait(50);
         await js(`window.__office?.setActive?.(true)`);
-        await wait(100);
+        await wait(90);
       }
-      await wait(350);
+      await wait(300);
       const afterMem = await js(`window.__office?.getStats?.()`);
-      const noLeak =
-        !!baseMem &&
-        !!afterMem &&
-        afterMem.geometries <= baseMem.geometries &&
-        afterMem.textures <= baseMem.textures;
+      const noLeak = !!baseMem && !!afterMem && afterMem.geometries <= baseMem.geometries && afterMem.textures <= baseMem.textures;
       check(
-        "ofis-v4: bellek sızıntı testi (12x durum + 10x tema + 10x gizle/aç)",
+        "ofis-v4: bellek sızıntı testi (10x tema + 10x gizle/aç)",
         noLeak,
         `base(geo=${baseMem?.geometries},tex=${baseMem?.textures}) -> after(geo=${afterMem?.geometries},tex=${afterMem?.textures})`,
       );

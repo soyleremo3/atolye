@@ -83,9 +83,18 @@ export function createCard(
 ): CardEntry {
   const el = document.createElement("div");
   el.className = "office-card";
+  el.setAttribute("role", "button");
+  el.tabIndex = 0;
   el.addEventListener("click", (e) => {
     e.stopPropagation();
     onClick(slot.id);
+  });
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClick(slot.id);
+    }
   });
   el.addEventListener("pointerenter", () => onHover(slot.id));
   el.addEventListener("pointerleave", () => onHover(null));
@@ -122,6 +131,7 @@ export function updateCardContent(
     const tag = slot.furnitureKind === "server-rack" ? "Köprü · sunucu" : "Bilgi · kitaplık";
     el.className = `office-card v4-furn${selected ? " sel" : ""}${hovered ? " hov" : ""}`;
     el.title = `${agent.number} · ${agent.label} (${tag})`;
+    el.setAttribute("aria-label", `${agent.label}, ${tag}`);
     el.innerHTML = `<b>${escHtml(tag)}</b>`;
     return;
   }
@@ -187,6 +197,7 @@ export function updateCardContent(
     .join(" ");
 
   el.title = `${agent.number} · ${agent.label} — ${statusLine}`;
+  el.setAttribute("aria-label", `${displayName}, ${statusLine}`);
 
   if (compactSide) {
     el.innerHTML = `<b>${mark}<span class="v4-lbl">${escHtml(displayName)}</span></b>`;

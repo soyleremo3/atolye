@@ -1,12 +1,22 @@
 /**
- * Ajan ofisi ekrani v3: ortada 3B kopek ofisi (Gece/Gunduz Studyosu); solda ozet karti, sagda onaylar ve canli akis,
- * altta 4 departman hizli kamera odak cubugu. Tum veriler ajan reposundan ve "Hemen calistir" olaylarindan gelir.
+ * Ajan ofisi ekrani v4: ortada 3B izometrik kopek ofisi (Gunduz/Gece Studyosu);
+ * ustte ekip filtresi + canli sayac + saat; sol ustte gunluk selamlama karti;
+ * sagda onaylar (en cok 2 + "+N daha") ve gurultuden arindirilmis canli akis;
+ * altta departman + Yan Ekip kamera odak cubugu. Tum veriler mevcut snapshot ve olaylardan gelir.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, CircleAlert, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, X, ZoomIn } from "lucide-react";
+import { Building2, CircleAlert, Clock, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, X, ZoomIn } from "lucide-react";
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
 import { DogOffice } from "../lib/dogOffice";
 import { Office } from "../lib/office/Office";
+import {
+  buildOfficeFeed,
+  computeTodayCounts,
+  istanbulClock,
+  istanbulGreeting,
+  roleDotColor,
+  type FeedRunEventInput,
+} from "../lib/office/feed";
 import type { OfficeAgent, OfficeFilter, OfficeState, OfficeTheme } from "../lib/office/types";
 import { toast, useStore } from "../store";
 import { DEPTS, deptBriefPath, deptInfo, deptOf, provider, tierOf, type DeptId } from "../lib/departments";
@@ -17,6 +27,7 @@ type Props = {
   onOpen: (title: string, rel: string) => void;
   onRun: () => void;
   onApprovals: () => void;
+  onReports?: () => void;
   onChanged: () => void;
   ago: (iso: string | null | undefined) => string;
   modelLabel: (m: string) => string;
@@ -31,11 +42,6 @@ const short = (s: string) => s.replace(/\s*\(.*\)\s*$/, "").split(/\s+/).slice(0
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? "";
 
-function greeting(d = new Date()) {
-  const h = d.getHours();
-  return h < 6 ? "İyi geceler." : h < 12 ? "Günaydın." : h < 18 ? "İyi günler." : "İyi akşamlar.";
-}
-
 /** v2 ("**Özet:**") ve v1 ("**Ne isteniyor:**") onay metinlerinden tek satirlik ozeti cikarir. */
 function approvalSummary(body: string): string {
   const m = body.match(/\*\*(?:Özet|Ne isteniyor):\*\*\s*(.+)/);
@@ -47,7 +53,7 @@ function approvalSummary(body: string): string {
   return fallback ? fallback.replace(/\*\*/g, "").trim() : "";
 }
 
-export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onChanged, ago, modelLabel, focusDeptReq }: Props) {
+export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onReports, onChanged, ago, modelLabel, focusDeptReq }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const office = useRef<Office | DogOffice | null>(null);
   const useV4 = useStore((s) => s.settings?.officeV4 !== false);
@@ -55,17 +61,19 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   const [focusedDept, setFocusedDept] = useState<DeptId | null>(null);
   const [filter, setFilter] = useState<OfficeFilter>("all");
   const [running, setRunning] = useState<{ role: string; tool: string } | null>(null);
-  const [feed, setFeed] = useState<{ at: number; who: string; text: string; tone?: "ok" | "bad" }[]>([]);
+  const [runEvents, setRunEvents] = useState<FeedRunEventInput[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [width, setWidth] = useState(1400);
-  const compact = width < 1350;
+  const [winWidth, setWinWidth] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440));
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const narrow = winWidth < 1200;
+  const compact = winWidth < 1340;
   const [helloOpen, setHelloOpen] = useState<boolean | null>(null);
   const [sideOpen, setSideOpen] = useState<boolean | null>(null);
   const [allLabels, setAllLabels] = useState(true);
-  const showHello = helloOpen ?? !compact;
-  const showSide = sideOpen ?? width > 1050;
+  const showHello = helloOpen ?? !narrow;
+  const showSide = sideOpen ?? !narrow;
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Atolye temasina otomatik uyum + istege bagli Gece/Gunduz Studyosu gecisi
@@ -89,21 +97,58 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     }
   };
 
+  // Window width listener for < 1200px overlay/auto-hide behavior
   useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    setWidth(el.clientWidth);
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  // Reset manual side override when crossing the 1200px threshold so narrow auto-hide works reliably
+  useEffect(() => {
+    if (narrow) setSideOpen(null);
+  }, [narrow]);
+
+  // Low-frequency 30 s clock tick for Europe/Istanbul clock & greeting (zero per-frame DOM work)
+  useEffect(() => {
+    if (!active) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [active]);
+
+  // Escape closes focused room / selected detail card and returns to overview
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (selected || focusedDept || (narrow && showSide)) {
+        e.preventDefault();
+        setSelected(null);
+        setFocusedDept(null);
+        if (narrow && showSide) setSideOpen(false);
+        office.current?.focus(null);
+      } else {
+        office.current?.focus(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, selected, focusedDept, narrow, showSide]);
+
   const cb = useRef({ onApprovals });
   cb.current = { onApprovals };
 
   const roleMap = useMemo(() => new Map(snap.roles.map((r) => [r.id, r])), [snap.roles]);
-  const roleName = (id: string) => roleMap.get(id)?.ad ?? roleMap.get(id)?.name ?? id;
+  const roleName = (id: string) => {
+    if (id === "manager") return "Yönetici";
+    const r = roleMap.get(id);
+    return r ? short(r.ad ?? r.name) : id || "Yönetici";
+  };
 
-  // "Hemen calistir" olaylari: calisan kopek + canli akis
+  // "Hemen calistir" olaylari: calisan kopek + canli akis kaynagi
   useEffect(() => {
     const roleOf = new Map<string, string>();
     void api.agents.runs().then((r) => {
@@ -113,43 +158,42 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
         const lastTool = [...live.events].reverse().find((e) => e.kind === "tool")?.text ?? "";
         setRunning({ role: live.role, tool: lastTool });
       }
-      if (r[0]?.events?.length) {
-        const seeded = [...r[0].events]
-          .filter((e) => e.kind === "start" || e.kind === "tool" || e.kind === "end")
-          .slice(-20)
-          .reverse()
-          .map((e) => ({
-            at: e.at,
-            who: e.role || r[0].role,
-            text: e.kind === "start" ? "işe başladı" : e.kind === "end" ? (e.text === "bitti" ? "işi bitirdi" : e.text) : e.text,
-            tone: e.kind === "end" ? ((e.text === "bitti" ? "ok" : "bad") as "ok" | "bad") : undefined,
-          }));
-        setFeed((prev) => (prev.length ? prev : seeded));
+      const seeded: FeedRunEventInput[] = [];
+      for (const run of r.slice(0, 4)) {
+        for (const ev of run.events ?? []) {
+          if (ev.kind === "start" || ev.kind === "tool" || ev.kind === "end") {
+            seeded.push({ role: ev.role || run.role, kind: ev.kind, text: ev.text, at: ev.at });
+          }
+        }
       }
+      if (seeded.length) setRunEvents((prev) => (prev.length ? prev : seeded.slice(-40)));
     });
     return api.agents.onEvent((e: AgentRunEvent) => {
-      const push = (role: string, text: string, tone?: "ok" | "bad") => setFeed((f) => [{ at: e.at, who: role, text, tone }, ...f].slice(0, 40));
+      const push = (role: string) => {
+        if (e.kind !== "start" && e.kind !== "tool" && e.kind !== "end") return;
+        setRunEvents((prev) => [{ role, kind: e.kind, text: e.text, at: e.at }, ...prev].slice(0, 60));
+      };
       if (e.role) roleOf.set(e.runId, e.role);
       if (e.kind === "start") {
         if (e.role) {
           setRunning({ role: e.role, tool: "" });
-          push(e.role, "işe başladı");
+          push(e.role);
         } else {
           void api.agents.runs().then((r) => {
             const role = r.find((x) => x.id === e.runId)?.role ?? "";
             roleOf.set(e.runId, role);
             setRunning({ role, tool: "" });
-            push(role, "işe başladı");
+            push(role);
           });
         }
       } else if (e.kind === "tool") {
         const role = e.role ?? roleOf.get(e.runId) ?? "";
         setRunning((r) => (r ? { ...r, tool: e.text } : { role, tool: e.text }));
-        push(role, e.text);
+        push(role);
       } else if (e.kind === "end") {
         const role = e.role ?? roleOf.get(e.runId) ?? "";
         setRunning(null);
-        push(role, e.text === "bitti" ? "işi bitirdi" : e.text, e.text === "bitti" ? "ok" : "bad");
+        push(role);
         onChanged();
       }
     });
@@ -227,12 +271,20 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     };
   }, [alive, useV4]);
 
-  const pending = snap.approvals.pending.filter((a) => !hidden.includes(a.name));
+  const pending = useMemo(() => snap.approvals.pending.filter((a) => !hidden.includes(a.name)), [snap.approvals.pending, hidden]);
+  const visibleApprovals = pending.slice(0, 2);
+  const extraApprovals = Math.max(0, pending.length - 2);
+
   useEffect(() => office.current?.setAgents(agents, snap.approvals.pending.length), [agents, snap.approvals.pending.length, alive, useV4]);
   useEffect(() => office.current?.setTheme(studioTheme), [studioTheme, alive, useV4]);
   useEffect(() => office.current?.setActive(active), [active, alive, useV4]);
   useEffect(() => office.current?.select(selected), [selected, alive, useV4]);
-  useEffect(() => office.current?.setInsets(showHello ? 296 : 16, showSide ? (compact ? 280 : 326) : 16), [showHello, showSide, compact, alive, useV4]);
+  // Camera insets account for BOTH the greeting card and the docked right panel (overlay at < 1200px does not squeeze the canvas)
+  useEffect(() => {
+    const leftInset = showHello && !narrow ? 148 : 16;
+    const rightInset = showSide && !narrow ? (compact ? 286 : 326) : 16;
+    office.current?.setInsets(leftInset, rightInset);
+  }, [showHello, showSide, narrow, compact, alive, useV4]);
   useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive, useV4]);
   useEffect(() => {
     if (office.current instanceof Office) office.current.setFilter(filter);
@@ -252,11 +304,35 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     office.current?.focusDepartment(next);
   };
 
+  const focusRoleFromFeed = (roleId: string) => {
+    setSelected(roleId);
+    setFocusedDept(null);
+    office.current?.focus(roleId);
+    if (narrow) setSideOpen(false);
+  };
+
   const counts = useMemo(() => {
     const c = { working: 0, idle: 0, planned: 0, done: 0, blocked: 0 };
     for (const a of agents) if (a.state in c) c[a.state as keyof typeof c]++;
     return c;
   }, [agents]);
+
+  const todayCounts = useMemo(
+    () => computeTodayCounts(snap.roles, pending.length, running?.role ?? null, snap.board.done, nowTick),
+    [snap.roles, pending.length, running?.role, snap.board.done, nowTick],
+  );
+
+  const feedItems = useMemo(
+    () =>
+      buildOfficeFeed({
+        roles: snap.roles,
+        runEvents,
+        approvals: snap.approvals,
+        commits: snap.commits,
+        maxItems: 20,
+      }),
+    [snap.roles, runEvents, snap.approvals, snap.commits],
+  );
 
   const deptStats = useMemo(
     () =>
@@ -266,9 +342,11 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
       }).filter((x) => x.total > 0),
     [agents],
   );
+  const sideWorking = useMemo(() => agents.filter((a) => a.tier === "side" && a.state === "working").length, [agents]);
 
-  const lastCloud = roleMap.get("manager")?.live;
   const activeAppName = baseName(snap.appPath);
+  const clockText = istanbulClock(nowTick);
+  const greetingText = istanbulGreeting(nowTick);
 
   const decide = async (name: string) => {
     setBusy(name);
@@ -286,36 +364,80 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   const roleState = agents.find((a) => a.id === selected)?.state ?? "idle";
   const roleDept = role ? deptInfo(deptOf(role)) : null;
   const focusedInfo = focusedDept ? deptInfo(focusedDept) : null;
-  const commits = snap.commits.slice(0, 8);
 
   return (
-    <div className={`office studio-${studioTheme}${compact ? " compact" : ""}`} ref={rootRef}>
+    <div className={`office studio-${studioTheme}${compact ? " compact" : ""}${narrow ? " narrow" : ""}`} ref={rootRef}>
       <div ref={host} className="office-stage" />
-      {error && <div className="ag-error office-error"><CircleAlert size={14} /> {error}</div>}
+      {error && <div className="ag-error office-error" role="alert"><CircleAlert size={14} /> {error}</div>}
 
-      <div className="office-tools">
-        <button className="office-tool glass" title={studioTheme === "dark" ? "Gündüz Stüdyosu (açık)" : "Gece Stüdyosu (koyu)"} onClick={toggleStudio}>
+      <div className="office-tools" role="toolbar" aria-label="Ofis araçları">
+        <button
+          type="button"
+          className="office-tool glass"
+          title={studioTheme === "dark" ? "Gündüz Stüdyosu (açık)" : "Gece Stüdyosu (koyu)"}
+          aria-label={studioTheme === "dark" ? "Gündüz Stüdyosu açık temaya geç" : "Gece Stüdyosu koyu temaya geç"}
+          onClick={toggleStudio}
+        >
           {studioTheme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
         </button>
-        <button className={`office-tool glass${showHello ? " on" : ""}`} title="Özet" onClick={() => setHelloOpen(!showHello)}><Info size={15} /></button>
-        <button className="office-tool glass" title="Tüm ofisi göster" onClick={() => { setFocusedDept(null); office.current?.focus(null); }}><Maximize2 size={15} /></button>
-        <button className={`office-tool glass${allLabels ? " on" : ""}`} title={allLabels ? "Uyuyanların etiketlerini gizle" : "Tüm etiketleri göster"} onClick={() => setAllLabels(!allLabels)}><Tags size={15} /></button>
-        <button className={`office-tool glass${showSide ? " on" : ""}`} title="Onaylar ve akış paneli" onClick={() => setSideOpen(!showSide)}>{showSide ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}</button>
+        <button
+          type="button"
+          className={`office-tool glass${showHello ? " on" : ""}`}
+          title="Karşılama kartı"
+          aria-label="Karşılama kartını aç veya kapat"
+          aria-pressed={showHello}
+          onClick={() => setHelloOpen(!showHello)}
+        >
+          <Info size={15} />
+        </button>
+        <button
+          type="button"
+          className="office-tool glass"
+          title="Tüm ofisi göster (Esc)"
+          aria-label="Kamerayı genel görünüme döndür"
+          onClick={() => {
+            setSelected(null);
+            setFocusedDept(null);
+            office.current?.focus(null);
+          }}
+        >
+          <Maximize2 size={15} />
+        </button>
+        <button
+          type="button"
+          className={`office-tool glass${allLabels ? " on" : ""}`}
+          title={allLabels ? "Uyuyanların etiketlerini gizle" : "Tüm etiketleri göster"}
+          aria-label={allLabels ? "Uyuyanların etiketlerini gizle" : "Tüm etiketleri göster"}
+          aria-pressed={allLabels}
+          onClick={() => setAllLabels(!allLabels)}
+        >
+          <Tags size={15} />
+        </button>
+        <button
+          type="button"
+          className={`office-tool glass${showSide ? " on" : ""}`}
+          title="Onaylar ve canlı akış paneli"
+          aria-label="Onaylar ve canlı akış panelini aç veya kapat"
+          aria-expanded={showSide}
+          onClick={() => setSideOpen(!showSide)}
+        >
+          {showSide ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+        </button>
       </div>
 
-      {showHello && <section className="office-hello glass">
-        <div className="office-hello-top">
-          <small>{new Date().toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" })}</small>
-          {activeAppName && <span className="office-repo-pill" title="Aktif uygulama reposu"><GitBranch size={11} /> {activeAppName}</span>}
-        </div>
-        <h2>{greeting()}</h2>
-        <p>
-          Ofiste <b>{counts.working} ajan</b> çalışıyor, <b>{counts.idle} ajan</b> hazır bekliyor
-          {counts.planned ? <>, {counts.planned} planlı</> : null}. Boştayken harcama: <b>0</b>.
-        </p>
-        {lastCloud?.lastRun && <p>Yönetici en son <b>{ago(lastCloud.lastRun)}</b> çalıştı: {clip(lastCloud.did || "—", 90)}</p>}
-        <p>{snap.approvals.pending.length ? <>Senden <b>{snap.approvals.pending.length} onay</b> bekleniyor.</> : "Bekleyen onay yok."}</p>
-      </section>}
+      {showHello && (
+        <section className="office-hello glass" aria-label="Günlük ofis özeti">
+          <div className="office-hello-top">
+            <small>{new Date(nowTick).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "numeric", month: "long", weekday: "long" })}</small>
+            {activeAppName && <span className="office-repo-pill" title="Aktif uygulama reposu"><GitBranch size={11} /> {activeAppName}</span>}
+          </div>
+          <h2>{greetingText}.</h2>
+          <p>
+            Bugün ana ekip <b>{todayCounts.mainDone}</b>, yan ekip <b>{todayCounts.sideDone}</b> iş bitirdi.
+            {" "}Şu an <b>{todayCounts.working}</b> ajan çalışıyor; <b>{todayCounts.pending}</b> onay seni bekliyor.
+          </p>
+        </section>
+      )}
 
       <div className="office-topbar">
         {useV4 && (
@@ -327,6 +449,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             ] as const).map(([id, label]) => (
               <button
                 key={id}
+                type="button"
                 role="tab"
                 aria-selected={filter === id}
                 className={`office-filter-btn${filter === id ? " on" : ""}`}
@@ -340,92 +463,166 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             ))}
           </div>
         )}
-        <div className="office-pill glass"><i className={`dot${counts.working ? " live" : ""}`} /> {counts.working} ajan çalışıyor</div>
+        <div className="office-pill glass" aria-live="polite" aria-label={`${counts.working} ajan çalışıyor`}>
+          <i className={`dot${counts.working > 0 ? " live" : ""}`} aria-hidden="true" />
+          <span>{counts.working} ajan çalışıyor</span>
+        </div>
+        <div className="office-clock glass" title="İstanbul saati (Europe/Istanbul)" aria-label={`Saat ${clockText}`}>
+          <Clock size={12} aria-hidden="true" />
+          <span>{clockText}</span>
+        </div>
       </div>
 
-      {/* 4 departman hizli kamera odak cubugu */}
+      {/* 4 departman + Yan Ekip hizli kamera odak cubugu */}
       <nav className="office-dock glass" aria-label="Departman odağı">
-        <button className={`office-dock-btn${focusedDept === null && filter !== "side" ? " on" : ""}`} onClick={() => { setFilter("all"); focusDept(null); }}>Tümü</button>
+        <button
+          type="button"
+          className={`office-dock-btn${focusedDept === null && filter !== "side" ? " on" : ""}`}
+          aria-pressed={focusedDept === null && filter !== "side"}
+          onClick={() => {
+            setFilter("all");
+            focusDept(null);
+          }}
+        >
+          Tümü
+        </button>
         {deptStats.map(({ dept, total, working }) => (
           <button
             key={dept.id}
+            type="button"
             className={`office-dock-btn dept-${dept.id}${focusedDept === dept.id ? " on" : ""}`}
             title={`${dept.title} (${total} rol) — kamerayı odaklar`}
+            aria-label={`${dept.title}, ${working} çalışıyor`}
+            aria-pressed={focusedDept === dept.id}
             onClick={() => focusDept(dept.id)}
           >
-            <i className="office-dock-dot" />
+            <i className="office-dock-dot" aria-hidden="true" />
             <span>{dept.short}</span>
-            {working > 0 && <b className="office-dock-live">{working}</b>}
+            {working > 0 && <b className="office-dock-live" aria-label={`${working} çalışıyor`}>{working}</b>}
           </button>
         ))}
         {useV4 && (
           <button
+            type="button"
             className={`office-dock-btn${filter === "side" ? " on" : ""}`}
             title="Yan Ekip Salonu — yönetici iş verince çalışır"
+            aria-label={`Yan Ekip Salonu, ${sideWorking} çalışıyor`}
+            aria-pressed={filter === "side"}
             onClick={() => {
               setFocusedDept(null);
               setFilter((prev) => (prev === "side" ? "all" : "side"));
             }}
           >
-            <i className="office-dock-dot" style={{ background: "#a68a64" }} />
+            <i className="office-dock-dot" style={{ background: "#9e815c" }} aria-hidden="true" />
             <span>Yan Ekip</span>
+            {sideWorking > 0 && <b className="office-dock-live" style={{ background: "#9e815c" }}>{sideWorking}</b>}
           </button>
         )}
         {focusedInfo && (
           <button
+            type="button"
             className="office-dock-btn office-dock-brief"
             title={`${deptBriefPath(focusedInfo.id)} dosyasını aç`}
             onClick={() => onOpen(`${focusedInfo.title} · Departman Özeti`, deptBriefPath(focusedInfo.id))}
           >
-            <Building2 size={12} /> Özet
+            <Building2 size={12} aria-hidden="true" /> Özet
           </button>
         )}
       </nav>
 
-      {showSide && <aside className="office-side">
-        <section className="glass office-box">
-          <header><b>Yönetici soruyor</b>{pending.length > 0 && <span className="muted">{pending.length} onay bekliyor</span>}</header>
-          {pending.length === 0 && <p className="muted small">Şu an sana sorulacak önemli bir iş yok.</p>}
-          {pending.slice(0, 3).map((a) => {
-            const summary = approvalSummary(a.body);
-            return (
-              <article key={a.name} className="office-ask">
-                <small className="muted">{roleName(a.fm.from ?? "")} · {ago(a.fm.created)}</small>
-                <b>{a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name}</b>
-                {summary && <p>{clip(summary, 120)}</p>}
-                <div className="office-ask-actions">
-                  <button className="btn dark" disabled={busy === a.name} onClick={() => void decide(a.name)}>Onayla</button>
-                  <button className="btn" onClick={() => setHidden([...hidden, a.name])}>Sonra</button>
-                  <button className="link-btn" onClick={onApprovals}>Ayrıntı</button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-        <section className="glass office-box office-feed">
-          <header><b>Az önce olanlar</b>{running && <span className="live-tag"><i className="dot live" /> Canlı</span>}</header>
-          {feed.map((f, i) => (
-            <div key={`f${i}`} className={`office-feed-row${f.tone ? ` ${f.tone}` : ""}`}>
-              <span className={`avatar pv-${provider(roleMap.get(f.who)?.model ?? "")}`} />
-              <div><b>{roleName(f.who)}</b> {f.text}<small className="muted"> · {new Date(f.at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</small></div>
+      {showSide && (
+        <aside className={`office-side${narrow ? " is-overlay" : ""}`} aria-label="Onaylar ve canlı akış">
+          <section className="glass office-box" aria-label="Yönetici soruyor">
+            <header>
+              <b>Yönetici soruyor</b>
+              {pending.length > 0 && <span className="muted">{pending.length} onay</span>}
+            </header>
+            {pending.length === 0 && <p className="muted small">Şu an sana sorulacak önemli bir iş yok.</p>}
+            {visibleApprovals.map((a) => {
+              const summary = approvalSummary(a.body);
+              const fromId = (a.fm.from ?? "manager").trim().toLowerCase();
+              const fromRole = roleMap.get(fromId);
+              const dotColor = roleDotColor(fromId, fromRole ? deptOf(fromRole) : "yonetim");
+              const title = a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name;
+              return (
+                <article key={a.name} className="office-ask">
+                  <small className="office-ask-meta">
+                    <i className="office-role-dot" style={{ background: dotColor }} aria-hidden="true" />
+                    <span className="office-ask-role">{roleName(fromId)}</span>
+                    <span className="muted">· {ago(a.fm.created)}</span>
+                  </small>
+                  <b>{title}</b>
+                  {summary && <p>{clip(summary, 110)}</p>}
+                  <div className="office-ask-actions">
+                    <button type="button" className="btn dark" disabled={busy === a.name} onClick={() => void decide(a.name)}>Onayla</button>
+                    <button type="button" className="btn" onClick={() => setHidden([...hidden, a.name])}>Sonra</button>
+                    <button type="button" className="link-btn" onClick={onApprovals}>Ayrıntı</button>
+                  </div>
+                </article>
+              );
+            })}
+            {extraApprovals > 0 && (
+              <button
+                type="button"
+                className="office-more-btn"
+                aria-label={`${extraApprovals} bekleyen onay daha, tümünü aç`}
+                onClick={onApprovals}
+              >
+                +{extraApprovals} daha
+              </button>
+            )}
+          </section>
+
+          <section className="glass office-box office-feed" aria-label="Az önce olanlar">
+            <header>
+              <b>Az önce olanlar</b>
+              <div className="office-feed-head-right">
+                {running && <span className="live-tag"><i className="dot live" aria-hidden="true" /> Canlı</span>}
+                {onReports && (
+                  <button type="button" className="link-btn office-see-all" onClick={onReports}>
+                    Tümünü gör
+                  </button>
+                )}
+              </div>
+            </header>
+            <div className="office-feed-list" role="list">
+              {feedItems.map((item) => {
+                const when = item.at ? ago(new Date(item.at).toISOString()) : "—";
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="listitem"
+                    className={`office-feed-row tone-${item.tone}`}
+                    aria-label={`${item.roleName}, ${item.headline}${item.detail ? `, ${item.detail}` : ""}, ${when}. Odaya odaklan`}
+                    onClick={() => focusRoleFromFeed(item.roleId)}
+                  >
+                    <i className="office-role-dot" style={{ background: item.dotColor }} aria-hidden="true" />
+                    <span className="office-feed-body">
+                      <span className="office-feed-top">
+                        <b>{item.roleName}</b>
+                        <span className="office-feed-head">· {item.headline}</span>
+                        <small className="office-feed-time">{when}</small>
+                      </span>
+                      {item.detail && <span className="office-feed-detail">{item.detail}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+              {!feedItems.length && <p className="muted small">Henüz hareket yok.</p>}
             </div>
-          ))}
-          {commits.map((c) => (
-            <div key={c.hash} className="office-feed-row">
-              <span className="avatar git" />
-              <div>{clip(c.subject, 70)}<small className="muted"> · {ago(c.date)}</small></div>
-            </div>
-          ))}
-          {!feed.length && !commits.length && <p className="muted small">Henüz hareket yok.</p>}
-        </section>
-      </aside>}
+          </section>
+        </aside>
+      )}
 
       {role && (
-        <section className="office-detail glass">
+        <section className="office-detail glass" aria-label={`${role.ad ?? role.name} ayrıntıları`}>
           <header>
             <span className="ag-num">{role.number}</span>
             <b>{role.ad ?? role.name}</b>
-            <button className="icon-btn" onClick={() => setSelected(null)}><X size={15} /></button>
+            <button type="button" className="icon-btn" aria-label="Ayrıntı kartını kapat" onClick={() => setSelected(null)}>
+              <X size={15} />
+            </button>
           </header>
           <div className="office-detail-tags">
             <span className={`ag-pill st-${roleState}`}>{STATE_TR[roleState]}</span>
@@ -442,12 +639,12 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             </>
           )}
           <div className="office-detail-actions">
-            <button className="btn" onClick={() => office.current?.focus(role.id)}><ZoomIn size={14} /> Odaya git</button>
-            <button className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: görev`, `roller/${role.id}/rol.md`)}><FileText size={14} /> Görev</button>
-            <button className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: defter`, `roller/${role.id}/defter.md`)}><FileText size={14} /> Defter</button>
-            {roleDept && <button className="btn" title={deptBriefPath(roleDept.id)} onClick={() => onOpen(`${roleDept.title} · Departman Özeti`, deptBriefPath(roleDept.id))}><Building2 size={14} /> Departman Özeti</button>}
+            <button type="button" className="btn" onClick={() => office.current?.focus(role.id)}><ZoomIn size={14} /> Odaya git</button>
+            <button type="button" className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: görev`, `roller/${role.id}/rol.md`)}><FileText size={14} /> Görev</button>
+            <button type="button" className="btn" onClick={() => onOpen(`${role.number} · ${role.ad ?? role.name}: defter`, `roller/${role.id}/defter.md`)}><FileText size={14} /> Defter</button>
+            {roleDept && <button type="button" className="btn" title={deptBriefPath(roleDept.id)} onClick={() => onOpen(`${roleDept.title} · Departman Özeti`, deptBriefPath(roleDept.id))}><Building2 size={14} /> Departman Özeti</button>}
             {role.status === "active" && role.agent !== false && provider(role.model) === "claude" && (
-              <button className="btn dark" onClick={onRun}><Play size={14} /> Çalıştır</button>
+              <button type="button" className="btn dark" onClick={onRun}><Play size={14} /> Çalıştır</button>
             )}
           </div>
         </section>

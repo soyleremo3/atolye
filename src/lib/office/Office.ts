@@ -106,6 +106,7 @@ export class Office {
   private reducedMotion = false;
 
   private frameId = 0;
+  private inLoop = false;
   private fastUntil = 0;
   private lastFrame = 0;
   private renderDirty = true;
@@ -196,6 +197,7 @@ export class Office {
     });
     this.camRig.controls.addEventListener("end", bumpFast);
     this.camRig.controls.addEventListener("change", () => {
+      if (this.inLoop) return;
       this.cardsDirty = true;
       if (this.fastUntil !== Infinity) this.fastUntil = performance.now() + 700;
       this.requestRender();
@@ -255,7 +257,7 @@ export class Office {
 
   setFilter(filter: OfficeFilter, immediate = false): void {
     this.filter = filter;
-    this.fastUntil = performance.now() + 850;
+    if (!immediate) this.fastUntil = performance.now() + 850;
     if (this.layout) {
       this.camRig.flyToFilter(this.layout, filter, immediate);
     }
@@ -559,8 +561,8 @@ export class Office {
     this.bubbles = new BubbleSystem(this.theme === "dark");
     this.world.add(this.bubbles.group);
 
-    this.packets = new PacketSystem();
-    this.world.add(this.packets.mesh);
+    this.packets = new PacketSystem(this.theme === "dark");
+    this.world.add(this.packets.group);
 
     // Frosted-glass CSS2D cards
     for (const slot of layout.slots) {
@@ -799,7 +801,7 @@ export class Office {
 
   private requestRender(): void {
     this.renderDirty = true;
-    if (!this.active || document.hidden) return;
+    if (!this.active || document.hidden || this.inLoop) return;
     if (!this.frameId) {
       this.clock.getDelta();
       this.frameId = requestAnimationFrame(this.loop);
@@ -817,6 +819,7 @@ export class Office {
       this.frameId = requestAnimationFrame(this.loop);
       return;
     }
+    this.inLoop = true;
     this.lastFrame = now;
     this.renderDirty = false;
 
@@ -932,6 +935,7 @@ export class Office {
       this.renderDirty ||
       this.cardsDirty;
 
+    this.inLoop = false;
     if (needsContinue) {
       this.frameId = requestAnimationFrame(this.loop);
     }

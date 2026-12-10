@@ -207,7 +207,8 @@ export function AgentsView({ active }: { active: boolean }) {
               </div>
               {officeView === "3d" ? (
                 <AgentsOffice3D snap={snap} active={active && tab === "office"} onChanged={refresh}
-                  onOpen={open} onRun={() => setTab("runs")} onApprovals={() => setTab("approvals")} ago={ago} modelLabel={modelLabel} focusDeptReq={focusDeptReq} />
+                  onOpen={open} onRun={() => setTab("runs")} onApprovals={() => setTab("approvals")}
+                  onReports={() => setTab("reports")} ago={ago} modelLabel={modelLabel} focusDeptReq={focusDeptReq} />
               ) : (
                 <Office snap={snap} onOpen={open} onRun={() => setTab("runs")} />
               )}

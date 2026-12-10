@@ -245,7 +245,7 @@ export function buildSideHall(
     g.add(topInst, stripInst, legInst, lbaseInst, llidInst, seatInst, backInst, postInst, divInst);
   }
 
-  // ---------------- Compact Cozy Corner (low-profile dog beds in muted side-hall tones, 2 loose rows) ----------------
+  // ---------------- Loose 3-row Cozy Lounge (muted side-hall tones, well-spaced beds) ----------------
   const lr = layout.loungeRect;
   const loungeCenterX = lr.x + lr.w / 2;
   const loungeCenterZ = lr.z + lr.d / 2;
@@ -263,7 +263,7 @@ export function buildSideHall(
   const loungeLabelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: loungeLabelTex, transparent: true, depthWrite: false }));
   const loungeLabel = new THREE.Mesh(kit.planeGeo(2.8, 0.5), loungeLabelMat);
   loungeLabel.rotation.x = -Math.PI / 2;
-  loungeLabel.position.set(loungeCenterX, floorY + 0.012, lr.z + lr.d + 0.42);
+  loungeLabel.position.set(loungeCenterX, floorY + 0.012, lr.z + lr.d + 0.44);
   g.add(loungeLabel);
 
   // Low-profile dog beds (outer bolster rim + recessed soft inner pad) via InstancedMesh
@@ -302,15 +302,15 @@ export function buildSideHall(
   g.add(rimInst, padInst);
 
   // Subtle corner plants & warm standing lamp framing the cozy corner
-  const p1 = makePlant(kit, 0.92, 1);
-  p1.position.set(10.18, floorY, 5.75);
+  const p1 = makePlant(kit, 0.88, 1);
+  p1.position.set(10.42, floorY, 5.56);
   g.add(p1);
   const p2 = makePlant(kit, 0.84, 0);
   p2.position.set(-10.22, floorY, 5.65);
   g.add(p2);
 
   const floorLamp = new THREE.Group();
-  floorLamp.position.set(5.48, floorY, 6.28);
+  floorLamp.position.set(5.02, floorY, 5.82);
   const lFoot = kit.cyl(0.13, 0.15, 0.035, kit.mat(pal.charcoal), 12);
   lFoot.position.y = 0.018;
   floorLamp.add(lFoot);

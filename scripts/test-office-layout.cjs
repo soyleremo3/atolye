@@ -22,6 +22,12 @@ const {
   HOP_DURATION_SEC,
   DONE_RETURN_SEC,
   REDUCED_FADE_SEC,
+  buildOfficeFeed,
+  computeTodayCounts,
+  isNoiseCommit,
+  istanbulDayKey,
+  istanbulGreeting,
+  templateHeadline,
 } = mod;
 
 let failed = 0;
@@ -145,7 +151,7 @@ for (let i = 0; i < sideDesks.length; i++) {
 }
 check("no overlapping side desks", deskClashes.length === 0, deskClashes.join(", "));
 
-// 4. Compact cozy lounge beds (2 rows, inside loungeRect)
+// 4. Loose 3-row lounge beds (13 beds, min distance >= 0.90, inside loungeRect, clear of side desks)
 let minCushionDist = Infinity;
 for (let i = 0; i < layout.cushions.length; i++) {
   for (let j = i + 1; j < layout.cushions.length; j++) {
@@ -157,10 +163,16 @@ const loungeArea = lr.w * lr.d;
 const allInsideLounge = layout.cushions.every(
   (c) => c.x >= lr.x && c.x <= lr.x + lr.w && c.z >= lr.z && c.z <= lr.z + lr.d,
 );
+const distinctLoungeRows = new Set(layout.cushions.map((c) => Math.round(c.z))).size;
+const loungeClearOfDesks = sideDesks.every((d) => !rectsOverlap(lr, d.rect));
 check(
-  "compact cozy lounge beds (2 rows, no overlap, ~half footprint)",
-  layout.cushions.length === 13 && minCushionDist >= 0.52 && allInsideLounge && loungeArea <= 12,
-  `count=${layout.cushions.length}, minDist=${minCushionDist.toFixed(2)}, area=${loungeArea.toFixed(1)}`,
+  "loose 3-row lounge beds (min dist >= 0.90, no dog pile-up, clear of desks)",
+  layout.cushions.length === 13 &&
+    minCushionDist >= 0.9 &&
+    allInsideLounge &&
+    distinctLoungeRows >= 3 &&
+    loungeClearOfDesks,
+  `count=${layout.cushions.length}, minDist=${minCushionDist.toFixed(2)}, rows=${distinctLoungeRows}, area=${loungeArea.toFixed(1)}, clearDesks=${loungeClearOfDesks}`,
 );
 
 // 5. Atrium furniture clear of manager desk
@@ -389,4 +401,92 @@ check(
     fSideWork.phase === "working" &&
     distXZ(fSideWork, designSlot.chair) < 0.05,
   `bedDist=${distXZ(fSideIdle, designSlot.bed).toFixed(2)} -> walk=${fSideWalk.phase} -> chairDist=${distXZ(fSideWork, designSlot.chair).toFixed(2)}`,
+);
+
+// 10. Phase 4 Live Feed tests (noise filter, merge repeats, ordering, templates, clipping/escaping, today counts)
+check(
+  "feed: noise filter hides chore(sync), truth-sync, and pure status commits while keeping real work",
+  isNoiseCommit("chore(sync): refresh live truth, quotas and department briefs") &&
+    isNoiseCommit("chore(truth-sync): nightly state refresh") &&
+    isNoiseCommit("update durum.json for shoot") &&
+    isNoiseCommit("chore(status): sync status files") &&
+    !isNoiseCommit("chore(shoot): finish referee QAT export and request owner review") &&
+    !isNoiseCommit("chore(approvals): approve 2026-12-10-shoot-review"),
+);
+
+check(
+  "feed: template headlines match every event kind cleanly in Turkish",
+  templateHeadline("start") === "işe başladı" &&
+    templateHeadline("step", 3) === "3 adım" &&
+    templateHeadline("done") === "işi bitirdi" &&
+    templateHeadline("blocked") === "takıldı" &&
+    templateHeadline("approval_pending") === "onay istiyor" &&
+    templateHeadline("approval_decided") === "onay verildi" &&
+    templateHeadline("manager_done", 1, "4 iş seçildi ve panoya eklendi") === "yönetici koşusu bitti · 4 iş",
+);
+
+const tBase = Date.parse("2026-12-10T11:00:00Z"); // 14:00 Europe/Istanbul
+const feedItems = buildOfficeFeed({
+  roles: roles.map((r) => ({ ...r, live: null })),
+  runEvents: [
+    { role: "shoot", kind: "tool", text: "Read roster.json", at: tBase - 12 * 60_000 },
+    { role: "shoot", kind: "tool", text: "Edit engine.ts", at: tBase - 8 * 60_000 },
+    { role: "shoot", kind: "tool", text: "Run pytest", at: tBase - 4 * 60_000 },
+    // Equal timestamp tie-break: side role vs main role -> main must appear first
+    { role: "design", kind: "start", text: "side task", at: tBase },
+    { role: "coach", kind: "start", text: "main task", at: tBase },
+  ],
+  commits: [
+    { hash: "n1", date: new Date(tBase + 1000).toISOString(), subject: "chore(sync): refresh live truth" },
+    { hash: "n2", date: new Date(tBase + 2000).toISOString(), subject: "chore(truth-sync): update durum.json" },
+    { hash: "r1", date: new Date(tBase - 2 * 60_000).toISOString(), subject: "chore(approvals): approve 2026-12-10-shoot-qat" },
+  ],
+  approvals: {
+    pending: [
+      {
+        name: "2026-12-10-coach-plan.md",
+        fm: { from: "coach", created: new Date(tBase - 1000).toISOString() },
+        body: "# " + "X".repeat(250) + " <script>alert('x')</script>",
+      },
+    ],
+  },
+});
+
+const shootMerged = feedItems.find((i) => i.roleId === "shoot" && i.kind === "step");
+const approvalFeed = feedItems.find((i) => i.kind === "approval_pending");
+const noiseLeaked = feedItems.some((i) => /truth|chore\(sync\)/i.test(i.detail + i.headline));
+check(
+  "feed: merges repeats within 30 min ('3 adım'), main first on equal timestamps, clips long text & hides noise",
+  !noiseLeaked &&
+    shootMerged?.count === 3 &&
+    shootMerged?.headline === "3 adım" &&
+    feedItems[0]?.roleId === "coach" &&
+    feedItems[1]?.roleId === "design" &&
+    approvalFeed?.headline === "onay istiyor" &&
+    (approvalFeed?.detail.length ?? 999) <= 96 &&
+    !escHtml(approvalFeed?.detail ?? "").includes("<script>"),
+  `top2=${feedItems[0]?.roleId},${feedItems[1]?.roleId}, shootSteps=${shootMerged?.count}, detailLen=${approvalFeed?.detail.length}`,
+);
+
+const todayCounts = computeTodayCounts(
+  [
+    { id: "shoot", number: "4", name: "Shoot", model: "gemini", team: "developer", tier: "main", schedule: "", status: "active", live: { role: "shoot", number: "4", model: "gemini", state: "done", lastRun: "2026-12-10T09:00:00Z", did: "a", next: "", blockedOn: "" } },
+    { id: "coach", number: "18", name: "Coach", model: "claude", team: "developer", tier: "main", schedule: "", status: "active", live: { role: "coach", number: "18", model: "claude", state: "working", lastRun: "2026-12-10T10:00:00Z", did: "b", next: "", blockedOn: "" } },
+    { id: "design", number: "19", name: "Design", model: "claude", team: "developer", tier: "side", schedule: "", status: "active", live: { role: "design", number: "19", model: "claude", state: "done", lastRun: "2026-12-10T08:30:00Z", did: "c", next: "", blockedOn: "" } },
+    { id: "quality", number: "12", name: "Quality", model: "claude", team: "developer", tier: "main", schedule: "", status: "active", live: { role: "quality", number: "12", model: "claude", state: "done", lastRun: "2026-12-08T08:30:00Z", did: "old", next: "", blockedOn: "" } },
+  ],
+  3,
+  null,
+  [],
+  tBase,
+);
+check(
+  "feed: Europe/Istanbul greeting and today main/side completion counts ignore stale days",
+  istanbulDayKey(tBase) === "2026-12-10" &&
+    istanbulGreeting(tBase) === "İyi günler" &&
+    todayCounts.mainDone === 1 &&
+    todayCounts.sideDone === 1 &&
+    todayCounts.working === 1 &&
+    todayCounts.pending === 3,
+  JSON.stringify(todayCounts),
 );

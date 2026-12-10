@@ -23,6 +23,17 @@ export {
   STRETCH_DURATION_SEC,
   WALK_DURATION_SEC,
 } from "./actor/brain";
+export {
+  buildOfficeFeed,
+  computeTodayCounts,
+  isNoiseCommit,
+  istanbulClock,
+  istanbulDayKey,
+  istanbulGreeting,
+  MERGE_WINDOW_MS,
+  roleDotColor,
+  templateHeadline,
+} from "./feed";
 
 export type Vec3 = { x: number; y: number; z: number };
 export type Rect = { x: number; z: number; w: number; d: number };
@@ -126,12 +137,12 @@ export const SIDE_DECK: Rect & { elevation: number } = {
   elevation: SIDE_ELEVATION,
 };
 
-/** Compact cozy corner in Side Hall (~half the previous lounge footprint: 4.1 x 2.5 = 10.25 sq units). */
+/** Loose 3-row cozy lounge in Side Hall (13 beds spaced >= 0.90 apart so dogs never pile up). */
 export const LOUNGE_RECT: Rect = {
-  x: 5.85,
-  z: 6.35,
-  w: 4.1,
-  d: 2.5,
+  x: 5.25,
+  z: 5.85,
+  w: 5.05,
+  d: 3.85,
 };
 
 type MainRoomSpec = {
@@ -310,25 +321,26 @@ const SIDE_ROW_B_Z = 8.35;
 const SIDE_X0 = -9.95;
 
 /**
- * 13 low-profile dog beds loosely arranged in 2 organic rows inside the compact cozy corner.
- * Walk targets for idle side dogs in Phase 3.
+ * 13 low-profile dog beds loosely arranged in 3 organic rows inside the Side Hall lounge.
+ * Minimum pairwise distance >= 0.95 so curled side dogs never overlap.
  */
 export const LOUNGE_CUSHIONS: readonly Vec3[] = [
-  // Row 1 (7 beds, gentle organic stagger)
-  { x: 6.18, y: SIDE_ELEVATION + 0.08, z: 6.82 },
-  { x: 6.76, y: SIDE_ELEVATION + 0.08, z: 6.96 },
-  { x: 7.34, y: SIDE_ELEVATION + 0.08, z: 6.80 },
-  { x: 7.92, y: SIDE_ELEVATION + 0.08, z: 6.94 },
-  { x: 8.50, y: SIDE_ELEVATION + 0.08, z: 6.82 },
-  { x: 9.08, y: SIDE_ELEVATION + 0.08, z: 6.98 },
-  { x: 9.64, y: SIDE_ELEVATION + 0.08, z: 6.84 },
-  // Row 2 (6 beds, loosely offset between Row 1 spots)
-  { x: 6.46, y: SIDE_ELEVATION + 0.08, z: 8.12 },
-  { x: 7.06, y: SIDE_ELEVATION + 0.08, z: 7.96 },
-  { x: 7.66, y: SIDE_ELEVATION + 0.08, z: 8.14 },
-  { x: 8.26, y: SIDE_ELEVATION + 0.08, z: 7.98 },
-  { x: 8.86, y: SIDE_ELEVATION + 0.08, z: 8.12 },
-  { x: 9.46, y: SIDE_ELEVATION + 0.08, z: 7.98 },
+  // Row 1 (5 beds, organic stagger)
+  { x: 5.72, y: SIDE_ELEVATION + 0.08, z: 6.35 },
+  { x: 6.72, y: SIDE_ELEVATION + 0.08, z: 6.48 },
+  { x: 7.72, y: SIDE_ELEVATION + 0.08, z: 6.32 },
+  { x: 8.72, y: SIDE_ELEVATION + 0.08, z: 6.46 },
+  { x: 9.72, y: SIDE_ELEVATION + 0.08, z: 6.34 },
+  // Row 2 (4 beds, staggered between Row 1)
+  { x: 6.05, y: SIDE_ELEVATION + 0.08, z: 7.74 },
+  { x: 7.20, y: SIDE_ELEVATION + 0.08, z: 7.86 },
+  { x: 8.35, y: SIDE_ELEVATION + 0.08, z: 7.72 },
+  { x: 9.50, y: SIDE_ELEVATION + 0.08, z: 7.84 },
+  // Row 3 (4 beds, front loose row)
+  { x: 5.82, y: SIDE_ELEVATION + 0.08, z: 9.12 },
+  { x: 6.97, y: SIDE_ELEVATION + 0.08, z: 9.02 },
+  { x: 8.12, y: SIDE_ELEVATION + 0.08, z: 9.16 },
+  { x: 9.27, y: SIDE_ELEVATION + 0.08, z: 9.04 },
 ];
 
 function sideDeskRect(index: number): Rect {
@@ -466,7 +478,7 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
     if (idx >= cushions.length) cushions.push({ ...bed });
 
     const aisleZ = idx < 7 ? 7.82 : 10.45;
-    const wp1: Vec3 = { x: Math.min(bed.x, 5.45), y: y + 0.1, z: aisleZ };
+    const wp1: Vec3 = { x: Math.min(bed.x, 4.95), y: y + 0.1, z: aisleZ };
     const wp2: Vec3 = { x: deskX, y: y + 0.1, z: aisleZ };
     const chair: Vec3 = { x: deskX, y: y + 0.1, z: chairZ };
 
