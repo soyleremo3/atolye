@@ -15,6 +15,14 @@
 import { deptOf, tierOf, type DeptId, type TierId } from "../departments";
 import type { OfficeAgent, OfficeFilter } from "./types";
 export { clipSafe, escHtml, ROOM_HERO_PROPS, safeState, sanitizeAgent } from "./sanitize";
+export {
+  DogBrain,
+  DONE_RETURN_SEC,
+  HOP_DURATION_SEC,
+  REDUCED_FADE_SEC,
+  STRETCH_DURATION_SEC,
+  WALK_DURATION_SEC,
+} from "./actor/brain";
 
 export type Vec3 = { x: number; y: number; z: number };
 export type Rect = { x: number; z: number; w: number; d: number };

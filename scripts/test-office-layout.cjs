@@ -10,7 +10,19 @@ const fs = require("fs");
 const path = require("path");
 
 const mod = require(path.resolve(process.argv[2]));
-const { computeLayout, ROOM_HERO_PROPS, escHtml, sanitizeAgent, safeState } = mod;
+const {
+  computeLayout,
+  ROOM_HERO_PROPS,
+  escHtml,
+  sanitizeAgent,
+  safeState,
+  DogBrain,
+  STRETCH_DURATION_SEC,
+  WALK_DURATION_SEC,
+  HOP_DURATION_SEC,
+  DONE_RETURN_SEC,
+  REDUCED_FADE_SEC,
+} = mod;
 
 let failed = 0;
 process.on("exit", () => {
@@ -246,4 +258,135 @@ check(
     escaped.includes("&quot;") &&
     escaped.includes("&amp;"),
   `labelLen=${longSanitized.label.length}, didLen=${longSanitized.did?.length}`,
+);
+
+// 9. Phase 3 DogBrain state machine tests (transitions, flip-flop, unknown state, reduced motion, side lounge)
+function advanceBrain(brain, seconds, dt = 1 / 30) {
+  let frame = brain.step(0);
+  const steps = Math.max(1, Math.round(seconds / dt));
+  for (let i = 0; i < steps; i++) frame = brain.step(dt);
+  return frame;
+}
+
+const coachSlot = layout.byId.get("coach");
+const designSlot = layout.byId.get("design");
+
+// 9a. idle -> working: sleeping -> stretching (0.4s) -> walking-to-desk (~1.2s) -> working
+const bCoach = new DogBrain(coachSlot, "idle", 1.0);
+const fIdle = bCoach.step(1 / 30);
+bCoach.setState("working");
+const fStretch = advanceBrain(bCoach, 0.2);
+const fWalkMid = advanceBrain(bCoach, STRETCH_DURATION_SEC + 0.4);
+const fWork = advanceBrain(bCoach, WALK_DURATION_SEC + 0.8);
+check(
+  "state machine: idle -> stretch (0.4s) -> walk waypoints -> working at chair",
+  fIdle.phase === "sleeping" &&
+    !fIdle.isAwake &&
+    fStretch.phase === "stretching" &&
+    fWalkMid.phase === "walking-to-desk" &&
+    fWalkMid.stepBob >= 0 &&
+    fWork.phase === "working" &&
+    fWork.bubble === "working" &&
+    distXZ(fWork, coachSlot.chair) < 0.05,
+  `phases=${fIdle.phase}->${fStretch.phase}->${fWalkMid.phase}->${fWork.phase}, distChair=${distXZ(fWork, coachSlot.chair).toFixed(3)}`,
+);
+
+// 9b. working -> done: single hop, green check bubble, returns to bed after 20s
+bCoach.setState("done");
+const fHop = advanceBrain(bCoach, HOP_DURATION_SEC * 0.5);
+const fAfterHop = advanceBrain(bCoach, HOP_DURATION_SEC + 0.3);
+const fReturning = advanceBrain(bCoach, DONE_RETURN_SEC + 0.2);
+const fBackInBed = advanceBrain(bCoach, WALK_DURATION_SEC + 1.5);
+check(
+  "state machine: working -> done hop + check bubble -> walk back to bed after 20s",
+  fHop.phase === "celebrating" &&
+    fHop.hopY > 0.15 &&
+    fHop.bubble === "done" &&
+    fAfterHop.hopY === 0 &&
+    (fReturning.phase === "walking-to-bed" || fReturning.phase === "sleeping") &&
+    fBackInBed.phase === "sleeping" &&
+    distXZ(fBackInBed, coachSlot.bed) < 0.05,
+  `hopY=${fHop.hopY.toFixed(2)}, after=${fAfterHop.hopY.toFixed(2)}, return=${fReturning.phase}->${fBackInBed.phase}`,
+);
+
+// 9c. Rapid flip-flop (working -> done -> working within 1s) must not glitch, stack hops, or produce NaN
+const bFlip = new DogBrain(coachSlot, "working", 2.0);
+bFlip.step(1 / 30);
+bFlip.setState("done");
+const flip1 = advanceBrain(bFlip, 0.25);
+bFlip.setState("working");
+const flip2 = advanceBrain(bFlip, 0.15);
+bFlip.setState("done");
+const flip3 = advanceBrain(bFlip, 0.2);
+bFlip.setState("working");
+const flipEnd = advanceBrain(bFlip, 0.8);
+const flipValid =
+  Number.isFinite(flipEnd.x) &&
+  Number.isFinite(flipEnd.y) &&
+  Number.isFinite(flipEnd.z) &&
+  Number.isFinite(flipEnd.hopY) &&
+  flip1.hopY > 0 &&
+  flip2.hopY === 0 &&
+  flip3.hopY <= 0.35 &&
+  flipEnd.phase === "working" &&
+  distXZ(flipEnd, coachSlot.chair) < 0.05;
+check(
+  "state machine: rapid flip-flop (working->done->working within 1s) cancels hop cleanly without NaN",
+  flipValid,
+  `hop1=${flip1.hopY.toFixed(2)}, hop2=${flip2.hopY.toFixed(2)}, end=${flipEnd.phase}`,
+);
+
+// 9d. blocked, failed, and unknown state fallback
+const bEdge = new DogBrain(coachSlot, "working", 3.0);
+bEdge.setState("blocked");
+const fBlocked = advanceBrain(bEdge, 0.6);
+bEdge.setState("failed");
+const fFailed = advanceBrain(bEdge, 0.6);
+bEdge.setState("totally_unknown_state");
+const fUnknown = advanceBrain(bEdge, WALK_DURATION_SEC + 1.5);
+check(
+  "state machine: blocked (head tilt + !), failed (ears droop), unknown state -> safe idle sleep",
+  fBlocked.phase === "blocked" &&
+    fBlocked.bubble === "blocked" &&
+    fBlocked.pose.headTilt > 0.25 &&
+    fFailed.phase === "failed" &&
+    fFailed.pose.earDroop > 0.8 &&
+    bEdge.currentState === "idle" &&
+    fUnknown.phase === "sleeping",
+  `tilt=${fBlocked.pose.headTilt.toFixed(2)}, droop=${fFailed.pose.earDroop.toFixed(2)}, unknown=${bEdge.currentState}/${fUnknown.phase}`,
+);
+
+// 9e. prefers-reduced-motion: no walk, no hop, short opacity fade
+const bReduced = new DogBrain(coachSlot, "idle", 4.0);
+bReduced.setReducedMotion(true);
+bReduced.setState("working");
+const fRed1 = bReduced.step(0.05);
+const fRed2 = advanceBrain(bReduced, REDUCED_FADE_SEC + 0.1);
+bReduced.setState("done");
+const fRedDone = advanceBrain(bReduced, 0.2);
+check(
+  "state machine: prefers-reduced-motion skips walk & hop with short fade",
+  fRed1.phase === "working" &&
+    fRed1.opacity < 1 &&
+    fRed2.opacity === 1 &&
+    distXZ(fRed1, coachSlot.chair) < 0.01 &&
+    fRedDone.hopY === 0 &&
+    fRedDone.bubble === "done",
+  `op1=${fRed1.opacity.toFixed(2)}, op2=${fRed2.opacity.toFixed(2)}, hop=${fRedDone.hopY}`,
+);
+
+// 9f. Side dog starts on lounge bed and walks to Side Hall desk only when working
+const bSide = new DogBrain(designSlot, "idle", 5.0);
+const fSideIdle = bSide.step(1 / 30);
+bSide.setState("working");
+const fSideWalk = advanceBrain(bSide, STRETCH_DURATION_SEC + 0.5);
+const fSideWork = advanceBrain(bSide, 2.0);
+check(
+  "state machine: side dog rests on lounge bed and walks to desk when working",
+  distXZ(fSideIdle, designSlot.bed) < 0.01 &&
+    fSideIdle.phase === "sleeping" &&
+    fSideWalk.phase === "walking-to-desk" &&
+    fSideWork.phase === "working" &&
+    distXZ(fSideWork, designSlot.chair) < 0.05,
+  `bedDist=${distXZ(fSideIdle, designSlot.bed).toFixed(2)} -> walk=${fSideWalk.phase} -> chairDist=${distXZ(fSideWork, designSlot.chair).toFixed(2)}`,
 );

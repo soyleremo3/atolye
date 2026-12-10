@@ -80,11 +80,12 @@ export class OfficeCamera {
   }
 
   private usableRect(w: number, h: number) {
-    const x0 = Math.min(this.insets.left, w * 0.28);
-    const x1 = w - Math.min(this.insets.right, w * 0.34);
+    const x0 = Math.min(this.insets.left, w * 0.32);
+    // Respect right-panel inset faithfully so single-room & dept focus never lands under the panel
+    const x1 = w - Math.min(this.insets.right > 24 ? this.insets.right + 12 : this.insets.right, w * 0.48);
     const y0 = Math.min(this.insets.top, h * 0.16);
     const y1 = h - Math.min(this.insets.bottom, h * 0.16);
-    const availW = Math.max(120, x1 - x0);
+    const availW = Math.max(140, x1 - x0);
     const availH = Math.max(120, y1 - y0);
     return { x0, x1, y0, y1, availW, availH, ux: (x0 + x1) / 2, uy: (y0 + y1) / 2 };
   }

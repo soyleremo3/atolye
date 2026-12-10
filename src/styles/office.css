@@ -134,6 +134,14 @@
 .office-card.quiet.pv-google b::before { background: #6b9ce8; }
 
 @keyframes office-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.75); } }
+@keyframes office-fail-pulse {
+  0%, 100% { border-color: rgba(239, 83, 83, 0.85); box-shadow: 0 0 0 1px rgba(239, 83, 83, 0.35); }
+  50% { border-color: rgba(239, 83, 83, 0.35); box-shadow: 0 0 10px 1px rgba(239, 83, 83, 0.45); }
+}
+.office-card.st-failed { animation: office-fail-pulse 1.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .office-card.st-failed, .office .dot.st-dot-working, .office .dot.live { animation: none; }
+}
 .office .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--o-muted); opacity: 0.55; flex: none; }
 .office .dot.ready { background: #34b86a; opacity: 1; width: 6px; height: 6px; margin-right: 4px; vertical-align: 0; }
 .office .dot.live { background: var(--o-accent); opacity: 1; animation: office-pulse 1.2s ease-in-out infinite; }

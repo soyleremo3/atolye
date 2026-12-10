@@ -421,7 +421,31 @@ function registerIpc(): void {
     if (typeof patch.openAtLogin === "boolean") settings.openAtLogin = patch.openAtLogin;
     if (typeof patch.officeV4 === "boolean") settings.officeV4 = patch.officeV4;
     if (Array.isArray(patch.bookmarks) && patch.bookmarks.every((x) => typeof x === "string")) settings.bookmarks = patch.bookmarks.slice(0, 500);
-    if (patch.session && typeof patch.session === "object") settings.session = { ...settings.session, ...patch.session };
+    if (patch.session && typeof patch.session === "object" && !Array.isArray(patch.session)) {
+      const s = patch.session as Record<string, unknown>;
+      const next = { ...settings.session };
+      if (Array.isArray(s.tabs) && s.tabs.every((x) => typeof x === "string")) next.tabs = s.tabs.slice(0, 120);
+      if (s.active === null || typeof s.active === "string") next.active = s.active ? s.active.slice(0, 300) : null;
+      if (typeof s.leftOpen === "boolean") next.leftOpen = s.leftOpen;
+      if (typeof s.rightOpen === "boolean") next.rightOpen = s.rightOpen;
+      if (typeof s.activeGroup === "number" && Number.isInteger(s.activeGroup) && s.activeGroup >= 0 && s.activeGroup < 12) next.activeGroup = s.activeGroup;
+      if (Array.isArray(s.expanded) && s.expanded.every((x) => typeof x === "string")) next.expanded = s.expanded.slice(0, 500);
+      if (s.leftView === "files" || s.leftView === "search" || s.leftView === "tags") next.leftView = s.leftView;
+      if (s.rightView === "outline" || s.rightView === "links" || s.rightView === "props") next.rightView = s.rightView;
+      if (Array.isArray(s.groups)) {
+        const cleanGroups: { tabs: string[]; active: string | null; size: number }[] = [];
+        for (const g of s.groups.slice(0, 8)) {
+          if (!g || typeof g !== "object") continue;
+          const gr = g as Record<string, unknown>;
+          if (!Array.isArray(gr.tabs) || !gr.tabs.every((x) => typeof x === "string")) continue;
+          const active = gr.active === null || typeof gr.active === "string" ? (gr.active ? gr.active.slice(0, 300) : null) : null;
+          const size = typeof gr.size === "number" && Number.isFinite(gr.size) && gr.size > 0 && gr.size <= 100 ? gr.size : 1;
+          cleanGroups.push({ tabs: gr.tabs.slice(0, 120), active, size });
+        }
+        next.groups = cleanGroups;
+      }
+      settings.session = next;
+    }
     if (patch.theme) {
       nativeTheme.themeSource = settings.theme;
       const { bg, fg } = themeColors();

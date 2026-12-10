@@ -1,18 +1,20 @@
 /**
- * Atolye Agent Office v4 — Isometric Diorama Engine (Phase 2.6: Room Identity + System Hardening).
+ * Atolye Agent Office v4 — Isometric Diorama + Animated Dog Characters Engine (Phase 3).
  * Keeps the exact public API of legacy DogOffice so AgentsOffice3D switches cleanly via settings toggle.
  *
- * System & Performance guarantees (docs/ofis-v4-oda-ve-sistem.md Sections C, D, E):
+ * System & Performance guarantees:
  * - pixelRatio <= 1.5; shadowMap updated ONLY on layout/theme rebuild (autoUpdate = false)
- * - Demand rendering: stops drawing completely (0 fps) when static; renders single frame on change
- * - <= 15 fps when window is unfocused; <= 30 fps idle when animating; 60 fps during camera interaction
- * - Card visibility & collision run ONLY on camera or data change, never every frame
- * - Incremental change-based updates on snapshot refresh; untrusted inputs sanitized
- * - Full GPU resource cleanup verified by 10x theme + 10x hide/show leak test
- * - Dev-only telemetry logging (silent in production builds)
+ * - All dogs share ONE low-poly InstancedMesh rig (~13 draw calls total) + soft blob shadows (no real shadow)
+ * - Work packets: 3 staggered Bezier orbs + fading trail per working agent in ONE InstancedMesh (1 draw call)
+ * - Demand rendering: stops drawing completely (0 fps) when no dog is awake and no tween/lift is active
+ * - <= 30 fps idle animating, <= 15 fps unfocused, 60 fps interacting; 0 renders when hidden
+ * - Respects prefers-reduced-motion (no walk, no packets, no hop; short pose fade)
+ * - Full GPU cleanup verified by 10x theme + 10x hide/show + state-change leak test
  */
 import * as THREE from "three";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { DogBrain, type DogFrame, type DogPhase } from "./actor/brain";
+import { DogRenderer } from "./actor/dog";
 import { buildAtrium, type BuiltAtrium } from "./build/atrium";
 import { buildDioramaBase } from "./build/diorama";
 import { BuildKit, mergeStaticMeshes } from "./build/furniture";
@@ -27,6 +29,8 @@ import {
   updateCardVisibility,
   type CardEntry,
 } from "./cards";
+import { BubbleSystem } from "./fx/bubbles";
+import { PacketSystem } from "./fx/packets";
 import { computeLayout, type OfficeLayout } from "./layout";
 import { PALETTES } from "./palette";
 import { sanitizeAgent } from "./sanitize";
@@ -50,6 +54,8 @@ export type OfficeStats = {
   avgFrameMs: number;
   renderCount: number;
   staticIdle: boolean;
+  awakeDogs: number;
+  activePackets: number;
 };
 
 export class Office {
@@ -62,6 +68,7 @@ export class Office {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private resize: ResizeObserver;
+  private motionQuery: MediaQueryList | null = null;
 
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
@@ -77,6 +84,14 @@ export class Office {
   private sideHall: BuiltSideHall | null = null;
   private cards = new Map<string, CardEntry>();
 
+  // Phase 3 character & FX systems
+  private brains = new Map<string, DogBrain>();
+  private frames = new Map<string, DogFrame>();
+  private roomLifts = new Map<string, number>();
+  private dogs: DogRenderer | null = null;
+  private bubbles: BubbleSystem | null = null;
+  private packets: PacketSystem | null = null;
+
   private lastAgents: OfficeAgent[] = [];
   private agentMap = new Map<string, OfficeAgent>();
   private prevAgentSig = new Map<string, string>();
@@ -88,6 +103,7 @@ export class Office {
   private showAllLabels = true;
   private active = true;
   private windowFocused = typeof document !== "undefined" ? document.hasFocus() : true;
+  private reducedMotion = false;
 
   private frameId = 0;
   private fastUntil = 0;
@@ -95,14 +111,21 @@ export class Office {
   private renderDirty = true;
   private cardsDirty = true;
   private hasWorking = false;
+  private hasFailed = false;
+  private lastAwakeCount = 0;
 
-  // Frame telemetry (for dev-only logging and smoke performance report)
   private frameSamples: number[] = [];
   private renderCount = 0;
   private lastDevLog = 0;
 
   constructor(private host: HTMLElement, private opts: OfficeOptions) {
     this.theme = opts.theme ?? "light";
+
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      this.reducedMotion = this.motionQuery.matches;
+      this.motionQuery.addEventListener("change", this.onReducedMotionChange);
+    }
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -190,9 +213,13 @@ export class Office {
     this.lastAgents = safeList;
     this.agentMap = new Map(safeList.map((a) => [a.id, a]));
     this.hasWorking = safeList.some((a) => a.state === "working");
+    this.hasFailed = safeList.some((a) => a.state === "failed");
 
     const key = safeList
-      .map((a) => `${a.id}:${a.tier ?? ""}:${a.department ?? a.team}:${a.agent === false ? 0 : 1}:${a.label}:${a.state === "planned" ? 1 : 0}`)
+      .map(
+        (a) =>
+          `${a.id}:${a.tier ?? ""}:${a.department ?? a.team}:${a.provider}:${a.agent === false ? 0 : 1}:${a.label}:${a.state === "planned" ? 1 : 0}`,
+      )
       .join("|");
 
     let rebuilt = false;
@@ -264,7 +291,7 @@ export class Office {
     this.requestRender();
   }
 
-  /** Instant camera snap to a single room (used for close-up inspection shots). */
+  /** Instant camera snap to a single room or preset (used for verification shots). */
   focusImmediate(id: string | null): void {
     if (!this.layout) return;
     if (!id) {
@@ -326,6 +353,12 @@ export class Office {
     this.setHovered(id);
   }
 
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = Boolean(reduced);
+    for (const b of this.brains.values()) b.setReducedMotion(this.reducedMotion);
+    this.requestRender();
+  }
+
   setInsets(left: number, right: number): void {
     this.camRig.setInsets(left, right);
     this.handleResize();
@@ -356,24 +389,30 @@ export class Office {
     return this.agentMap.get(id)?.state ?? null;
   }
 
+  dogPhaseOf(id: string): DogPhase | null {
+    return this.brains.get(id)?.currentPhase ?? null;
+  }
+
   /** Returns live WebGL resource counts and frame timing telemetry (Section D). */
   getStats(): OfficeStats {
     const avgFrameMs =
       this.frameSamples.length > 0
         ? this.frameSamples.reduce((a, b) => a + b, 0) / this.frameSamples.length
         : 0;
-    // Estimate GPU texture memory: CanvasTextures + 2048x2048 shadow map (16 MB)
     const canvasMB = this.kit ? this.kit.estimateTextureMB() : 0;
     const shadowMB = (2048 * 2048 * 4) / (1024 * 1024);
+    const fxMB = 0.25; // 3x128px bubble sprites + 64px blob shadow
     return {
       drawCalls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
-      textureMB: Number((canvasMB + shadowMB).toFixed(2)),
+      textureMB: Number((canvasMB + shadowMB + fxMB).toFixed(2)),
       avgFrameMs: Number(avgFrameMs.toFixed(3)),
       renderCount: this.renderCount,
       staticIdle: this.frameId === 0,
+      awakeDogs: this.lastAwakeCount,
+      activePackets: this.packets ? this.packets.mesh.count : 0,
     };
   }
 
@@ -381,6 +420,7 @@ export class Office {
     cancelAnimationFrame(this.frameId);
     this.frameId = 0;
     this.resize.disconnect();
+    this.motionQuery?.removeEventListener("change", this.onReducedMotionChange);
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("focus", this.onWindowFocus);
     window.removeEventListener("blur", this.onWindowBlur);
@@ -390,6 +430,8 @@ export class Office {
     el.removeEventListener("dblclick", this.onDouble);
     this.camRig.dispose();
     this.clearScene();
+    this.brains.clear();
+    this.frames.clear();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     el.remove();
@@ -418,6 +460,12 @@ export class Office {
     this.mainRooms.clear();
     this.atrium = null;
     this.sideHall = null;
+    this.dogs?.dispose();
+    this.dogs = null;
+    this.bubbles?.dispose();
+    this.bubbles = null;
+    this.packets?.dispose();
+    this.packets = null;
     this.world.clear();
     this.kit?.dispose();
     this.kit = null;
@@ -446,12 +494,20 @@ export class Office {
 
       if (slot.kind === "atrium") {
         const atrium = buildAtrium(kit, slot, agent, bridgeSlot, infoSlot);
-        mergeStaticMeshes(atrium.group, kit, new Set<THREE.Material>([atrium.screenMat, atrium.statusBulbMat, ...atrium.bridgeLeds]));
+        mergeStaticMeshes(
+          atrium.group,
+          kit,
+          new Set<THREE.Material>([atrium.screenMat, atrium.statusBulbMat, ...atrium.bridgeLeds]),
+        );
         this.world.add(atrium.group);
         this.atrium = atrium;
       } else if (slot.kind === "main-room") {
         const room = buildMainRoom(kit, slot, agent, roomIdx++);
-        mergeStaticMeshes(room.group, kit, new Set<THREE.Material>([room.screenMat, room.statusBulbMat, ...room.wallMats]));
+        mergeStaticMeshes(
+          room.group,
+          kit,
+          new Set<THREE.Material>([room.screenMat, room.statusBulbMat, ...room.wallMats]),
+        );
         this.world.add(room.group);
         this.mainRooms.set(slot.id, room);
       }
@@ -462,6 +518,51 @@ export class Office {
     this.world.add(sideHall.group);
     this.sideHall = sideHall;
 
+    // Phase 3: Reconcile DogBrains (preserves mid-walk state across theme switches; handles add/remove safely)
+    const activeDogEntries: { slot: (typeof layout.slots)[number]; agent: OfficeAgent }[] = [];
+    const liveIds = new Set<string>();
+    let seedIdx = 0;
+
+    for (const slot of layout.slots) {
+      const agent = this.agentMap.get(slot.id);
+      if (!agent) continue;
+      if (
+        (slot.kind === "main-room" || slot.kind === "atrium" || slot.kind === "side-desk") &&
+        agent.state !== "planned"
+      ) {
+        liveIds.add(slot.id);
+        activeDogEntries.push({ slot, agent });
+        const existing = this.brains.get(slot.id);
+        if (existing) {
+          existing.updateSlot(slot);
+          existing.setReducedMotion(this.reducedMotion);
+        } else {
+          const initialVisual = displayStateOf(slot, agent);
+          const brain = new DogBrain(slot, initialVisual, seedIdx * 1.37 + 0.5);
+          brain.setReducedMotion(this.reducedMotion);
+          this.brains.set(slot.id, brain);
+        }
+        seedIdx++;
+      }
+    }
+    for (const id of [...this.brains.keys()]) {
+      if (!liveIds.has(id)) {
+        this.brains.delete(id);
+        this.frames.delete(id);
+      }
+    }
+
+    // Shared InstancedMesh dog renderer, bubbles, and Bezier work packets
+    this.dogs = new DogRenderer(activeDogEntries);
+    this.world.add(this.dogs.group);
+
+    this.bubbles = new BubbleSystem(this.theme === "dark");
+    this.world.add(this.bubbles.group);
+
+    this.packets = new PacketSystem();
+    this.world.add(this.packets.mesh);
+
+    // Frosted-glass CSS2D cards
     for (const slot of layout.slots) {
       const agent = this.agentMap.get(slot.id);
       if (!agent) continue;
@@ -494,7 +595,7 @@ export class Office {
     this.cardsDirty = true;
   }
 
-  /** Change-based incremental update (Section C.2): only updates rooms/cards whose data actually changed. */
+  /** Change-based incremental update: updates only changed cards, lamps, screens, and dog state machines. */
   private refreshIncrementalState(pending: number, forceAll: boolean): void {
     let anyChanged = forceAll;
     const isDark = this.theme === "dark";
@@ -510,10 +611,32 @@ export class Office {
 
       updateCardContent(entry, a, id === this.selected, id === this.hovered);
 
+      // Drive dog state machine smoothly from display state (so >24h done sleeps cleanly)
+      const brain = this.brains.get(id);
+      if (brain) brain.setState(ds);
+
       // Update room status lamp & abstract screen brightness
       const lampHex = STATUS_LAMP_HEX[ds] ?? STATUS_LAMP_HEX.idle;
-      const lampInt = ds === "working" ? 1.5 : ds === "idle" || ds === "planned" ? (isDark ? 0.45 : 0.2) : isDark ? 1.15 : 0.65;
-      const screenInt = ds === "working" ? (isDark ? 1.05 : 0.85) : ds === "blocked" || ds === "failed" ? 0.55 : isDark ? 0.14 : 0.04;
+      const lampInt =
+        ds === "working"
+          ? 1.5
+          : ds === "idle" || ds === "planned"
+            ? isDark
+              ? 0.45
+              : 0.2
+            : isDark
+              ? 1.15
+              : 0.65;
+      const screenInt =
+        ds === "working"
+          ? isDark
+            ? 1.05
+            : 0.85
+          : ds === "blocked" || ds === "failed"
+            ? 0.55
+            : isDark
+              ? 0.14
+              : 0.04;
 
       const room = this.mainRooms.get(id);
       if (room) {
@@ -668,7 +791,11 @@ export class Office {
     this.windowFocused = false;
   };
 
-  // ------------------------------------------------------------------ demand render loop (Section D)
+  private onReducedMotionChange = (e: MediaQueryListEvent): void => {
+    this.setReducedMotion(e.matches);
+  };
+
+  // ------------------------------------------------------------------ demand + throttled animation loop
 
   private requestRender(): void {
     this.renderDirty = true;
@@ -697,9 +824,10 @@ export class Office {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.getElapsedTime();
 
-    // Smooth room hover lift (settles cleanly to zero delta so static scene stops drawing)
+    // 1. Room hover lift
     let liftAnimating = false;
     const liftK = 1 - Math.exp(-dt * 12);
+    this.roomLifts.clear();
     for (const [id, room] of this.mainRooms) {
       const targetY = room.baseY + (id === this.hovered ? 0.08 : 0);
       const diff = targetY - room.group.position.y;
@@ -709,25 +837,59 @@ export class Office {
       } else if (diff !== 0) {
         room.group.position.y = targetY;
       }
+      this.roomLifts.set(id, room.group.position.y - room.baseY);
     }
 
-    // Pulse working room status lamps only while at least one agent is actively working
-    if (this.hasWorking) {
-      const pulse = 1.15 + Math.sin(t * 4.5) * 0.45;
+    // 2. Step all dog state machines
+    let awakeCount = 0;
+    for (const [id, brain] of this.brains) {
+      const f = brain.step(dt);
+      this.frames.set(id, f);
+      if (f.isAwake) awakeCount++;
+    }
+    this.lastAwakeCount = awakeCount;
+
+    if (this.dogs) {
+      this.dogs.syncFrames(this.frames, this.roomLifts);
+    }
+    if (this.bubbles && this.layout) {
+      this.bubbles.sync(this.frames, this.layout.byId, this.roomLifts, t, this.reducedMotion);
+    }
+
+    // 3. Bezier work packets (only while at least one role is working and motion is not reduced)
+    const packetsActive =
+      this.packets && this.layout
+        ? this.packets.update(dt, this.layout.byId.get("manager"), this.layout.byId, this.agentMap, this.reducedMotion)
+        : false;
+
+    // 4. Status lamp pulse for working (orange) / failed (red) + screen subtle shimmer when working
+    if ((this.hasWorking || this.hasFailed) && !this.reducedMotion) {
+      const workPulse = 1.15 + Math.sin(t * 4.5) * 0.45;
+      const failPulse = 1.05 + Math.sin(t * 5.5) * 0.55;
+      const screenFlicker = (this.theme === "dark" ? 1.0 : 0.82) + Math.sin(t * 7.2) * 0.14;
       for (const [id, room] of this.mainRooms) {
-        if (this.agentMap.get(id)?.state === "working") {
-          room.statusBulbMat.emissiveIntensity = pulse;
+        const st = this.agentMap.get(id)?.state;
+        if (st === "working") {
+          room.statusBulbMat.emissiveIntensity = workPulse;
+          room.screenMat.emissiveIntensity = screenFlicker;
+        } else if (st === "failed") {
+          room.statusBulbMat.emissiveIntensity = failPulse;
         }
       }
-      if (this.atrium && this.agentMap.get(this.atrium.id)?.state === "working") {
-        this.atrium.statusBulbMat.emissiveIntensity = pulse;
+      if (this.atrium) {
+        const st = this.agentMap.get(this.atrium.id)?.state;
+        if (st === "working") {
+          this.atrium.statusBulbMat.emissiveIntensity = workPulse;
+          this.atrium.screenMat.emissiveIntensity = screenFlicker;
+        } else if (st === "failed") {
+          this.atrium.statusBulbMat.emissiveIntensity = failPulse;
+        }
       }
     }
 
     const camMoved = this.camRig.update(dt);
     if (camMoved) this.cardsDirty = true;
 
-    // Card visibility & screen-space collision run ONLY on camera or data change (Section D)
     if (this.cardsDirty) {
       this.refreshCardVisibility();
     }
@@ -749,20 +911,27 @@ export class Office {
     }
 
     const frameMs = performance.now() - t0;
-    // Skip the first 2 cold shader-compile frames when computing steady-state frame duration
     if (this.renderCount > 2) {
       this.frameSamples.push(frameMs);
       if (this.frameSamples.length > 60) this.frameSamples.shift();
     }
 
-    // Dev-only performance telemetry (stripped in production builds)
     if (import.meta.env.DEV && now - this.lastDevLog > 5000) {
       this.lastDevLog = now;
       console.debug("[Office v4]", this.getStats());
     }
 
-    // Demand rendering: stop rAF loop completely when static (0 draws until next event!)
-    const needsContinue = interacting || liftAnimating || this.hasWorking || this.renderDirty || this.cardsDirty;
+    // Demand rendering: stop rAF loop completely when no dog is awake and no camera/hover/packet motion
+    const needsContinue =
+      interacting ||
+      liftAnimating ||
+      awakeCount > 0 ||
+      packetsActive ||
+      this.hasWorking ||
+      this.hasFailed ||
+      this.renderDirty ||
+      this.cardsDirty;
+
     if (needsContinue) {
       this.frameId = requestAnimationFrame(this.loop);
     }
