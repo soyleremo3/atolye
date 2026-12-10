@@ -177,6 +177,7 @@ type AtolyeApi = {
   app: {
     openExternal(url: string): Promise<void>;
     version(): Promise<string>;
+    isDev(): Promise<boolean>;
     onThemeChanged(cb: (dark: boolean) => void): () => void;
     onFlush(cb: () => void): () => void;
     flushed(): void;

@@ -1,8 +1,10 @@
 /** Kalici olmayan katmanlar: sag tik menusu, diyaloglar, komut paleti, hizli acma, bildirim. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { create } from "zustand";
 import { Code2, File, FileText, Globe, Image as ImageIcon, PenTool } from "lucide-react";
 import { api } from "../api";
+
+const DogStudioModal = lazy(() => import("./DogStudioModal"));
 import { COMMANDS } from "../lib/commands";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { dirname, isCode, isDrawing, isHttp, isImage, isNote, join, sanitizeName, title } from "../lib/paths";
@@ -243,8 +245,10 @@ function SettingsDialog() {
   const settings = useStore((s) => s.settings);
   const vault = useStore((s) => s.vault);
   const [version, setVersion] = useState("");
+  const [isDev, setIsDev] = useState(import.meta.env.DEV);
   useEffect(() => {
     void api.app.version().then(setVersion);
+    void api.app.isDev?.().then((v) => { if (v) setIsDev(true); });
   }, []);
   if (!settings) return null;
   const close = () => useStore.setState({ dialog: null });
@@ -327,6 +331,17 @@ function SettingsDialog() {
             </div>
           </div>
         </section>
+        {isDev && (
+          <section>
+            <h4>Geliştirici</h4>
+            <div className="setting">
+              <span>Köpek v2 model ve varyant önizlemesi</span>
+              <button className="btn" onClick={() => useStore.setState({ dialog: { type: "dog-studio" } })}>
+                Köpek stüdyosu
+              </button>
+            </div>
+          </section>
+        )}
         <p className="about">Atölye {version} · Her şey bu bilgisayarda: notlar Markdown, kod parçaları gerçek kaynak dosyaları, istekler .http dosyaları.</p>
         <div className="dialog-actions">
           <button className="btn primary" onClick={close}>Kapat</button>
@@ -413,6 +428,13 @@ function Dialogs() {
   if (dialog.type === "prompt") return <PromptDialog key={dialog.title + dialog.value} {...dialog} />;
   if (dialog.type === "confirm") return <ConfirmDialog {...dialog} />;
   if (dialog.type === "history") return <HistoryDialog path={dialog.path} />;
+  if (dialog.type === "dog-studio") {
+    return (
+      <Suspense fallback={null}>
+        <DogStudioModal onClose={() => useStore.setState({ dialog: null })} />
+      </Suspense>
+    );
+  }
   return <SettingsDialog />;
 }
 

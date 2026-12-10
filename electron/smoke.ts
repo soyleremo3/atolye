@@ -70,6 +70,86 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
   };
   const statusText = (): Promise<string> => js(`document.querySelector('.statusbar')?.textContent || ''`);
 
+  // Dog v2 Stage 1 Studio preview shots (front, side, 3/4, face close-up, all 13 variants, light & dark)
+  if (phase === "dog-studio") {
+    try {
+      win.setSize(1400, 880);
+      await wait(1600);
+      await js(`document.querySelector('.ribbon button[title^="Ayarlar"]')?.click()`);
+      await wait(600);
+      const opened = await js(`(() => {
+        const btn = [...document.querySelectorAll('.settings button')].find(b => b.textContent?.includes('Köpek stüdyosu'));
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      check("dog-studio: Ayarlar -> Geliştirici -> Köpek stüdyosu açıldı", opened === true);
+      for (let i = 0; i < 40; i++) {
+        if (await js(`!!window.__dogStudio && !!document.querySelector('.dog-studio-stage canvas')`)) break;
+        await wait(250);
+      }
+      await wait(600);
+
+      // Single turntable shots (Light: 3/4 manager, front, side, face close-up, shoot pointy, quality floppy)
+      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('single'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('threeQuarter');`);
+      await wait(450);
+      const singleStats = await js(`window.__dogStudio.getStats()`);
+      await shot("dog-s1-34-manager-light");
+
+      await js(`window.__dogStudio.setAngle('front')`);
+      await wait(350);
+      await shot("dog-s1-front-light");
+
+      await js(`window.__dogStudio.setAngle('side')`);
+      await wait(350);
+      await shot("dog-s1-side-light");
+
+      await js(`window.__dogStudio.setAngle('face')`);
+      await wait(350);
+      await shot("dog-s1-face-light");
+
+      await js(`window.__dogStudio.setVariant('shoot'); window.__dogStudio.setAngle('threeQuarter');`);
+      await wait(350);
+      await shot("dog-s1-34-shoot-light");
+
+      await js(`window.__dogStudio.setVariant('quality'); window.__dogStudio.setAngle('threeQuarter');`);
+      await wait(350);
+      await shot("dog-s1-34-quality-light");
+
+      // Dark studio shots (3/4 + face close-up)
+      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setVariant('auditor'); window.__dogStudio.setAngle('threeQuarter');`);
+      await wait(400);
+      await shot("dog-s1-34-dark");
+
+      await js(`window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('face');`);
+      await wait(350);
+      await shot("dog-s1-face-dark");
+
+      // All 13 variants lineup (Light + Dark)
+      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('lineup');`);
+      await wait(550);
+      const lineupStats = await js(`window.__dogStudio.getStats()`);
+      await shot("dog-s1-lineup-light");
+
+      await js(`window.__dogStudio.setTheme('dark')`);
+      await wait(450);
+      await shot("dog-s1-lineup-dark");
+
+      check(
+        "dog-studio: tek köpek ve 13 varyant istatistikleri bütçe içinde",
+        singleStats.triangles > 500 && singleStats.triangles <= 12000 && singleStats.bones === 29 && lineupStats.variants === 13,
+        JSON.stringify({ single: singleStats, lineup: lineupStats }),
+      );
+      log.push(`METRICS_DOG_S1: ${JSON.stringify({ single: singleStats, lineup: lineupStats })}`);
+      log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
+    } catch (e) {
+      log.push(`SMOKE HATA: ${String(e)}`);
+    }
+    await fs.writeFile(path.join(outDir, "log-dog-s1.txt"), log.join("\n"), "utf8");
+    app.quit();
+    return;
+  }
+
   // Office v4 Phase 5 isolated 5-working end-to-end check (real durum.json in temp copy):
   // Proves single source of truth: 5 working -> top badge, greeting card, dock badges, and 3D dogs all = 5.
   if (phase === "office-v4-work5") {

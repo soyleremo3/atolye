@@ -29,6 +29,8 @@ const {
   istanbulDayKey,
   istanbulGreeting,
   templateHeadline,
+  selectDogVariant,
+  listStudioDogVariants,
 } = mod;
 
 let failed = 0;
@@ -517,4 +519,28 @@ check(
     unified.sideDone === 0 &&
     unified.pending === 2,
   `working=${unified.working}, deptSum=${deptWorkingSum}, sideWorking=${unified.sideWorking}, mainDone=${unified.mainDone}, sideDone=${unified.sideDone}`,
+);
+
+// 12. Dog v2 deterministic variant selection tests (Section 7)
+const vManager1 = selectDogVariant({ id: "manager", tier: "main", department: "yonetim", provider: "claude" });
+const vManager2 = selectDogVariant({ id: "manager", tier: "main", department: "yonetim", provider: "claude" });
+const vShoot = selectDogVariant({ id: "shoot", tier: "main", department: "muhendislik", provider: "google" });
+const vSide1a = selectDogVariant({ id: "design", tier: "side", department: "muhendislik", provider: "claude" });
+const vSide1b = selectDogVariant({ id: "design", tier: "side", department: "muhendislik", provider: "claude" });
+const vUnknown = selectDogVariant({ id: "unknown-dog-99" });
+const mainVariantIds = new Set(
+  EXPECTED_MAIN.map((id) => selectDogVariant({ id, tier: "main", department: "muhendislik", provider: "claude" }).variantId),
+);
+const studioCatalog = listStudioDogVariants();
+check(
+  "dog-v2: deterministic variant selection (same id = same dog, 9 distinct main dogs, 4 side presets)",
+  JSON.stringify(vManager1) === JSON.stringify(vManager2) &&
+    JSON.stringify(vSide1a) === JSON.stringify(vSide1b) &&
+    mainVariantIds.size === 9 &&
+    vManager1.tagHex === 0xe8603c &&
+    vShoot.tagHex === 0x4f7be0 &&
+    vSide1a.scale < vManager1.scale &&
+    typeof vUnknown.variantId === "string" &&
+    studioCatalog.length === 13,
+  `distinctMain=${mainVariantIds.size}, studioCount=${studioCatalog.length}, designVariant=${vSide1a.variantId}`,
 );

@@ -501,6 +501,7 @@ function registerIpc(): void {
   handle("app:openExternal", (url: string) => openExternalSafe(url));
   handle("http:send", sendHttp);
   handle("app:version", () => app.getVersion());
+  handle("app:isDev", () => !app.isPackaged);
 
   // ---------------------------------------------------------------- ajanlar
   const agentsCfg = (): agents.AgentsConfig => {

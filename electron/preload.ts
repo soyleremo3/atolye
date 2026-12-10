@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld("atolye", {
   app: {
     openExternal: (url: string) => invoke("app:openExternal", url),
     version: () => invoke("app:version"),
+    isDev: () => invoke("app:isDev"),
     onThemeChanged: (cb: (dark: boolean) => void) => on("theme:changed", cb),
     onFlush: (cb: () => void) => on("app:flush", cb),
     flushed: () => ipcRenderer.send("app:flushed"),

@@ -29,6 +29,7 @@ export type Dialog =
   | { type: "confirm"; title: string; message: string; okText?: string; danger?: boolean; onConfirm: () => void | Promise<void> }
   | { type: "settings" }
   | { type: "history"; path: string }
+  | { type: "dog-studio" }
   | null;
 
 export type Overlay = null | "commands" | "switcher" | "templates";

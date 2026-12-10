@@ -24,6 +24,12 @@ export {
   WALK_DURATION_SEC,
 } from "./actor/brain";
 export {
+  listStudioDogVariants,
+  MAIN_DOG_PRESETS,
+  selectDogVariant,
+  SIDE_DOG_PRESETS,
+} from "./actor/dogVariants";
+export {
   buildOfficeFeed,
   computeTodayCounts,
   deriveOfficeCounters,
