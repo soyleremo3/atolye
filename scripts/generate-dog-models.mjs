@@ -29,10 +29,10 @@ const BONE_DEFS = [
   { name: "jaw", parent: "head", p: [0, 0.518, 0.325] }, // 6
   { name: "earL", parent: "head", p: [0.082, 0.648, 0.262] }, // 7
   { name: "earR", parent: "head", p: [-0.082, 0.648, 0.262] }, // 8
-  { name: "eyelidL", parent: "head", p: [0.052, 0.594, 0.354] }, // 9
-  { name: "eyelidR", parent: "head", p: [-0.052, 0.594, 0.354] }, // 10
-  { name: "browL", parent: "head", p: [0.05, 0.632, 0.352] }, // 11
-  { name: "browR", parent: "head", p: [-0.05, 0.632, 0.352] }, // 12
+  { name: "eyelidL", parent: "head", p: [0.05, 0.594, 0.347] }, // 9
+  { name: "eyelidR", parent: "head", p: [-0.05, 0.594, 0.347] }, // 10
+  { name: "browL", parent: "head", p: [0.048, 0.634, 0.348] }, // 11
+  { name: "browR", parent: "head", p: [-0.048, 0.634, 0.348] }, // 12
   { name: "upperLegFL", parent: "spine2", p: [0.092, 0.395, 0.145] }, // 13
   { name: "lowerLegFL", parent: "upperLegFL", p: [0.098, 0.242, 0.104] }, // 14
   { name: "pawFL", parent: "lowerLegFL", p: [0.092, 0.052, 0.136] }, // 15
@@ -213,12 +213,12 @@ function evalFrontLegSDF(px, py, pz, side) {
 
 function evalHindLegSDF(px, py, pz, side) {
   const x = px * side;
-  // Plush muscular thigh curving down-forward to stifle (knee)
-  let d = sdTaperedCapsule(x, py, pz, 0.092, 0.382, -0.175, 0.104, 0.245, -0.128, 0.07, 0.047);
+  // Smooth muscular thigh curving organically down-forward to stifle (knee) — no lumpiness
+  let d = sdTaperedCapsule(x, py, pz, 0.09, 0.38, -0.175, 0.102, 0.246, -0.13, 0.066, 0.046);
   // Lower thigh (gaskin) angling clearly backward to classic canine hock!
-  d = smin(d, sdTaperedCapsule(x, py, pz, 0.104, 0.245, -0.128, 0.096, 0.145, -0.226, 0.044, 0.03), 0.024);
+  d = smin(d, sdTaperedCapsule(x, py, pz, 0.102, 0.246, -0.13, 0.095, 0.145, -0.224, 0.044, 0.03), 0.03);
   // Slim tapered metatarsus angling gently forward-down to ankle
-  d = smin(d, sdTaperedCapsule(x, py, pz, 0.096, 0.145, -0.226, 0.094, 0.056, -0.202, 0.029, 0.024), 0.018);
+  d = smin(d, sdTaperedCapsule(x, py, pz, 0.095, 0.145, -0.224, 0.094, 0.056, -0.202, 0.029, 0.024), 0.022);
   // Rounded plump hindpaw
   const paw = sdEllipsoid(x, py, pz, 0.094, 0.027, -0.18, 0.035, 0.025, 0.045);
   d = smin(d, paw, 0.018);
@@ -244,8 +244,8 @@ function evalDogComponents(px, py, pz, earStyle, tailStyle) {
   dHead = smin(dHead, sdEllipsoid(px, py, pz, 0, 0.62, 0.266, 0.084, 0.068, 0.094), 0.042);
   // Warm plush cheek fluff bulges (bilateral symmetry via ax!)
   dHead = smin(dHead, sdEllipsoid(ax, py, pz, 0.076, 0.542, 0.288, 0.056, 0.052, 0.066), 0.045);
-  // Soft brow ridge above eye sockets
-  dHead = smin(dHead, sdEllipsoid(ax, py, pz, 0.046, 0.626, 0.344, 0.036, 0.026, 0.036), 0.032);
+  // Soft relaxed forehead brow arch (higher & gentler so neutral expression NEVER frowns!)
+  dHead = smin(dHead, sdEllipsoid(ax, py, pz, 0.054, 0.635, 0.336, 0.032, 0.022, 0.032), 0.042);
 
   // Tapered canine muzzle (~1/3 of head length: stop at z=0.355 -> tip at z=0.452)
   const dMuzzleBridge = sdOvalCapsule(px, py, pz, 0, 0.558, 0.338, 0, 0.554, 0.428, 0.052, 0.034, 1.12, 0.86, 1.0);
@@ -258,9 +258,9 @@ function evalDogComponents(px, py, pz, earStyle, tailStyle) {
   const dJaw = sdOvalCapsule(px, py, pz, 0, 0.518, 0.328, 0, 0.517, 0.408, 0.038, 0.024, 1.06, 0.7, 1.0);
   dHead = smin(dHead, dJaw, 0.022);
 
-  // Recessed smooth orbital eye sockets (so glossy eyes sit organically inside soft fur lids!)
-  const dSocket = sdEllipsoid(ax, py, pz, 0.052, 0.594, 0.358, 0.03, 0.028, 0.028);
-  dHead = ssub(dHead, dSocket, 0.015);
+  // Deeper smooth orbital eye sockets so ~13% smaller eyes sit snugly & never bulge!
+  const dSocket = sdEllipsoid(ax, py, pz, 0.05, 0.594, 0.351, 0.028, 0.026, 0.029);
+  dHead = ssub(dHead, dSocket, 0.016);
 
   // Sculpted 3D mouth groove (soft philtrum + smiling lip seam — ZERO floating wire!)
   const dPhiltrum = sdTaperedCapsule(px, py, pz, 0, 0.553, 0.449, 0, 0.531, 0.44, 0.0042, 0.0048);
@@ -268,17 +268,17 @@ function evalDogComponents(px, py, pz, earStyle, tailStyle) {
   const dMouthGroove = Math.min(dPhiltrum, dSmileSide);
   dHead = ssub(dHead, dMouthGroove, 0.009);
 
-  // ---- 2. TORSO + NECK + CHEST FLUFF + WAIST TUCK + HIPS ----
+  // ---- 2. TORSO + NECK + CHEST FLUFF + WAIST TUCK + HIPS (extra-smooth blends!) ----
   // Graceful neck connecting skull to shoulders
   let dTorso = sdTaperedCapsule(px, py, pz, 0, 0.535, 0.242, 0, 0.392, 0.158, 0.078, 0.104);
-  // Warm fluffy chest ruff bulge
-  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.365, 0.212, 0.112, 0.102, 0.092), 0.052);
+  // Warm fluffy chest ruff bulge (smoothly blended into ribcage & neck — zero chest lumps!)
+  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.368, 0.205, 0.112, 0.102, 0.095), 0.066);
   // Deep barrel ribcage
-  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.382, 0.09, 0.122, 0.115, 0.15), 0.055);
+  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.382, 0.09, 0.122, 0.115, 0.15), 0.062);
   // Athletic mid-back & subtle canine waist tuck-up
-  dTorso = smin(dTorso, sdTaperedCapsule(px, py, pz, 0, 0.396, 0.05, 0, 0.39, -0.145, 0.102, 0.096), 0.055);
+  dTorso = smin(dTorso, sdTaperedCapsule(px, py, pz, 0, 0.396, 0.05, 0, 0.39, -0.145, 0.102, 0.096), 0.06);
   // Soft muscular pelvis / rump
-  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.376, -0.188, 0.118, 0.108, 0.122), 0.055);
+  dTorso = smin(dTorso, sdEllipsoid(px, py, pz, 0, 0.376, -0.188, 0.118, 0.108, 0.122), 0.06);
 
   // ---- 3. EARS (left & right), TAIL, 4 ANATOMICAL LEGS ----
   const earL = evalEarSDF(px, py, pz, 1, earStyle);
@@ -290,14 +290,14 @@ function evalDogComponents(px, py, pz, earStyle, tailStyle) {
   const legBR = evalHindLegSDF(px, py, pz, -1);
 
   // ---- 4. SEAMLESS ORGANIC UNION ----
-  let d = smin(dTorso, dHead, 0.044);
+  let d = smin(dTorso, dHead, 0.048);
   d = smin(d, earL.d, 0.016);
   d = smin(d, earR.d, 0.016);
-  d = smin(d, dTail, 0.032);
-  d = smin(d, legFL.d, 0.038);
-  d = smin(d, legFR.d, 0.038);
-  d = smin(d, legBL.d, 0.042);
-  d = smin(d, legBR.d, 0.042);
+  d = smin(d, dTail, 0.036);
+  d = smin(d, legFL.d, 0.044);
+  d = smin(d, legFR.d, 0.044);
+  d = smin(d, legBL.d, 0.052);
+  d = smin(d, legBR.d, 0.052);
 
   return {
     d,
@@ -532,9 +532,10 @@ function polygonizeSurfaceNets(earStyle, tailStyle, h = 0.0148) {
     pos.set(tmp);
   };
 
-  for (let pass = 0; pass < 4; pass++) {
-    smoothStep(0.46);
-    smoothStep(-0.49);
+  // 7 passes of shrink-free Taubin smoothing eliminates chest & hind-leg lumps completely!
+  for (let pass = 0; pass < 7; pass++) {
+    smoothStep(0.45);
+    smoothStep(-0.475);
   }
   // Gentle final re-projection onto exact SDF zero-level
   for (let i = 0; i < vCount; i++) {
@@ -543,9 +544,9 @@ function polygonizeSurfaceNets(earStyle, tailStyle, h = 0.0148) {
     const pz = pos[i * 3 + 2];
     const fv = evalDogSDF(px, py, pz, earStyle, tailStyle);
     const [gx, gy, gz] = evalDogGradient(px, py, pz, earStyle, tailStyle, 0.002);
-    pos[i * 3] = px - fv * gx * 0.45;
-    pos[i * 3 + 1] = Math.max(0, py - fv * gy * 0.45);
-    pos[i * 3 + 2] = pz - fv * gz * 0.45;
+    pos[i * 3] = px - fv * gx * 0.38;
+    pos[i * 3 + 1] = Math.max(0, py - fv * gy * 0.38);
+    pos[i * 3 + 2] = pz - fv * gz * 0.38;
   }
 
   // Surface Nets quad emission already enforces exact right-handed outward manifold winding (zero holes!)
@@ -614,6 +615,55 @@ function polygonizeSurfaceNets(earStyle, tailStyle, h = 0.0148) {
       joints[i * 4 + k] = j4[k];
       weights[i * 4 + k] = w4[k];
     }
+  }
+
+  // 5. Two Laplacian skin-weight smoothing passes across welded edges so extreme poses
+  // (curled sleep, sitting hips, play-bow, deep neck bend) deform smoothly with ZERO pinching/tearing!
+  const isEarVert = (i) => {
+    const r = uvs[i * 2];
+    return (r > 0.15 && r < 0.35) || r > 0.75;
+  };
+  const isTailVert = (i) => {
+    const r = uvs[i * 2];
+    return r > 0.35 && r < 0.45;
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    const nextJ = new Uint8Array(joints.length);
+    const nextW = new Float32Array(weights.length);
+    for (let i = 0; i < vCount; i++) {
+      const nb = neighbors[i];
+      const selfEar = isEarVert(i);
+      const selfTail = isTailVert(i);
+      const map = new Map();
+      for (let k = 0; k < 4; k++) {
+        const w = weights[i * 4 + k];
+        if (w > 1e-4) map.set(joints[i * 4 + k], (map.get(joints[i * 4 + k]) ?? 0) + w * 0.56);
+      }
+      let nbCount = 0;
+      for (const j of nb) {
+        // Keep ear & tail boundaries clean so floppy ears never grab cheeks and curled tails never grab backs
+        if (selfEar !== isEarVert(j) || selfTail !== isTailVert(j)) continue;
+        nbCount++;
+      }
+      if (nbCount > 0) {
+        const share = 0.44 / nbCount;
+        for (const j of nb) {
+          if (selfEar !== isEarVert(j) || selfTail !== isTailVert(j)) continue;
+          for (let k = 0; k < 4; k++) {
+            const w = weights[j * 4 + k];
+            if (w > 1e-4) map.set(joints[j * 4 + k], (map.get(joints[j * 4 + k]) ?? 0) + w * share);
+          }
+        }
+      }
+      const sorted = [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+      const sum = sorted.reduce((acc, [, w]) => acc + w, 0) || 1;
+      for (let k = 0; k < sorted.length; k++) {
+        nextJ[i * 4 + k] = sorted[k][0];
+        nextW[i * 4 + k] = sorted[k][1] / sum;
+      }
+    }
+    joints.set(nextJ);
+    weights.set(nextW);
   }
 
   return { positions: pos, normals, uvs, joints, weights, indices: idxArr };
@@ -873,7 +923,7 @@ function packGLB(namedMeshes) {
 
 const EAR_STYLES = ["pointy", "semi", "floppy"];
 const TAIL_STYLES = ["curled", "straight"];
-const VOXEL_H = 0.0206;
+const VOXEL_H = 0.0212;
 
 const t0 = Date.now();
 const generated = [];

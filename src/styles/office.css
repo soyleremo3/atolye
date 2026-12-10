@@ -533,3 +533,36 @@
 }
 .dog-studio-pane-label.left { left: 14px; }
 .dog-studio-pane-label.right { left: calc(58% + 14px); }
+.dog-studio-animbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid rgba(128, 120, 108, 0.16);
+  background: rgba(255, 252, 246, 0.72);
+  font-size: 12px;
+}
+.studio-dark .dog-studio-animbar {
+  background: rgba(20, 25, 38, 0.76);
+  border-bottom-color: rgba(160, 180, 220, 0.14);
+}
+.dog-studio-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.dog-studio-field select {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(128, 120, 108, 0.28);
+  background: rgba(255, 255, 255, 0.9);
+  color: inherit;
+  font-size: 12px;
+}
+.studio-dark .dog-studio-field select {
+  background: rgba(28, 35, 52, 0.92);
+  border-color: rgba(160, 180, 220, 0.25);
+  color: #e6ecf8;
+}

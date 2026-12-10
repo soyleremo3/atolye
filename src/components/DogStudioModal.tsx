@@ -1,8 +1,9 @@
 /**
- * Dev-only Dog v2 Studio Preview (docs/ofis-v4-kopek.md Stage 1b).
+ * Dev-only Dog v2 Studio Preview (docs/ofis-v4-kopek.md Stage 1b + Stage 2).
  * Lazy-loaded from Settings -> Gelistirici -> "Kopek studyosu" (hidden in packaged builds).
  * Modes:
- * - "Döner tabla": single hero turntable (3/4, Ön, Yan, Yakın Yüz, Arka, İskelet)
+ * - "Döner tabla": single hero turntable (3/4, Ön, Yan, Yakın Yüz, Arka, İskelet) + full Stage 2 animation controls
+ *   (17-clip picker, "Geçiş testi", speed control, pause/play, reduced-motion, calibrated foot-slide ground grid)
  * - "Tüm varyantlar (13)": spacious 3-row non-overlapping grid of all 9 main + 4 side variants
  * - "Ofis ölçeği": side-by-side hero close-up + real Office v4 ~40 px silhouette check (Light & Dark)
  */
@@ -10,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-import { Moon, Sun, X } from "lucide-react";
+import { Grid, Moon, Pause, Play, Sparkles, Sun, X } from "lucide-react";
 import {
   areDogArchetypesLoaded,
   createDogV2,
@@ -19,6 +20,13 @@ import {
   type BuiltDogV2,
 } from "../lib/office/actor/dogModel";
 import { listStudioDogVariants } from "../lib/office/actor/dogVariants";
+import {
+  DOG_CLIP_LABELS_TR,
+  DOG_CLIP_NAMES,
+  DOG_WALK_SPEED,
+  type DogClipName,
+} from "../lib/office/actor/dogClips";
+import { DogAnimationBrain, TRANSITION_TEST_STEPS } from "../lib/office/actor/dogBrain";
 
 type StudioMode = "single" | "lineup" | "officeScale";
 type StudioAngle = "threeQuarter" | "front" | "side" | "face" | "back";
@@ -33,17 +41,18 @@ type CameraPreset = {
 const ANGLE_PRESETS: Record<StudioAngle, { label: string; cam: CameraPreset }> = {
   threeQuarter: { label: "3/4 Açı", cam: { pos: [1.14, 0.72, 1.28], target: [0, 0.39, 0.04], fov: 32 } },
   front: { label: "Ön", cam: { pos: [0, 0.54, 1.62], target: [0, 0.4, 0.05], fov: 30 } },
-  side: { label: "Yan", cam: { pos: [1.62, 0.48, 0.0], target: [0, 0.39, 0.0], fov: 30 } },
-  face: { label: "Yakın Yüz", cam: { pos: [0.19, 0.63, 0.94], target: [0, 0.57, 0.34], fov: 26 } },
+  side: { label: "Yan", cam: { pos: [1.85, 0.48, 0.0], target: [0, 0.36, 0.0], fov: 31 } },
+  face: { label: "Yakın Yüz", cam: { pos: [0.18, 0.62, 0.9], target: [0, 0.57, 0.34], fov: 26 } },
   back: { label: "Arka", cam: { pos: [-0.46, 0.68, -1.55], target: [0, 0.4, -0.04], fov: 31 } },
 };
 
-// Elevated 3-row grid camera: every single one of the 13 dogs and labels has clean space (zero overlap!)
 const LINEUP_CAM: CameraPreset = {
   pos: [0, 5.15, 8.2],
   target: [0, 0.2, 0.08],
   fov: 32,
 };
+
+const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2] as const;
 
 export type DogStudioHandle = {
   isReady: () => boolean;
@@ -52,6 +61,28 @@ export type DogStudioHandle = {
   setTheme: (t: StudioTheme) => void;
   setVariant: (id: string) => void;
   setShowSkeleton: (v: boolean) => void;
+  setShowGrid: (v: boolean) => void;
+  setClip: (clip: DogClipName, fadeSec?: number) => void;
+  setSpeed: (s: number) => void;
+  setPaused: (p: boolean) => void;
+  setReducedMotion: (rm: boolean) => void;
+  startTransitionTest: () => void;
+  stopTransitionTest: () => void;
+  resetWalkPosition: (z?: number) => void;
+  /** Deterministically advances animation by `dtSec` seconds (in small 1/60 steps) & renders one frame. */
+  step: (dtSec: number) => {
+    clip: DogClipName;
+    rootZ: number;
+    paws: Record<"FL" | "FR" | "BL" | "BR", [number, number, number]>;
+    seq: { running: boolean; step: number; total: number; clip: DogClipName };
+  };
+  /** Benchmarks real CPU update cost (ms) for 1 dog and for 21 dogs animating simultaneously. */
+  benchmark21Dogs: (frames?: number) => {
+    perDogMs: number;
+    dogs21Ms: number;
+    frames: number;
+    hasNaN: boolean;
+  };
   getStats: () => {
     triangles: number;
     drawCalls: number;
@@ -59,6 +90,7 @@ export type DogStudioHandle = {
     dogDrawCalls: number;
     bones: number;
     variants: number;
+    animMs: number;
   };
 };
 
@@ -71,16 +103,37 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
   const [theme, setTheme] = useState<StudioTheme>("light");
   const [variantId, setVariantId] = useState<string>(variants[0]?.id ?? "manager");
   const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+
+  // Stage 2 animation state
+  const [clip, setClipState] = useState<DogClipName>("idle");
+  const [speed, setSpeed] = useState<number>(1);
+  const [paused, setPaused] = useState<boolean>(false);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const [seqInfo, setSeqInfo] = useState<{ running: boolean; step: number; total: number; clip: DogClipName }>({
+    running: false,
+    step: 0,
+    total: TRANSITION_TEST_STEPS.length,
+    clip: "idle",
+  });
+
   const [hud, setHud] = useState({
     triangles: 0,
     drawCalls: 0,
     dogTriangles: 0,
     dogDrawCalls: 4,
     bones: DOG_BONE_NAMES.length,
+    animMs: 0,
   });
 
   const modeRef = useRef<StudioMode>(mode);
   modeRef.current = mode;
+  const pausedRef = useRef<boolean>(paused);
+  pausedRef.current = paused;
+  const speedRef = useRef<number>(speed);
+  speedRef.current = speed;
+  const reducedRef = useRef<boolean>(reducedMotion);
+  reducedRef.current = reducedMotion;
 
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
@@ -97,8 +150,13 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     rim: THREE.DirectionalLight;
     plinthMat: THREE.MeshStandardMaterial;
     dogs: BuiltDogV2[];
+    brains: DogAnimationBrain[];
     extras: { dispose: () => void }[];
+    shadowMesh: THREE.Mesh | null;
+    walkZ: number;
+    lastAnimMs: number;
     renderNow: () => void;
+    advanceAnimation: (dt: number) => void;
   } | null>(null);
 
   // Preload SDF-generated dog-v2.glb once
@@ -126,9 +184,53 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // Expose automation handle for Stage 1b verification shots
+  const applyClip = (nextClip: DogClipName, fadeSec = 0.28) => {
+    const s = sceneRef.current;
+    setClipState(nextClip);
+    setSeqInfo((prev) => ({ ...prev, running: false, clip: nextClip }));
+    if (nextClip === "walk") setShowGrid(true);
+    if (!s) return;
+    s.walkZ = nextClip === "walk" ? -0.45 : 0;
+    for (const b of s.brains) {
+      b.stopTransitionTest();
+      b.playClip(nextClip, fadeSec);
+      if (modeRef.current === "single" || modeRef.current === "officeScale") {
+        b.dog.root.position.z = s.walkZ;
+        if (s.shadowMesh) s.shadowMesh.position.z = s.walkZ + 0.01;
+      }
+    }
+    s.renderNow();
+  };
+
+  const handleToggleTransitionTest = () => {
+    const s = sceneRef.current;
+    if (!s || s.brains.length === 0) return;
+    const primary = s.brains[0];
+    if (primary.isTransitionTestRunning()) {
+      primary.stopTransitionTest();
+      setSeqInfo((p) => ({ ...p, running: false }));
+      return;
+    }
+    setPaused(false);
+    setShowGrid(true);
+    s.walkZ = 0;
+    primary.dog.root.position.z = 0;
+    primary.startTransitionTest((c, step, total) => {
+      setClipState(c);
+      setSeqInfo({ running: step < total, step: Math.min(step + 1, total), total, clip: c });
+      if (c !== "walk") {
+        s.walkZ = 0;
+        primary.dog.root.position.z = 0;
+      }
+    });
+    setSeqInfo({ running: true, step: 1, total: TRANSITION_TEST_STEPS.length, clip: TRANSITION_TEST_STEPS[0].clip });
+  };
+
+  // Expose automation handle for Stage 2 verification recordings, foot-slide checks, & 21-dog benchmark
   useEffect(() => {
     const w = window as unknown as { __dogStudio?: DogStudioHandle };
+    const tmpV = new THREE.Vector3();
+
     w.__dogStudio = {
       isReady: () => ready && !!sceneRef.current && sceneRef.current.dogs.length > 0,
       setMode,
@@ -136,6 +238,138 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       setTheme,
       setVariant: setVariantId,
       setShowSkeleton,
+      setShowGrid,
+      setClip: applyClip,
+      setSpeed: (sp) => {
+        setSpeed(sp);
+        speedRef.current = sp;
+        const s = sceneRef.current;
+        if (s) for (const b of s.brains) b.setTimeScale(sp);
+      },
+      setPaused: (p) => {
+        setPaused(p);
+        pausedRef.current = p;
+      },
+      setReducedMotion: (rm) => {
+        setReducedMotion(rm);
+        reducedRef.current = rm;
+        const s = sceneRef.current;
+        if (s) for (const b of s.brains) b.setReducedMotion(rm);
+      },
+      startTransitionTest: () => {
+        const s = sceneRef.current;
+        if (!s || s.brains.length === 0) return;
+        const primary = s.brains[0];
+        setShowGrid(true);
+        s.walkZ = 0;
+        primary.dog.root.position.z = 0;
+        primary.startTransitionTest((c, step, total) => {
+          setClipState(c);
+          setSeqInfo({ running: step < total, step: Math.min(step + 1, total), total, clip: c });
+          if (c !== "walk") {
+            s.walkZ = 0;
+            primary.dog.root.position.z = 0;
+          }
+        });
+        setSeqInfo({ running: true, step: 1, total: TRANSITION_TEST_STEPS.length, clip: TRANSITION_TEST_STEPS[0].clip });
+      },
+      stopTransitionTest: () => {
+        const s = sceneRef.current;
+        if (s) for (const b of s.brains) b.stopTransitionTest();
+        setSeqInfo((p) => ({ ...p, running: false }));
+      },
+      resetWalkPosition: (z = -0.45) => {
+        const s = sceneRef.current;
+        if (!s) return;
+        s.walkZ = z;
+        if (s.dogs[0]) s.dogs[0].root.position.z = z;
+        if (s.shadowMesh) s.shadowMesh.position.z = z + 0.01;
+        s.renderNow();
+      },
+      step: (dtSec: number) => {
+        const s = sceneRef.current!;
+        const subSteps = Math.max(1, Math.ceil(Math.abs(dtSec) / (1 / 60)));
+        const subDt = dtSec / subSteps;
+        for (let i = 0; i < subSteps; i++) {
+          s.advanceAnimation(subDt);
+        }
+        s.renderNow();
+        const dog = s.dogs[0];
+        const brain = s.brains[0];
+        dog.root.updateMatrixWorld(true);
+        const readPaw = (b: THREE.Bone): [number, number, number] => {
+          b.getWorldPosition(tmpV);
+          return [+tmpV.x.toFixed(4), +tmpV.y.toFixed(4), +tmpV.z.toFixed(4)];
+        };
+        return {
+          clip: brain.getCurrentClip(),
+          rootZ: +dog.root.position.z.toFixed(4),
+          paws: {
+            FL: readPaw(dog.bones.pawFL),
+            FR: readPaw(dog.bones.pawFR),
+            BL: readPaw(dog.bones.pawBL),
+            BR: readPaw(dog.bones.pawBR),
+          },
+          seq: brain.getTransitionTestStatus(),
+        };
+      },
+      benchmark21Dogs: (frames = 120) => {
+        // Real 21-dog simultaneous AnimationMixer + look-at benchmark (5 working, 3 walking, 2 done, 1 blocked, 10 idle/sleep)
+        const testDogs: BuiltDogV2[] = [];
+        const testBrains: DogAnimationBrain[] = [];
+        const clips: DogClipName[] = [
+          "work", "work", "work", "work", "work",
+          "walk", "walk", "walk",
+          "done", "done",
+          "blocked",
+          "sleep", "sleep", "sleep", "sleep", "sleep", "sleep", "sleep",
+          "idle", "idle", "hover",
+        ];
+        const target = new THREE.Vector3(2, 1.5, 4);
+        for (let i = 0; i < 21; i++) {
+          const v = variants[i % variants.length];
+          const d = createDogV2(v.spec);
+          const br = new DogAnimationBrain(d, { seed: i + 1 });
+          br.setLookTarget(target);
+          br.playClip(clips[i], 0);
+          testDogs.push(d);
+          testBrains.push(br);
+        }
+        // Warmup 5 frames
+        for (let f = 0; f < 5; f++) {
+          for (const br of testBrains) br.update(1 / 30);
+        }
+        const t0 = performance.now();
+        for (let f = 0; f < frames; f++) {
+          for (let i = 0; i < testBrains.length; i++) {
+            testBrains[i].update(1 / 30);
+            testDogs[i].root.updateMatrixWorld(true);
+          }
+        }
+        const totalMs = performance.now() - t0;
+        let hasNaN = false;
+        for (const d of testDogs) {
+          for (const b of d.skeleton.bones) {
+            if (
+              !Number.isFinite(b.position.x) ||
+              !Number.isFinite(b.position.y) ||
+              !Number.isFinite(b.position.z) ||
+              !Number.isFinite(b.quaternion.x) ||
+              !Number.isFinite(b.quaternion.y) ||
+              !Number.isFinite(b.quaternion.z) ||
+              !Number.isFinite(b.quaternion.w)
+            ) {
+              hasNaN = true;
+            }
+          }
+        }
+        for (const br of testBrains) br.dispose();
+        for (const d of testDogs) d.dispose();
+
+        const dogs21Ms = +(totalMs / frames).toFixed(3);
+        const perDogMs = +(dogs21Ms / 21).toFixed(4);
+        return { perDogMs, dogs21Ms, frames, hasNaN };
+      },
       getStats: () => {
         const s = sceneRef.current;
         const dogTriangles = s?.dogs[0]?.triangles ?? 0;
@@ -143,23 +377,24 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
           triangles: s ? s.renderer.info.render.triangles : 0,
           drawCalls: s ? s.renderer.info.render.calls : 0,
           dogTriangles,
-          dogDrawCalls: 4, // body SkinnedMesh + glossy eyes + wet nose + collar/tag
+          dogDrawCalls: 4,
           bones: DOG_BONE_NAMES.length,
           variants: variants.length,
+          animMs: s ? +s.lastAnimMs.toFixed(3) : 0,
         };
       },
     };
     return () => {
       delete w.__dogStudio;
     };
-  }, [ready, variants.length]);
+  }, [ready, variants]);
 
-  // Setup WebGL studio once
+  // Setup WebGL studio once + smooth 30-60 fps animation loop when playing
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -174,7 +409,6 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.05, 60);
-    // Dedicated secondary camera calibrated to real Office v4 overview distance (~40 px dog height!)
     const officeCam = new THREE.PerspectiveCamera(32, 1, 0.1, 80);
     officeCam.position.set(11.8, 12.6, 13.8);
     officeCam.lookAt(0, 0.36, 0);
@@ -205,6 +439,8 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     scene.add(world);
 
     let rendering = false;
+    let hudTick = 0;
+
     const renderNow = () => {
       if (rendering) return;
       rendering = true;
@@ -212,20 +448,16 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       const h = Math.max(1, host.clientHeight);
 
       if (modeRef.current === "officeScale") {
-        // Side-by-side split viewport: Left 58% = Hero Close-up 3/4, Right 42% = Real Office v4 (~40 px) view!
         const leftW = Math.floor(w * 0.58);
         const rightW = w - leftW;
-
         renderer.setScissorTest(true);
 
-        // Left pane: Hero 3/4 close-up
         renderer.setViewport(0, 0, leftW, h);
         renderer.setScissor(0, 0, leftW, h);
         camera.aspect = leftW / h;
         camera.updateProjectionMatrix();
         renderer.render(scene, camera);
 
-        // Right pane: Real Office v4 isometric distance (dog renders at ~40-44 px tall!)
         renderer.setViewport(leftW, 0, rightW, h);
         renderer.setScissor(leftW, 0, rightW, h);
         officeCam.aspect = rightW / h;
@@ -244,14 +476,40 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       }
 
       const s = sceneRef.current;
-      setHud({
-        triangles: renderer.info.render.triangles,
-        drawCalls: renderer.info.render.calls,
-        dogTriangles: s?.dogs[0]?.triangles ?? 0,
-        dogDrawCalls: 4,
-        bones: DOG_BONE_NAMES.length,
-      });
+      hudTick++;
+      if (hudTick % 12 === 1) {
+        setHud({
+          triangles: renderer.info.render.triangles,
+          drawCalls: renderer.info.render.calls,
+          dogTriangles: s?.dogs[0]?.triangles ?? 0,
+          dogDrawCalls: 4,
+          bones: DOG_BONE_NAMES.length,
+          animMs: s ? +s.lastAnimMs.toFixed(3) : 0,
+        });
+      }
       rendering = false;
+    };
+
+    const advanceAnimation = (dt: number) => {
+      const s = sceneRef.current;
+      if (!s || s.brains.length === 0) return;
+      const t0 = performance.now();
+      for (const b of s.brains) {
+        // Point look-at target at camera for `hover`/`click`/`idle`
+        b.setLookTarget(b.getCurrentClip() === "hover" || b.getCurrentClip() === "click" ? s.camera.position : null);
+        b.update(dt);
+      }
+      // During `walk` in single turntable mode, move dog physically along stationary calibrated grid at exact stride speed!
+      if ((modeRef.current === "single" || modeRef.current === "officeScale") && s.brains[0]) {
+        const primary = s.brains[0];
+        if (primary.getCurrentClip() === "walk" && !reducedRef.current) {
+          s.walkZ += DOG_WALK_SPEED * speedRef.current * dt;
+          if (s.walkZ > 0.62) s.walkZ = -0.62;
+          primary.dog.root.position.z = s.walkZ;
+          if (s.shadowMesh) s.shadowMesh.position.z = s.walkZ + 0.01;
+        }
+      }
+      s.lastAnimMs = performance.now() - t0;
     };
 
     const resize = () => {
@@ -281,17 +539,38 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       rim,
       plinthMat,
       dogs: [],
+      brains: [],
       extras: [],
+      shadowMesh: null,
+      walkZ: 0,
+      lastAnimMs: 0,
       renderNow,
+      advanceAnimation,
     };
     resize();
 
+    let raf = 0;
+    let lastTs = performance.now();
+    const loop = (ts: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      if (pausedRef.current || document.hidden) return;
+      const s = sceneRef.current;
+      if (!s || s.brains.length === 0) return;
+      advanceAnimation(dt);
+      renderNow();
+    };
+    raf = requestAnimationFrame(loop);
+
     return () => {
+      cancelAnimationFrame(raf);
       ro.disconnect();
       controls.removeEventListener("change", renderNow);
       controls.dispose();
       const s = sceneRef.current;
       if (s) {
+        for (const b of s.brains) b.dispose();
         for (const d of s.dogs) d.dispose();
         for (const ex of s.extras) ex.dispose();
       }
@@ -303,6 +582,17 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       sceneRef.current = null;
     };
   }, []);
+
+  // Sync speed & reduced-motion changes to live brains
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s) return;
+    for (const b of s.brains) {
+      b.setTimeScale(speed);
+      b.setReducedMotion(reducedMotion);
+    }
+    s.renderNow();
+  }, [speed, reducedMotion]);
 
   // Update lighting for Light / Dark studio
   useEffect(() => {
@@ -336,15 +626,19 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     s.renderNow();
   }, [theme]);
 
-  // Rebuild dogs & plinth whenever ready, mode, variant, or skeleton debug changes
+  // Rebuild dogs, animation brains, plinth & calibrated ground grid whenever ready/mode/variant/skeleton/grid changes
   useEffect(() => {
     const s = sceneRef.current;
     if (!s || !ready) return;
 
+    for (const b of s.brains) b.dispose();
     for (const d of s.dogs) d.dispose();
     for (const ex of s.extras) ex.dispose();
+    s.brains = [];
     s.dogs = [];
     s.extras = [];
+    s.shadowMesh = null;
+    s.walkZ = 0;
     s.world.clear();
 
     const makeShadow = (radius: number) => {
@@ -373,7 +667,6 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     };
 
     if (mode === "single" || mode === "officeScale") {
-      // Round turntable plinth (or room-sized floor tile in officeScale for authentic silhouette context!)
       if (mode === "officeScale") {
         const floorGeo = new THREE.BoxGeometry(3.4, 0.12, 3.4);
         const rugGeo = new THREE.CylinderGeometry(0.92, 0.92, 0.014, 36);
@@ -389,6 +682,22 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
             floorGeo.dispose();
             rugGeo.dispose();
             rugMat.dispose();
+          },
+        });
+      } else if (showGrid) {
+        // Calibrated metric runway floor + grid (16 divisions over 2.88 m -> exact 0.18 m half-stride squares!)
+        const floorGeo = new THREE.BoxGeometry(3.0, 0.08, 3.0);
+        const floor = new THREE.Mesh(floorGeo, s.plinthMat);
+        floor.position.y = -0.04;
+        floor.receiveShadow = true;
+        const grid = new THREE.GridHelper(2.88, 16, 0xc86b3a, 0xa89b8a);
+        grid.position.y = 0.002;
+        s.world.add(floor, grid);
+        s.extras.push({
+          dispose: () => {
+            floorGeo.dispose();
+            grid.geometry.dispose();
+            (grid.material as THREE.Material).dispose();
           },
         });
       } else {
@@ -416,9 +725,16 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       s.world.add(dog.root);
       s.dogs.push(dog);
 
+      const brain = new DogAnimationBrain(dog, { seed: 11, reducedMotion: reducedRef.current });
+      brain.setTimeScale(speedRef.current);
+      brain.playClip(clip, 0);
+      brain.update(0.001);
+      s.brains.push(brain);
+
       const blob = makeShadow(0.4);
-      blob.position.set(0, mode === "officeScale" ? 0.016 : 0.002, 0.01);
+      blob.position.set(0, mode === "officeScale" ? 0.016 : 0.003, 0.01);
       s.world.add(blob);
+      s.shadowMesh = blob;
 
       if (showSkeleton && mode === "single") {
         const helper = new THREE.SkeletonHelper(dog.skinnedMesh);
@@ -426,7 +742,6 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
         s.extras.push({ dispose: () => helper.dispose() });
       }
     } else {
-      // Spacious 3-row non-overlapping grid: Row 1 (5 main), Row 2 (4 main), Row 3 (4 side)
       const stageGeo = new THREE.BoxGeometry(9.8, 0.1, 5.8);
       const stage = new THREE.Mesh(stageGeo, s.plinthMat);
       stage.position.set(0, -0.05, 0.08);
@@ -440,6 +755,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
         { list: variants.slice(9, 13), z: 1.9, spacing: 1.72 },
       ];
 
+      let seedIdx = 1;
       for (const row of rows) {
         const x0 = -((row.list.length - 1) * row.spacing) / 2;
         row.list.forEach((v, i) => {
@@ -449,6 +765,11 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
           dog.root.rotation.y = 0.38;
           s.world.add(dog.root);
           s.dogs.push(dog);
+
+          const brain = new DogAnimationBrain(dog, { seed: seedIdx++, reducedMotion: reducedRef.current });
+          brain.playClip("idle", 0);
+          brain.update(seedIdx * 0.2);
+          s.brains.push(brain);
 
           const blob = makeShadow(0.36 * v.spec.scale);
           blob.position.set(x, 0.003, row.z);
@@ -466,7 +787,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     }
 
     s.renderNow();
-  }, [ready, mode, variantId, showSkeleton, variants]);
+  }, [ready, mode, variantId, showSkeleton, showGrid, variants]);
 
   // Update camera preset when mode or angle changes
   useEffect(() => {
@@ -498,10 +819,10 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       >
         <header className="dog-studio-head">
           <div className="dog-studio-title">
-            <b>Köpek Stüdyosu (v2 · Aşama 1b · SDF)</b>
+            <b>Köpek Stüdyosu (v2 · Aşama 2 · Animasyon)</b>
             <span className="dog-studio-meta">
               Köpek: {hud.dogTriangles.toLocaleString("tr")} üçgen · {hud.dogDrawCalls} draw call · {hud.bones} kemik
-              {" · "}Sahne: {hud.triangles.toLocaleString("tr")} üçgen / {hud.drawCalls} draw call
+              {" · "}Güncelleme: {hud.animMs.toFixed(2)} ms
             </span>
           </div>
           <div className="dog-studio-controls">
@@ -532,13 +853,24 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
             )}
 
             {mode === "single" && (
-              <button
-                type="button"
-                className={`dog-studio-btn${showSkeleton ? " on" : ""}`}
-                onClick={() => setShowSkeleton((v) => !v)}
-              >
-                İskelet
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`dog-studio-btn${showGrid ? " on" : ""}`}
+                  title="Ayak kayması kontrolü için zemin ızgarası (0.18 m kareler)"
+                  onClick={() => setShowGrid((v) => !v)}
+                >
+                  <Grid size={13} />
+                  <span>Izgara</span>
+                </button>
+                <button
+                  type="button"
+                  className={`dog-studio-btn${showSkeleton ? " on" : ""}`}
+                  onClick={() => setShowSkeleton((v) => !v)}
+                >
+                  İskelet
+                </button>
+              </>
             )}
 
             <button
@@ -556,6 +888,65 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </header>
+
+        {(mode === "single" || mode === "officeScale") && (
+          <div className="dog-studio-animbar">
+            <label className="dog-studio-field">
+              <span>Klip:</span>
+              <select
+                value={clip}
+                onChange={(e) => applyClip(e.target.value as DogClipName)}
+                aria-label="Animasyon klibi seç"
+              >
+                {DOG_CLIP_NAMES.map((name) => (
+                  <option key={name} value={name}>
+                    {DOG_CLIP_LABELS_TR[name]} ({name})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              className={`dog-studio-btn${seqInfo.running ? " on" : ""}`}
+              onClick={handleToggleTransitionTest}
+            >
+              <Sparkles size={13} />
+              <span>
+                {seqInfo.running
+                  ? `Geçiş testi (${seqInfo.step}/${seqInfo.total} · ${DOG_CLIP_LABELS_TR[seqInfo.clip]})`
+                  : "Geçiş testi"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="dog-studio-btn"
+              onClick={() => setPaused((p) => !p)}
+              title={paused ? "Oynat" : "Duraklat"}
+            >
+              {paused ? <Play size={13} /> : <Pause size={13} />}
+              <span>{paused ? "Oynat" : "Duraklat"}</span>
+            </button>
+
+            <div className="dog-studio-seg" aria-label="Oynatma hızı">
+              {SPEED_OPTIONS.map((sp) => (
+                <button key={sp} type="button" className={speed === sp ? "on" : ""} onClick={() => setSpeed(sp)}>
+                  {sp}x
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className={`dog-studio-btn${reducedMotion ? " on" : ""}`}
+              onClick={() => setReducedMotion((v) => !v)}
+              title="prefers-reduced-motion kipi"
+            >
+              Azaltılmış hareket
+            </button>
+          </div>
+        )}
 
         <div className="dog-studio-stage" ref={hostRef}>
           {!ready && !loadErr && <div className="dog-studio-loading">Köpek modelleri yükleniyor…</div>}

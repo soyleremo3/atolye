@@ -70,10 +70,10 @@ const BONE_DEFS: readonly BoneDef[] = [
   { name: "jaw", parent: "head", worldPos: [0, 0.518, 0.325] },
   { name: "earL", parent: "head", worldPos: [0.082, 0.648, 0.262] },
   { name: "earR", parent: "head", worldPos: [-0.082, 0.648, 0.262] },
-  { name: "eyelidL", parent: "head", worldPos: [0.052, 0.594, 0.354] },
-  { name: "eyelidR", parent: "head", worldPos: [-0.052, 0.594, 0.354] },
-  { name: "browL", parent: "head", worldPos: [0.05, 0.632, 0.352] },
-  { name: "browR", parent: "head", worldPos: [-0.05, 0.632, 0.352] },
+  { name: "eyelidL", parent: "head", worldPos: [0.05, 0.594, 0.347] },
+  { name: "eyelidR", parent: "head", worldPos: [-0.05, 0.594, 0.347] },
+  { name: "browL", parent: "head", worldPos: [0.048, 0.634, 0.348] },
+  { name: "browR", parent: "head", worldPos: [-0.048, 0.634, 0.348] },
   { name: "upperLegFL", parent: "spine2", worldPos: [0.092, 0.395, 0.145] },
   { name: "lowerLegFL", parent: "upperLegFL", worldPos: [0.098, 0.242, 0.104] },
   { name: "pawFL", parent: "lowerLegFL", worldPos: [0.092, 0.052, 0.136] },
@@ -177,18 +177,18 @@ function acquireEyeTexture(irisHex: number): THREE.CanvasTexture {
   g.fillStyle = scGrad;
   g.fillRect(0, 0, 256, 256);
 
-  // Thin dark limbal ring framing the iris (~70% of visible front hemisphere)
-  const irisR = 88;
+  // Thin dark limbal ring framing the large colored iris (almost no eye white visible!)
+  const irisR = 98;
   g.beginPath();
   g.arc(128, 128, irisR + 5, 0, Math.PI * 2);
   g.fillStyle = `#${irisRim.getHexString()}`;
   g.fill();
 
-  // Rich luminous colored iris (fills ~70% of visible eye!)
-  const iGrad = g.createRadialGradient(126, 146, 12, 128, 128, irisR);
+  // Rich luminous colored iris (fills nearly the entire visible eye aperture!)
+  const iGrad = g.createRadialGradient(126, 148, 10, 128, 128, irisR);
   iGrad.addColorStop(0, `#${irisBright.getHexString()}`);
-  iGrad.addColorStop(0.55, `#${irisRich.getHexString()}`);
-  iGrad.addColorStop(0.88, `#${iris.clone().multiplyScalar(0.58).getHexString()}`);
+  iGrad.addColorStop(0.58, `#${irisRich.getHexString()}`);
+  iGrad.addColorStop(0.88, `#${iris.clone().multiplyScalar(0.55).getHexString()}`);
   iGrad.addColorStop(1, `#${irisRim.getHexString()}`);
   g.beginPath();
   g.arc(128, 128, irisR, 0, Math.PI * 2);
@@ -201,10 +201,10 @@ function acquireEyeTexture(irisHex: number): THREE.CanvasTexture {
   for (let i = 0; i < 48; i++) {
     const ang = (i / 48) * Math.PI * 2;
     g.rotate(ang);
-    g.strokeStyle = i % 2 === 0 ? "rgba(255, 238, 200, 0.18)" : "rgba(28, 16, 10, 0.14)";
+    g.strokeStyle = i % 2 === 0 ? "rgba(255, 240, 205, 0.2)" : "rgba(28, 16, 10, 0.14)";
     g.lineWidth = 2.0;
     g.beginPath();
-    g.moveTo(32, 0);
+    g.moveTo(24, 0);
     g.lineTo(irisR - 4, 0);
     g.stroke();
     g.rotate(-ang);
@@ -212,36 +212,36 @@ function acquireEyeTexture(irisHex: number): THREE.CanvasTexture {
   g.restore();
 
   // Warm lower-iris bounce glow (expressive animated-film sparkle)
-  const glowGrad = g.createRadialGradient(128, 174, 6, 128, 168, 56);
-  glowGrad.addColorStop(0, "rgba(255, 240, 202, 0.65)");
-  glowGrad.addColorStop(0.6, "rgba(255, 224, 166, 0.28)");
+  const glowGrad = g.createRadialGradient(128, 168, 6, 128, 166, 58);
+  glowGrad.addColorStop(0, "rgba(255, 244, 212, 0.68)");
+  glowGrad.addColorStop(0.6, "rgba(255, 228, 174, 0.3)");
   glowGrad.addColorStop(1, "rgba(255, 215, 150, 0)");
   g.beginPath();
   g.arc(128, 128, irisR - 2, 0, Math.PI * 2);
   g.fillStyle = glowGrad;
   g.fill();
 
-  // Crisp velvety dark pupil (~40% of iris diameter: r = 35 vs irisR = 88 -> 39.8%!)
+  // Crisp velvety dark pupil (~40% of visible projected iris diameter: r = 24!)
   g.beginPath();
-  g.arc(128, 126, 35, 0, Math.PI * 2);
+  g.arc(128, 127, 24, 0, Math.PI * 2);
   g.fillStyle = "#110d0b";
   g.fill();
 
-  // Soft upper-lid contact shadow across top rim of eye (gentle so full colored iris glows!)
-  const topSh = g.createLinearGradient(0, 34, 0, 88);
-  topSh.addColorStop(0, "rgba(26, 18, 14, 0.24)");
+  // Soft upper-lid contact shadow across top rim of eye
+  const topSh = g.createLinearGradient(0, 34, 0, 82);
+  topSh.addColorStop(0, "rgba(26, 18, 14, 0.2)");
   topSh.addColorStop(1, "rgba(26, 18, 14, 0)");
   g.fillStyle = topSh;
-  g.fillRect(0, 0, 256, 92);
+  g.fillRect(0, 0, 256, 86);
 
   // Two crisp bright catchlights (primary upper-left oval + tiny lower-right jewel sparkle)
   g.beginPath();
-  g.ellipse(104, 96, 17, 13, -0.4, 0, Math.PI * 2);
+  g.ellipse(110, 104, 13.5, 10.5, -0.4, 0, Math.PI * 2);
   g.fillStyle = "rgba(255, 255, 255, 0.97)";
   g.fill();
 
   g.beginPath();
-  g.arc(154, 154, 7.2, 0, Math.PI * 2);
+  g.arc(148, 148, 5.8, 0, Math.PI * 2);
   g.fillStyle = "rgba(255, 253, 248, 0.9)";
   g.fill();
 
@@ -388,22 +388,22 @@ function paintDogCoat(geo: THREE.BufferGeometry, spec: DogVariantSpec): void {
         c.lerp(belly, Math.max(muzzleLight * 0.5, cheekLight * 0.34, chinLight * 0.65));
       }
 
-      // PAINTED brow markings right into the coat colors (NO floating sticker blobs!)
+      // Relaxed, slightly raised friendly brow pips painted smoothly into coat (NEVER frowning!)
       const browL = Math.exp(
-        -(((lx - 0.046) ** 2) / 0.00038 + ((ly - 0.068) ** 2) / 0.00018 + ((lz - 0.086) ** 2) / 0.00045),
+        -(((lx - 0.048) ** 2) / 0.00036 + ((ly - 0.072) ** 2) / 0.00016 + ((lz - 0.082) ** 2) / 0.00042),
       );
       const browR = Math.exp(
-        -(((lx + 0.046) ** 2) / 0.00038 + ((ly - 0.068) ** 2) / 0.00018 + ((lz - 0.086) ** 2) / 0.00045),
+        -(((lx + 0.048) ** 2) / 0.00036 + ((ly - 0.072) ** 2) / 0.00016 + ((lz - 0.082) ** 2) / 0.00042),
       );
-      const browMask = smoothstep(0.28, 0.68, Math.max(browL, browR));
-      const browTint = spec.pattern === "spots" ? coat.clone().lerp(sec, 0.2) : belly;
-      c.lerp(browTint, browMask * (spec.pattern === "solid" ? 0.55 : 0.78));
+      const browMask = smoothstep(0.32, 0.72, Math.max(browL, browR));
+      const browTint = spec.pattern === "spots" ? coat.clone().lerp(sec, 0.16) : belly;
+      c.lerp(browTint, browMask * (spec.pattern === "solid" ? 0.45 : 0.72));
 
-      // Subtle soft orbital-rim lining around eye sockets for expressive almond framing
-      const eyeRimL = Math.hypot(lx - 0.052, ly - 0.026, lz - 0.088);
-      const eyeRimR = Math.hypot(lx + 0.052, ly - 0.026, lz - 0.088);
-      const eyeRim = 1 - smoothstep(0.028, 0.039, Math.min(eyeRimL, eyeRimR));
-      c.lerp(noseCol, eyeRim * 0.38);
+      // Gentle soft orbital lining around the deeper eye socket (softer so neutral face stays sweet!)
+      const eyeRimL = Math.hypot(lx - 0.05, ly - 0.026, lz - 0.081);
+      const eyeRimR = Math.hypot(lx + 0.05, ly - 0.026, lz - 0.081);
+      const eyeRim = 1 - smoothstep(0.024, 0.034, Math.min(eyeRimL, eyeRimR));
+      c.lerp(noseCol, eyeRim * 0.24);
 
       // Gentle rosy cheek warmth
       const blush = Math.max(
@@ -457,6 +457,56 @@ function paintDogCoat(geo: THREE.BufferGeometry, spec: DogVariantSpec): void {
 // Glossy Almond-Round Eyes + Wet Sculpted Nose + Snug Collar & Provider Tag
 // ============================================================================
 
+/**
+ * Builds soft curved upper eyelids covering the top ~15% of each eye at rest (friendly, sweet gaze)
+ * and rotating smoothly over the eyeball when eyelidL/R bones animate during blinks & sleep.
+ * Merged directly into `bodyGeo` (0 extra draw calls, same velvety fur sheen!).
+ */
+function buildSkinnedEyelidsGeo(spec: DogVariantSpec): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const coat = new THREE.Color(spec.coatHex);
+  const sec = new THREE.Color(spec.secondaryHex);
+
+  for (const side of [1, -1] as const) {
+    const boneIdx = side > 0 ? 9 : 10; // eyelidL / eyelidR
+    // Curved thin dome hugging the eyeball (r = 0.0274 vs eyeball 0.0258), tilted back so only top ~15% shows at rest!
+    const g = new THREE.SphereGeometry(0.0274, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.4);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(side * 0.05, 0.594, 0.347),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.56, side * 0.14, side * -0.04)),
+      new THREE.Vector3(1.04, 1.0, 0.96),
+    );
+    g.applyMatrix4(m);
+    g.computeVertexNormals();
+
+    // Ensure matching attribute set with bodyGeo (position, normal, uv, color, skinIndex, skinWeight)
+    const count = g.attributes.position.count;
+    const lidColor =
+      spec.pattern === "spots" && side < 0 ? sec.clone() : coat.clone().lerp(sec, 0.12);
+    const cols = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+    const si = new Uint8Array(count * 4);
+    const sw = new Float32Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = lidColor.r;
+      cols[i * 3 + 1] = lidColor.g;
+      cols[i * 3 + 2] = lidColor.b;
+      uvs[i * 2] = 0.1;
+      uvs[i * 2 + 1] = 0.95;
+      si[i * 4] = boneIdx;
+      sw[i * 4] = 1;
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    g.setAttribute("skinIndex", new THREE.BufferAttribute(si, 4));
+    g.setAttribute("skinWeight", new THREE.BufferAttribute(sw, 4));
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false)!;
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
 function buildEyesMesh(spec: DogVariantSpec): {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
@@ -467,14 +517,14 @@ function buildEyesMesh(spec: DogVariantSpec): {
   const headOrigin = new THREE.Vector3(0, 0.568, 0.268);
 
   for (const side of [1, -1] as const) {
-    // Rotate sphere UV so front iris faces +Z; nestled snugly inside recessed orbital socket
-    const g = new THREE.SphereGeometry(0.0295, 14, 10);
+    // ~13% smaller & set deeper inside orbital socket so eyes NEVER bulge ("bug-eyed" fixed!)
+    const g = new THREE.SphereGeometry(0.0258, 14, 10);
     g.rotateY(-Math.PI / 2);
-    const localPos = new THREE.Vector3(side * 0.052, 0.594, 0.354).sub(headOrigin);
+    const localPos = new THREE.Vector3(side * 0.05, 0.594, 0.347).sub(headOrigin);
     const m = new THREE.Matrix4().compose(
       localPos,
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(0.03, side * 0.14, side * -0.05)),
-      new THREE.Vector3(1.04, 1.0, 0.92),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0.03, side * 0.14, side * -0.04)),
+      new THREE.Vector3(1.03, 1.0, 0.92),
     );
     g.applyMatrix4(m);
     parts.push(g);
@@ -670,6 +720,54 @@ export type BuiltDogV2 = {
 };
 
 /**
+ * Builds a lightweight headless 29-bone Dog v2 skeleton rig (no DOM / Canvas / GLB required)
+ * for Node unit testing of AnimationMixer crossfades, flip-flop safety, and walk foot-sliding.
+ */
+export function createHeadlessDogRig(spec: DogVariantSpec): BuiltDogV2 {
+  const root = new THREE.Group();
+  root.name = `dog-v2-headless-${spec.variantId}`;
+  const boneList: THREE.Bone[] = [];
+  const bones = {} as Record<DogBoneName, THREE.Bone>;
+  const worldMap = new Map<DogBoneName, [number, number, number]>();
+  for (const def of BONE_DEFS) {
+    const bone = new THREE.Bone();
+    bone.name = def.name;
+    worldMap.set(def.name, def.worldPos);
+    if (def.parent) {
+      const pPos = worldMap.get(def.parent)!;
+      bone.position.set(def.worldPos[0] - pPos[0], def.worldPos[1] - pPos[1], def.worldPos[2] - pPos[2]);
+      bones[def.parent].add(bone);
+    } else {
+      bone.position.set(...def.worldPos);
+    }
+    boneList.push(bone);
+    bones[def.name] = bone;
+  }
+  const skeleton = new THREE.Skeleton(boneList);
+  const geo = new THREE.BufferGeometry();
+  const mat = new THREE.MeshBasicMaterial();
+  const skinnedMesh = new THREE.SkinnedMesh(geo, mat);
+  skinnedMesh.add(bones.root);
+  skinnedMesh.bind(skeleton);
+  root.add(skinnedMesh);
+  root.scale.setScalar(spec.scale);
+  root.updateMatrixWorld(true);
+  return {
+    root,
+    skinnedMesh,
+    skeleton,
+    bones,
+    spec,
+    triangles: 0,
+    dispose: () => {
+      geo.dispose();
+      mat.dispose();
+      root.clear();
+    },
+  };
+}
+
+/**
  * Builds a complete, articulated stylized-realistic Dog v2 SkinnedMesh from the cached SDF archetypes.
  * Requires `await preloadDogArchetypes()` to have completed first.
  */
@@ -712,9 +810,20 @@ export function createDogV2(spec: DogVariantSpec): BuiltDogV2 {
 
   const skeleton = new THREE.Skeleton(boneList);
 
-  // 2. Clone welded indexed SDF geometry & paint organic coat colors (zero split normals!)
-  const bodyGeo = templateGeo.clone();
-  paintDogCoat(bodyGeo, spec);
+  // 2. Clone welded indexed SDF geometry, paint organic coat colors, & merge soft blinkable eyelids (0 extra draw calls!)
+  const paintedBody = templateGeo.clone();
+  paintDogCoat(paintedBody, spec);
+  const eyelidsGeo = buildSkinnedEyelidsGeo(spec);
+  // Ensure matching index & skinIndex types (Uint16 / Uint8) before indexed merge
+  const bodySkinIdx = paintedBody.attributes.skinIndex;
+  if (bodySkinIdx && !(bodySkinIdx.array instanceof Uint8Array)) {
+    const u8 = new Uint8Array(bodySkinIdx.array.length);
+    for (let i = 0; i < u8.length; i++) u8[i] = bodySkinIdx.array[i];
+    paintedBody.setAttribute("skinIndex", new THREE.BufferAttribute(u8, 4));
+  }
+  const bodyGeo = mergeGeometries([paintedBody, eyelidsGeo], false)!;
+  paintedBody.dispose();
+  eyelidsGeo.dispose();
 
   // Soft velvety fur MeshPhysicalMaterial with coat-tinted sheen!
   const sheenColor = new THREE.Color(spec.coatHex).lerp(new THREE.Color(0xfffaf2), 0.58);

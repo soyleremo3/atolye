@@ -544,3 +544,163 @@ check(
     studioCatalog.length === 13,
   `distinctMain=${mainVariantIds.size}, studioCount=${studioCatalog.length}, designVariant=${vSide1a.variantId}`,
 );
+
+// 13. Dog v2 Stage 2 AnimationMixer tests (crossfade NaN check, state mapping, flip-flop, cooldowns, walk foot-sliding)
+const brainModPath = process.argv[3];
+if (brainModPath) {
+  const {
+    createHeadlessDogRig,
+    DogAnimationBrain,
+    DOG_CLIP_NAMES,
+    DOG_WALK_CYCLE_S,
+    DOG_WALK_SPEED,
+    IdleVariationScheduler,
+    selectClipForState,
+  } = require(path.resolve(brainModPath));
+
+  // 13a. Clip chosen per semantic state (normal + reduced-motion)
+  check(
+    "dog-v2 anim: clip chosen per state is exact (normal + reduced-motion)",
+    selectClipForState("sleeping") === "sleep" &&
+      selectClipForState("waking") === "wake" &&
+      selectClipForState("walking", false) === "walk" &&
+      selectClipForState("walking", true) === "idle" &&
+      selectClipForState("sitting") === "sit" &&
+      selectClipForState("working") === "work" &&
+      selectClipForState("done") === "done" &&
+      selectClipForState("blocked") === "blocked" &&
+      selectClipForState("failed") === "failed" &&
+      selectClipForState("hover") === "hover" &&
+      selectClipForState("click") === "click" &&
+      DOG_CLIP_NAMES.length === 17,
+    `clips=${DOG_CLIP_NAMES.length}`,
+  );
+
+  // 13b. Crossfading across every clip pair never produces NaN in any bone position or quaternion
+  const rig = createHeadlessDogRig(vManager1);
+  const animBrain = new DogAnimationBrain(rig, { seed: 42 });
+  const hasAnyNaN = () =>
+    rig.skeleton.bones.some(
+      (b) =>
+        !Number.isFinite(b.position.x) ||
+        !Number.isFinite(b.position.y) ||
+        !Number.isFinite(b.position.z) ||
+        !Number.isFinite(b.quaternion.x) ||
+        !Number.isFinite(b.quaternion.y) ||
+        !Number.isFinite(b.quaternion.z) ||
+        !Number.isFinite(b.quaternion.w),
+    );
+  let crossfadeNaN = false;
+  for (const name of DOG_CLIP_NAMES) {
+    animBrain.playClip(name, 0.28);
+    for (let s = 0; s < 12; s++) {
+      animBrain.update(1 / 30);
+      if (hasAnyNaN()) crossfadeNaN = true;
+    }
+  }
+  // Also test reduced-motion crossfades
+  animBrain.setReducedMotion(true);
+  for (const name of ["sleep", "work", "done", "blocked", "failed", "idle"]) {
+    animBrain.playClip(name, 0.25);
+    for (let s = 0; s < 10; s++) {
+      animBrain.update(1 / 30);
+      if (hasAnyNaN()) crossfadeNaN = true;
+    }
+  }
+  animBrain.setReducedMotion(false);
+  check(
+    "dog-v2 anim: crossfade across all 17 clips + reduced-motion never produces NaN",
+    !crossfadeNaN,
+    `checkedClips=${DOG_CLIP_NAMES.length}, hasNaN=${crossfadeNaN}`,
+  );
+
+  // 13c. Rapid flip-flop (working -> done -> working -> blocked -> working in < 1 s) never stacks clips
+  let maxRunningDuringFlip = 0;
+  const flipSeq = ["working", "done", "working", "blocked", "done", "working"];
+  for (const st of flipSeq) {
+    animBrain.setState(st, 0.25);
+    animBrain.update(0.08);
+    maxRunningDuringFlip = Math.max(maxRunningDuringFlip, animBrain.getRunningActionCount());
+  }
+  // Settle past crossfade duration -> must collapse strictly to 1 active clip!
+  for (let i = 0; i < 15; i++) animBrain.update(1 / 30);
+  const settledCount = animBrain.getRunningActionCount();
+  check(
+    "dog-v2 anim: rapid flip-flop never stacks clips (<=2 during fade, settles to 1, no NaN)",
+    maxRunningDuringFlip <= 2 && settledCount === 1 && !hasAnyNaN() && animBrain.getCurrentClip() === "work",
+    `maxDuringFade=${maxRunningDuringFlip}, settled=${settledCount}, clip=${animBrain.getCurrentClip()}`,
+  );
+
+  // 13d. Idle variations respect per-variation cooldowns and NEVER repeat back-to-back
+  const sched = new IdleVariationScheduler(19, 14);
+  const picks = [];
+  let repeatBackToBack = false;
+  let cooldownViolated = false;
+  const seenAt = new Map();
+  for (let t = 0; t <= 120; t += 4) {
+    const pick = sched.pickNext(t);
+    if (!pick) continue;
+    if (picks.length > 0 && picks[picks.length - 1] === pick) repeatBackToBack = true;
+    if (seenAt.has(pick) && t - seenAt.get(pick) < 14) cooldownViolated = true;
+    seenAt.set(pick, t);
+    picks.push(pick);
+  }
+  check(
+    "dog-v2 anim: idle variations respect 14s cooldowns and never repeat back-to-back",
+    picks.length >= 15 && !repeatBackToBack && !cooldownViolated && seenAt.size === 5,
+    `picks=${picks.length}, unique=${seenAt.size}, backToBack=${repeatBackToBack}, cooldownViolated=${cooldownViolated}`,
+  );
+
+  // 13e. Walk gait foot-sliding check: during FL stance (u in [0.05..0.45]), planted paw world-Z drift stays minimal!
+  const walkRig = createHeadlessDogRig({ ...vManager1, scale: 1.0 });
+  const walkBrain = new DogAnimationBrain(walkRig, { seed: 3 });
+  walkBrain.playClip("walk", 0);
+  const stanceZs = [];
+  let worldZ = 0;
+  const dt = DOG_WALK_CYCLE_S / 40;
+  for (let i = 0; i <= 20; i++) {
+    walkRig.root.position.z = worldZ;
+    walkBrain.update(i === 0 ? 0.0001 : dt);
+    walkRig.root.updateMatrixWorld(true);
+    if (i >= 2 && i <= 18) {
+      // Stance interior (u = 0.05..0.45)
+      const zWorld = walkRig.bones.pawFL.matrixWorld.elements[14];
+      stanceZs.push(zWorld);
+    }
+    worldZ += DOG_WALK_SPEED * dt;
+  }
+  const minZ = Math.min(...stanceZs);
+  const maxZ = Math.max(...stanceZs);
+  const drift = maxZ - minZ;
+  walkBrain.dispose();
+  walkRig.dispose();
+  animBrain.dispose();
+  rig.dispose();
+
+  // 13f. Post-mixer look-at layer stays bounded on constant-track clips (hover) over 90 frames (no spin accumulation!)
+  const lookRig = createHeadlessDogRig(vManager1);
+  const lookBrain = new DogAnimationBrain(lookRig, { seed: 5 });
+  lookBrain.playClip("hover", 0);
+  lookBrain.setLookTarget({ x: 1.14, y: 0.72, z: 1.28 });
+  let maxHeadAngle = 0;
+  for (let i = 0; i < 90; i++) {
+    lookBrain.update(1 / 60);
+    // Quaternion angle = 2 * acos(|w|)
+    const w = Math.min(1, Math.abs(lookRig.bones.head.quaternion.w));
+    const ang = 2 * Math.acos(w);
+    if (ang > maxHeadAngle) maxHeadAngle = ang;
+  }
+  lookBrain.dispose();
+  lookRig.dispose();
+  check(
+    "dog-v2 anim: hover look-at stays bounded (< 1.1 rad) over 90 frames (no additive spin drift)",
+    Number.isFinite(maxHeadAngle) && maxHeadAngle > 0.15 && maxHeadAngle < 1.1,
+    `maxHeadAngle=${maxHeadAngle.toFixed(3)} rad`,
+  );
+
+  check(
+    "dog-v2 anim: walk stance foot-sliding drift <= 0.025 m across full stance phase",
+    Number.isFinite(drift) && drift <= 0.025,
+    `stanceSamples=${stanceZs.length}, drift=${(drift * 1000).toFixed(1)} mm`,
+  );
+}

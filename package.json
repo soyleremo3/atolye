@@ -14,7 +14,7 @@
     "start": "electron .",
     "dist": "npm run build && electron-builder --dir",
     "test:bridge": "esbuild electron/agyBridge.ts --bundle --platform=node --format=cjs --outfile=dist-test/agyBridge.cjs --log-level=warning && node scripts/test-agy-bridge.cjs dist-test/agyBridge.cjs",
-    "test:office": "esbuild src/lib/office/layout.ts --bundle --platform=node --format=cjs --outfile=dist-test/officeLayout.cjs --log-level=warning && node scripts/test-office-layout.cjs dist-test/officeLayout.cjs"
+    "test:office": "esbuild src/lib/office/layout.ts --bundle --platform=node --format=cjs --outfile=dist-test/officeLayout.cjs --log-level=warning && esbuild src/lib/office/actor/dogBrain.ts --bundle --platform=node --format=cjs --outfile=dist-test/dogBrain.cjs --log-level=warning && node scripts/test-office-layout.cjs dist-test/officeLayout.cjs dist-test/dogBrain.cjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",
