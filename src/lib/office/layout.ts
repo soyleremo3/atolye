@@ -26,6 +26,7 @@ export {
 export {
   buildOfficeFeed,
   computeTodayCounts,
+  deriveOfficeCounters,
   isNoiseCommit,
   istanbulClock,
   istanbulDayKey,

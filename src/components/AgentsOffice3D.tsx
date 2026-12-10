@@ -9,9 +9,10 @@ import { Building2, CircleAlert, Clock, FileText, GitBranch, Info, Maximize2, Mo
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
 import { DogOffice } from "../lib/dogOffice";
 import { Office } from "../lib/office/Office";
+import type { SavedCameraState } from "../lib/office/camera";
 import {
   buildOfficeFeed,
-  computeTodayCounts,
+  deriveOfficeCounters,
   istanbulClock,
   istanbulGreeting,
   roleDotColor,
@@ -37,6 +38,8 @@ type Props = {
 
 /** Gizli ofisin 3B sahnesi bu sureden sonra kapatilir (bellek geri gelir). */
 const RELEASE_AFTER_MS = 30_000;
+/** Preserves exact camera view across 30s GPU release and Ofis <-> other tab switches. */
+let persistedCameraState: SavedCameraState | null = null;
 const STATE_TR: Record<OfficeState, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitirdi", failed: "Hata", blocked: "Takıldı", planned: "Planlı" };
 const short = (s: string) => s.replace(/\s*\(.*\)\s*$/, "").split(/\s+/).slice(0, 3).join(" ");
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -249,23 +252,33 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
 
   const initialThemeRef = useRef(studioTheme);
   initialThemeRef.current = studioTheme;
+  const skipNextFilterFlyRef = useRef(false);
 
   useEffect(() => {
     if (!alive || !host.current) return;
     try {
       const Ctor = useV4 ? Office : DogOffice;
-      office.current = new Ctor(host.current, {
+      const inst = new Ctor(host.current, {
         theme: initialThemeRef.current,
         onSelect: (hit) => {
           if (hit?.kind === "approvals") cb.current.onApprovals();
           else setSelected(hit?.kind === "agent" ? hit.id : null);
         },
       });
+      if (inst instanceof Office && persistedCameraState) {
+        inst.setCameraState(persistedCameraState);
+        persistedCameraState = null;
+        skipNextFilterFlyRef.current = true;
+      }
+      office.current = inst;
       (window as unknown as { __office?: Office | DogOffice }).__office = office.current;
     } catch (e) {
       setError(`3B ofis açılamadı (${String((e as Error).message || e)}). Kart görünümünü kullan.`);
     }
     return () => {
+      if (office.current instanceof Office) {
+        persistedCameraState = office.current.getCameraState();
+      }
       office.current?.dispose();
       office.current = null;
     };
@@ -279,15 +292,21 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
   useEffect(() => office.current?.setTheme(studioTheme), [studioTheme, alive, useV4]);
   useEffect(() => office.current?.setActive(active), [active, alive, useV4]);
   useEffect(() => office.current?.select(selected), [selected, alive, useV4]);
-  // Camera insets account for BOTH the greeting card and the docked right panel (overlay at < 1200px does not squeeze the canvas)
+  // Greeting card occupies only the empty top-left sky corner above the diamond diorama (no full-height left inset)
   useEffect(() => {
-    const leftInset = showHello && !narrow ? 148 : 16;
+    const leftInset = 16;
     const rightInset = showSide && !narrow ? (compact ? 286 : 326) : 16;
     office.current?.setInsets(leftInset, rightInset);
-  }, [showHello, showSide, narrow, compact, alive, useV4]);
+  }, [showSide, narrow, compact, alive, useV4]);
   useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive, useV4]);
   useEffect(() => {
-    if (office.current instanceof Office) office.current.setFilter(filter);
+    if (office.current instanceof Office) {
+      if (skipNextFilterFlyRef.current) {
+        skipNextFilterFlyRef.current = false;
+        return;
+      }
+      office.current.setFilter(filter);
+    }
   }, [filter, alive, useV4]);
 
   // Merkez'den "Ofiste Gor" istegi geldiginde kamerayi ilgili departmana odaklar
@@ -311,15 +330,10 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
     if (narrow) setSideOpen(false);
   };
 
-  const counts = useMemo(() => {
-    const c = { working: 0, idle: 0, planned: 0, done: 0, blocked: 0 };
-    for (const a of agents) if (a.state in c) c[a.state as keyof typeof c]++;
-    return c;
-  }, [agents]);
-
-  const todayCounts = useMemo(
-    () => computeTodayCounts(snap.roles, pending.length, running?.role ?? null, snap.board.done, nowTick),
-    [snap.roles, pending.length, running?.role, snap.board.done, nowTick],
+  // Single source of truth for ALL counters (top badge, greeting card, department & side dock badges)
+  const counters = useMemo(
+    () => deriveOfficeCounters(agents, pending.length, snap.board.done, nowTick),
+    [agents, pending.length, snap.board.done, nowTick],
   );
 
   const feedItems = useMemo(
@@ -336,13 +350,14 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
 
   const deptStats = useMemo(
     () =>
-      DEPTS.map((d) => {
-        const list = agents.filter((a) => a.department === d.id);
-        return { dept: d, total: list.length, working: list.filter((a) => a.state === "working").length };
-      }).filter((x) => x.total > 0),
-    [agents],
+      DEPTS.map((d) => ({
+        dept: d,
+        total: counters.byDept[d.id].total,
+        working: counters.byDept[d.id].working,
+      })).filter((x) => x.total > 0),
+    [counters],
   );
-  const sideWorking = useMemo(() => agents.filter((a) => a.tier === "side" && a.state === "working").length, [agents]);
+  const sideWorking = counters.sideWorking;
 
   const activeAppName = baseName(snap.appPath);
   const clockText = istanbulClock(nowTick);
@@ -433,8 +448,8 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
           </div>
           <h2>{greetingText}.</h2>
           <p>
-            Bugün ana ekip <b>{todayCounts.mainDone}</b>, yan ekip <b>{todayCounts.sideDone}</b> iş bitirdi.
-            {" "}Şu an <b>{todayCounts.working}</b> ajan çalışıyor; <b>{todayCounts.pending}</b> onay seni bekliyor.
+            Bugün ana ekip <b>{counters.mainDone}</b>, yan ekip <b>{counters.sideDone}</b> iş bitirdi.
+            {" "}Şu an <b>{counters.working}</b> ajan çalışıyor; <b>{counters.pending}</b> onay seni bekliyor.
           </p>
         </section>
       )}
@@ -463,9 +478,9 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
             ))}
           </div>
         )}
-        <div className="office-pill glass" aria-live="polite" aria-label={`${counts.working} ajan çalışıyor`}>
-          <i className={`dot${counts.working > 0 ? " live" : ""}`} aria-hidden="true" />
-          <span>{counts.working} ajan çalışıyor</span>
+        <div className="office-pill glass" aria-live="polite" aria-label={`${counters.working} ajan çalışıyor`}>
+          <i className={`dot${counters.working > 0 ? " live" : ""}`} aria-hidden="true" />
+          <span>{counters.working} ajan çalışıyor</span>
         </div>
         <div className="office-clock glass" title="İstanbul saati (Europe/Istanbul)" aria-label={`Saat ${clockText}`}>
           <Clock size={12} aria-hidden="true" />

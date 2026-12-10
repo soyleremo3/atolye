@@ -28,6 +28,13 @@ Ayrıca: komut paleti (`Ctrl+P`), hızlı aç (`Ctrl+O`), tam metin arama, şabl
 
 ![Pano](docs/pano.png)
 
+## Ajan Ofisi v4 (v1.14.0)
+
+- **Ana ekip / Yan ekip düzeni:** 9 ana ajan kendi temalı odalarında (Yönetici ortada duvarsız atriyumda; `bridge` sunucu dolabı, `info` kitaplık olarak), 13 yan ekip rolü alt kademedeki Yan Ekip Salonu ve 3 sıralı dinlenme köşesinde yer alır.
+- **Canlı köpek animasyonları ve iş paketleri:** Köpekler boştayken yatağında nefes alıp göz kırpar; iş gelince gerinip masasına yürür, yazarken `"…"` balonu ve Yönetici masasından parlayan Bezier iş paketleri akar, iş bitince zıplayıp yeşil tik gösterir.
+- **Temiz canlı akış ve özet:** Sol üstte günün saatine göre ana/yan ekip tamamlanan iş ve bekleyen onay özeti; sağda `chore(sync)` gürültüsünden arındırılmış, tekrarları birleştiren Türkçe canlı akış (`sahip onayladı`, `onay istiyor`…) ve tıklayınca odaya odaklanma (`Esc` ile geri dönüş).
+- **Performans, erişilebilirlik ve geçiş anahtarı:** Hareket yokken çizim durur, 30 sn gizli kalınca GPU belleği bırakılıp dönüşte aynı kamera açısı korunur, `< 1200 px` dar pencerede sağ panel kendiliğinden gizlenir. Eski v3 ofis Ayarlar → *Ofis v4 (deneysel)* anahtarının arkasında yeniden başlatmasız geçiş için tutulur.
+
 ## Gerçek kayıtlarla güncel Merkez (v1.12)
 
 - **Kontrol** şeridi GitHub CI yerine uygulamanın yerel kontrolünü gösterir (`node scripts/ci-local.mjs`, CI'daki her adım; sonucu `.git/ci-local.json`). GitHub ücretsiz planda kaldığı için Actions kapalı.

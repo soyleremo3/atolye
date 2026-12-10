@@ -31,11 +31,17 @@ type TweenState = {
   duration: number;
 };
 
+export type SavedCameraState = {
+  target: [number, number, number];
+  position: [number, number, number];
+  zoom: number;
+};
+
 export class OfficeCamera {
   readonly camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
   readonly controls: OrbitControls;
   private tween: TweenState | null = null;
-  private insets = { left: 16, right: 326, top: 60, bottom: 60 };
+  private insets = { left: 16, right: 326, top: 64, bottom: 60 };
   private hostSize = { w: 1200, h: 720 };
   private activeBox: Box3Data | null = null;
   private activeMargin = 0.065;
@@ -136,7 +142,7 @@ export class OfficeCamera {
   resetToFilter(layout: OfficeLayout, filter: OfficeFilter, host: HTMLElement): void {
     this.updateFrustum(host);
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.032 : filter === "main" ? 0.045 : 0.055;
+    const margin = filter === "all" ? 0.058 : filter === "main" ? 0.05 : 0.058;
     this.activeBox = box;
     this.activeMargin = margin;
     const t = this.computeTargetForBox(box, margin);
@@ -173,7 +179,7 @@ export class OfficeCamera {
 
   flyToFilter(layout: OfficeLayout, filter: OfficeFilter, immediate = false): void {
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.032 : filter === "main" ? 0.045 : 0.055;
+    const margin = filter === "all" ? 0.058 : filter === "main" ? 0.05 : 0.058;
     this.flyToBox(box, margin, 0.7, immediate);
   }
 
@@ -200,6 +206,26 @@ export class OfficeCamera {
 
   clearActiveBox(): void {
     this.activeBox = null;
+  }
+
+  getState(): SavedCameraState {
+    const t = this.controls.target;
+    const p = this.camera.position;
+    return {
+      target: [t.x, t.y, t.z],
+      position: [p.x, p.y, p.z],
+      zoom: this.camera.zoom,
+    };
+  }
+
+  setState(state: SavedCameraState, host: HTMLElement): void {
+    this.activeBox = null;
+    this.tween = null;
+    this.controls.target.set(state.target[0], state.target[1], state.target[2]);
+    this.camera.position.set(state.position[0], state.position[1], state.position[2]);
+    this.camera.zoom = state.zoom;
+    this.updateFrustum(host);
+    this.controls.update();
   }
 
   /** Updates active tween and OrbitControls. Returns true if the camera moved. */

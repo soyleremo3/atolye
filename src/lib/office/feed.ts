@@ -12,6 +12,7 @@
 import type { AgentItem, AgentRole, AgentRunEvent } from "../../api";
 import { deptOf, tierOf, type DeptId, type TierId } from "../departments";
 import { clipSafe } from "./sanitize";
+import type { OfficeAgent } from "./types";
 
 export type FeedEventKind =
   | "start"
@@ -70,6 +71,16 @@ export type TodayCounts = {
   pending: number;
 };
 
+export type OfficeCounters = TodayCounts & {
+  idle: number;
+  done: number;
+  blocked: number;
+  failed: number;
+  planned: number;
+  sideWorking: number;
+  byDept: Record<DeptId, { total: number; working: number }>;
+};
+
 export const MERGE_WINDOW_MS = 30 * 60_000;
 
 /** Harmonized dot colors per role / department (matching 3D room & dept palette). */
@@ -96,8 +107,33 @@ export function roleDotColor(roleId: string, department: DeptId): string {
   return ROLE_DOT_HEX[roleId] ?? DEPT_DOT_HEX[department] ?? "#8c7f72";
 }
 
+const SHORT_FEED_NAMES: Record<string, string> = {
+  manager: "Yönetici",
+  shoot: "Shoot",
+  coach: "Coach",
+  quality: "Kalite",
+  auditor: "Denetçi",
+  social: "Sosyal medya",
+  sponsor: "Sponsorluk",
+  store: "Mağaza",
+  tech: "Yeni teknoloji",
+  reporter: "Raporcu",
+  design: "Tasarım",
+  data: "Veri",
+  build: "Build",
+  github: "GitHub",
+  drive: "Drive",
+  colab: "Colab",
+  marketing: "Pazarlama",
+  budget: "Bütçe",
+  ads: "Reklam",
+  audience: "Kitle",
+  feedback: "Geri bildirim",
+  news: "Haberler",
+};
+
 function shortRoleLabel(role: Pick<AgentRole, "id" | "ad" | "name">): string {
-  if (role.id === "manager") return "Yönetici";
+  if (SHORT_FEED_NAMES[role.id]) return SHORT_FEED_NAMES[role.id];
   const raw = role.ad ?? role.name ?? role.id;
   return raw.replace(/\s*\(.*\)\s*$/, "").split(/\s+/).slice(0, 3).join(" ");
 }
@@ -216,6 +252,95 @@ export function computeTodayCounts(
   };
 }
 
+/**
+ * Single source of truth for EVERY office counter (top badge, greeting card, department dock badges,
+ * side-team badge, and 3D office). All counters derive directly from the exact rendered OfficeAgent[].
+ */
+export function deriveOfficeCounters(
+  agents: readonly OfficeAgent[],
+  pendingCount: number,
+  boardDone: readonly AgentItem[] = [],
+  nowMs = Date.now(),
+): OfficeCounters {
+  const today = istanbulDayKey(nowMs);
+  const byDept: Record<DeptId, { total: number; working: number }> = {
+    yonetim: { total: 0, working: 0 },
+    muhendislik: { total: 0, working: 0 },
+    buyume: { total: 0, working: 0 },
+    istihbarat: { total: 0, working: 0 },
+  };
+  const roleTier = new Map<string, TierId>();
+  const countedMainDone = new Set<string>();
+  const countedSideDone = new Set<string>();
+
+  let working = 0;
+  let idle = 0;
+  let done = 0;
+  let blocked = 0;
+  let failed = 0;
+  let planned = 0;
+  let sideWorking = 0;
+
+  for (const a of agents) {
+    const tier = tierOf({ id: a.id, tier: a.tier });
+    const dept = deptOf({ department: a.department as DeptId | undefined, team: a.team });
+    roleTier.set(a.id, tier);
+    byDept[dept].total++;
+
+    if (a.state === "working") {
+      working++;
+      byDept[dept].working++;
+      if (tier === "side") sideWorking++;
+    } else if (a.state === "idle") {
+      idle++;
+    } else if (a.state === "done") {
+      done++;
+    } else if (a.state === "blocked") {
+      blocked++;
+    } else if (a.state === "failed") {
+      failed++;
+    } else if (a.state === "planned") {
+      planned++;
+    }
+
+    if (!NON_AGENT_FURNITURE.has(a.id) && a.state === "done" && a.lastRun) {
+      const ts = Date.parse(a.lastRun);
+      if (Number.isFinite(ts) && istanbulDayKey(ts) === today) {
+        if (tier === "main") countedMainDone.add(a.id);
+        else countedSideDone.add(a.id);
+      }
+    }
+  }
+
+  let boardMain = 0;
+  let boardSide = 0;
+  for (const item of boardDone) {
+    const rawDate = item.fm?.done ?? item.fm?.completed ?? item.fm?.updated ?? item.fm?.date ?? "";
+    const ts = rawDate ? Date.parse(rawDate) : NaN;
+    const nameDateMatch = item.name.match(/(\d{4}-\d{2}-\d{2})/);
+    const day = Number.isFinite(ts) ? istanbulDayKey(ts) : nameDateMatch ? nameDateMatch[1] : "";
+    if (day !== today) continue;
+    const who = (item.fm?.for ?? item.fm?.owner ?? item.fm?.role ?? item.fm?.from ?? "").trim().toLowerCase();
+    const tier = roleTier.get(who) ?? (who ? tierOf({ id: who }) : "main");
+    if (tier === "main") boardMain++;
+    else boardSide++;
+  }
+
+  return {
+    mainDone: Math.max(countedMainDone.size, boardMain),
+    sideDone: Math.max(countedSideDone.size, boardSide),
+    working,
+    pending: Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0,
+    idle,
+    done,
+    blocked,
+    failed,
+    planned,
+    sideWorking,
+    byDept,
+  };
+}
+
 const NOISE_COMMIT_PATTERNS: readonly RegExp[] = [
   /^\s*chore\(\s*(?:sync|truth-sync|status|state|durum)\s*\)/i,
   /\btruth[-_\s]?sync\b/i,
@@ -265,9 +390,9 @@ export function templateHeadline(kind: FeedEventKind, count = 1, rawText?: strin
     case "approval_pending":
       return n > 1 ? `${n} onay istiyor` : "onay istiyor";
     case "approval_decided":
-      return n > 1 ? `${n} onay verildi` : "onay verildi";
+      return n > 1 ? `sahip onayladı (${n})` : "sahip onayladı";
     case "approval_rejected":
-      return n > 1 ? `${n} onay reddedildi` : "onay reddedildi";
+      return n > 1 ? `sahip reddetti (${n})` : "sahip reddetti";
     case "commit":
       return n > 1 ? `${n} güncelleme` : "güncelleme kaydetti";
   }

@@ -20,7 +20,7 @@ import { buildDioramaBase } from "./build/diorama";
 import { BuildKit, mergeStaticMeshes } from "./build/furniture";
 import { buildMainRoom, type BuiltRoom } from "./build/room";
 import { buildSideHall, type BuiltSideHall } from "./build/sideHall";
-import { OfficeCamera } from "./camera";
+import { OfficeCamera, type SavedCameraState } from "./camera";
 import {
   createCard,
   displayStateOf,
@@ -97,6 +97,7 @@ export class Office {
   private prevAgentSig = new Map<string, string>();
   private lastPending = -1;
   private layoutKey = "";
+  private pendingCamRestore: SavedCameraState | null = null;
 
   private selected: string | null = null;
   private hovered: string | null = null;
@@ -361,6 +362,22 @@ export class Office {
     this.requestRender();
   }
 
+  getCameraState(): SavedCameraState {
+    return this.camRig.getState();
+  }
+
+  setCameraState(state: SavedCameraState | null): void {
+    if (!state) return;
+    if (!this.layout) {
+      this.pendingCamRestore = state;
+      return;
+    }
+    this.pendingCamRestore = null;
+    this.camRig.setState(state, this.host);
+    this.cardsDirty = true;
+    this.requestRender();
+  }
+
   setInsets(left: number, right: number): void {
     this.camRig.setInsets(left, right);
     this.handleResize();
@@ -591,7 +608,12 @@ export class Office {
     this.renderer.shadowMap.needsUpdate = true;
 
     if (resetCamera) {
-      this.camRig.resetToFilter(layout, this.filter, this.host);
+      if (this.pendingCamRestore) {
+        this.camRig.setState(this.pendingCamRestore, this.host);
+        this.pendingCamRestore = null;
+      } else {
+        this.camRig.resetToFilter(layout, this.filter, this.host);
+      }
     }
     this.updateSelectionOutlines();
     this.cardsDirty = true;
@@ -726,8 +748,9 @@ export class Office {
   // ------------------------------------------------------------------ input & lifecycle
 
   private handleResize(): void {
-    const w = this.host.clientWidth || 1;
-    const h = this.host.clientHeight || 1;
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    if (w < 10 || h < 10) return;
     this.renderer.setSize(w, h, false);
     this.labels.setSize(w, h);
     this.camRig.refit(this.host);

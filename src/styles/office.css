@@ -8,6 +8,7 @@
   --o-muted: #62574d;
   --o-card: rgba(255, 252, 247, 0.88);
   --o-card-solid: rgba(255, 252, 247, 0.95);
+  --o-overlay-bg: #fffdf9;
   --o-card-quiet: rgba(255, 252, 247, 0.86);
   --o-card-border: rgba(255, 255, 255, 0.82);
   --o-ask-bg: rgba(255, 255, 255, 0.82);
@@ -45,6 +46,7 @@
   --o-muted: #9aa7bf;
   --o-card: rgba(19, 24, 35, 0.86);
   --o-card-solid: rgba(22, 28, 41, 0.94);
+  --o-overlay-bg: #151b28;
   --o-card-quiet: rgba(20, 26, 38, 0.86);
   --o-card-border: rgba(255, 255, 255, 0.13);
   --o-ask-bg: rgba(255, 255, 255, 0.055);
@@ -68,7 +70,7 @@
 }
 
 .office-stage, .office-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.office-labels { position: absolute; inset: 0; pointer-events: none; }
+.office-labels { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .office-error { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; z-index: 5; }
 
 .glass {
@@ -231,17 +233,17 @@
   white-space: normal;
 }
 
-/* sol ust: kompakt buzlu cam selamlama karti */
-.office-hello { position: absolute; top: 14px; left: 14px; width: 248px; padding: 10px 13px; }
+/* sol ust: kompakt buzlu cam selamlama karti (ust-sol bos kose) */
+.office-hello { position: absolute; top: 14px; left: 14px; width: 232px; padding: 9px 12px; }
 .office-hello-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.office-hello small { color: var(--o-muted); font-size: 11px; font-weight: 500; }
+.office-hello small { color: var(--o-muted); font-size: 10.5px; font-weight: 500; }
 .office-repo-pill {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
-  font-size: 10.5px; font-weight: 600; background: var(--o-pill-bg); color: var(--o-pill-fg);
+  font-size: 10px; font-weight: 600; background: var(--o-pill-bg); color: var(--o-pill-fg);
   border: 1px solid var(--o-line); white-space: nowrap;
 }
-.office-hello h2 { margin: 3px 0 5px; font-size: 18px; font-weight: 800; letter-spacing: -0.015em; color: var(--o-ink); }
-.office-hello p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--o-body); }
+.office-hello h2 { margin: 2px 0 4px; font-size: 17px; font-weight: 800; letter-spacing: -0.015em; color: var(--o-ink); }
+.office-hello p { margin: 0; font-size: 11.5px; line-height: 1.42; color: var(--o-body); }
 .office-hello b { color: var(--o-ink); font-weight: 700; }
 
 /* ust orta: ekip filtresi + calisan sayisi + saat */
@@ -298,8 +300,9 @@
 }
 
 /* sag: onaylar + canli akis */
-.office-side { position: absolute; top: 14px; right: 14px; bottom: 60px; width: 304px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; z-index: 3; }
-.office-side.is-overlay { top: 58px; z-index: 6; width: min(312px, calc(100% - 28px)); }
+.office-side { position: absolute; top: 14px; right: 14px; bottom: 60px; width: 304px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; z-index: 4; }
+.office-side.is-overlay { top: 58px; z-index: 12; width: min(312px, calc(100% - 28px)); }
+.office-side.is-overlay .glass { background: var(--o-overlay-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .office-side > * { pointer-events: auto; }
 .office-box { padding: 11px 13px; display: flex; flex-direction: column; gap: 7px; min-height: 0; }
 .office-box header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -373,20 +376,25 @@
 .office-tool:hover { color: var(--o-ink); transform: translateY(-1px); }
 .office-tool.on { color: var(--o-accent); border-color: color-mix(in srgb, var(--o-accent) 45%, var(--o-card-border)); }
 
-/* katmanlar: sahne < kartlar < paneller */
+/* katmanlar: sahne < izole kartlar < paneller < bindirme paneli */
 .office-stage { z-index: 0; }
 .office-labels { z-index: 1; }
-.office-hello, .office-topbar, .office-pill, .office-side, .office-error { z-index: 2; }
+.office-hello, .office-topbar, .office-pill, .office-error { z-index: 3; }
 
 .office.compact .office-side { width: 274px; }
-.office.compact .office-hello { width: 228px; padding: 9px 12px; }
-.office.compact .office-hello h2 { font-size: 16.5px; }
+.office.compact .office-hello { width: 220px; padding: 8px 11px; }
+.office.compact .office-hello h2 { font-size: 16px; }
 .office.narrow { height: calc(100vh - 246px); min-height: 440px; }
-.office.narrow .office-dock { left: 14px; transform: none; max-width: calc(100% - 210px); }
-.office.narrow .office-topbar { max-width: calc(100% - 28px); flex-wrap: nowrap; }
+.office.narrow .office-dock {
+  left: 14px; transform: none; max-width: calc(100% - 236px);
+  padding: 3px; gap: 2px; overflow-x: auto; scrollbar-width: none;
+}
+.office.narrow .office-dock::-webkit-scrollbar { display: none; }
+.office.narrow .office-dock-btn { padding: 4px 8px; font-size: 11px; gap: 4px; }
+.office.narrow .office-topbar { left: 50%; max-width: calc(100% - 28px); flex-wrap: nowrap; }
 
 @media (max-width: 1199px) {
-  .office-dock { left: 14px; transform: none; max-width: calc(100% - 210px); }
+  .office-dock { left: 14px; transform: none; max-width: calc(100% - 236px); }
 }
 
 /* v2/v3: detay kartinda departman + model rozeti */

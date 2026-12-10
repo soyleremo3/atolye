@@ -24,6 +24,7 @@ const {
   REDUCED_FADE_SEC,
   buildOfficeFeed,
   computeTodayCounts,
+  deriveOfficeCounters,
   isNoiseCommit,
   istanbulDayKey,
   istanbulGreeting,
@@ -415,13 +416,15 @@ check(
 );
 
 check(
-  "feed: template headlines match every event kind cleanly in Turkish",
+  "feed: template headlines match every event kind cleanly in Turkish (owner approval wording)",
   templateHeadline("start") === "işe başladı" &&
     templateHeadline("step", 3) === "3 adım" &&
     templateHeadline("done") === "işi bitirdi" &&
     templateHeadline("blocked") === "takıldı" &&
     templateHeadline("approval_pending") === "onay istiyor" &&
-    templateHeadline("approval_decided") === "onay verildi" &&
+    templateHeadline("approval_decided") === "sahip onayladı" &&
+    templateHeadline("approval_decided", 2) === "sahip onayladı (2)" &&
+    templateHeadline("approval_rejected") === "sahip reddetti" &&
     templateHeadline("manager_done", 1, "4 iş seçildi ve panoya eklendi") === "yönetici koşusu bitti · 4 iş",
 );
 
@@ -489,4 +492,29 @@ check(
     todayCounts.working === 1 &&
     todayCounts.pending === 3,
   JSON.stringify(todayCounts),
+);
+
+// 11. Phase 5 single-source-of-truth counters test: N working roles -> every counter equals N
+const mockAgents = [
+  { id: "shoot", number: "4", label: "Shoot", team: "developer", department: "muhendislik", tier: "main", provider: "google", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "coach", number: "18", label: "Coach", team: "developer", department: "muhendislik", tier: "main", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "quality", number: "12", label: "Kalite", team: "developer", department: "muhendislik", tier: "main", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "design", number: "19", label: "Tasarım", team: "developer", department: "muhendislik", tier: "side", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "marketing", number: "3", label: "Pazarlama", team: "sales", department: "buyume", tier: "side", provider: "google", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "manager", number: "11", label: "Yönetici", team: "lead", department: "yonetim", tier: "main", provider: "claude", lead: true, state: "done", line: "bitti", lastRun: "2026-12-10T09:00:00Z" },
+  { id: "bridge", number: "10", label: "Köprü", team: "developer", department: "muhendislik", tier: "side", agent: false, provider: "none", lead: false, state: "done", line: "—", lastRun: "2026-12-10T09:00:00Z" },
+];
+const unified = deriveOfficeCounters(mockAgents, 2, [], tBase);
+const deptWorkingSum = Object.values(unified.byDept).reduce((acc, d) => acc + d.working, 0);
+check(
+  "counters: single source of truth (5 working -> top badge, greeting, dept sum, side badge all match)",
+  unified.working === 5 &&
+    deptWorkingSum === 5 &&
+    unified.byDept.muhendislik.working === 4 &&
+    unified.byDept.buyume.working === 1 &&
+    unified.sideWorking === 2 &&
+    unified.mainDone === 1 &&
+    unified.sideDone === 0 &&
+    unified.pending === 2,
+  `working=${unified.working}, deptSum=${deptWorkingSum}, sideWorking=${unified.sideWorking}, mainDone=${unified.mainDone}, sideDone=${unified.sideDone}`,
 );
