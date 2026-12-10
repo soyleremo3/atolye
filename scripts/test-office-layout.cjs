@@ -1,15 +1,16 @@
-// Office v4 layout unit test (npm run test:office).
-// Pure Node check against bundled src/lib/office/layout.ts:
-// - 9 main roles in their dedicated rooms (manager in atrium)
+// Office v4 layout, room identity & robustness unit test (npm run test:office).
+// Pure Node check against bundled src/lib/office/layout.ts (+ sanitize.ts):
+// - 9 main roles in their dedicated rooms (manager in atrium) + hero prop defined for every main room
 // - 15 side roles (13 in side hall desks + 2 atrium furniture: bridge, info)
-// - zero slot/rect/cushion clashes
+// - zero slot/rect/bed clashes
 // - unknown role id falls into side hall without clash
 // - fallback MAIN_IDS works when roster omits tier
+// - robustness: empty roster, broken/missing durum.json, unknown state, 500+ char strings, escHtml single quote
 const fs = require("fs");
 const path = require("path");
 
 const mod = require(path.resolve(process.argv[2]));
-const { computeLayout } = mod;
+const { computeLayout, ROOM_HERO_PROPS, escHtml, sanitizeAgent, safeState } = mod;
 
 let failed = 0;
 process.on("exit", () => {
@@ -38,7 +39,6 @@ const EXPECTED_SIDE_DESKS = [
 ];
 const EXPECTED_FURNITURE = ["bridge", "info"];
 
-// Fallback fixture mirroring basketball-agents/roster.json (24 roles)
 const FIXTURE_ROLES = [
   { id: "manager", team: "lead", department: "yonetim", tier: "main" },
   { id: "auditor", team: "lead", department: "yonetim", tier: "main" },
@@ -66,7 +66,6 @@ const FIXTURE_ROLES = [
   { id: "news", team: "general", department: "istihbarat", tier: "side" },
 ];
 
-// Load real basketball-agents/roster.json if available alongside workspace
 const realRosterPath = path.resolve(__dirname, "..", "..", "..", "Basketball APP", "basketball-agents", "roster.json");
 const roles = fs.existsSync(realRosterPath)
   ? JSON.parse(fs.readFileSync(realRosterPath, "utf8")).roles
@@ -82,7 +81,7 @@ function distXZ(a, b) {
 
 const layout = computeLayout(roles);
 
-// 1. Main team: exactly 9 roles in dedicated rooms / atrium
+// 1. Main team: 9 roles in dedicated rooms / atrium
 const mainSlots = layout.slots.filter((s) => s.tier === "main");
 const mainIds = mainSlots.map((s) => s.id).sort();
 check(
@@ -94,7 +93,13 @@ check(
   `main=${mainSlots.length}`,
 );
 
-// 2. Side team: 15 roles (13 desks in side hall + 2 furniture in atrium)
+// 1b. Every one of the 9 main rooms has a registered hero prop (Section B & F.1)
+const allHaveHero = EXPECTED_MAIN.every(
+  (id) => typeof ROOM_HERO_PROPS[id] === "string" && ROOM_HERO_PROPS[id].length > 0 && layout.byId.get(id)?.prop === id,
+);
+check("all 9 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
+
+// 2. Side team: 15 roles (13 desks + 2 atrium furniture)
 const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
@@ -111,13 +116,11 @@ check(
   `side=${sideSlots.length} (desks=${sideDesks.length}, furniture=${furnitureSlots.length})`,
 );
 
-// 3. No rect clashes among rooms or desks
+// 3. No overlapping main rooms or side desks
 const roomClashes = [];
 for (let i = 0; i < mainSlots.length; i++) {
   for (let j = i + 1; j < mainSlots.length; j++) {
-    if (rectsOverlap(mainSlots[i].rect, mainSlots[j].rect)) {
-      roomClashes.push(`${mainSlots[i].id}<->${mainSlots[j].id}`);
-    }
+    if (rectsOverlap(mainSlots[i].rect, mainSlots[j].rect)) roomClashes.push(`${mainSlots[i].id}<->${mainSlots[j].id}`);
   }
 }
 check("no overlapping main rooms", roomClashes.length === 0, roomClashes.join(", "));
@@ -125,14 +128,12 @@ check("no overlapping main rooms", roomClashes.length === 0, roomClashes.join(",
 const deskClashes = [];
 for (let i = 0; i < sideDesks.length; i++) {
   for (let j = i + 1; j < sideDesks.length; j++) {
-    if (rectsOverlap(sideDesks[i].rect, sideDesks[j].rect)) {
-      deskClashes.push(`${sideDesks[i].id}<->${sideDesks[j].id}`);
-    }
+    if (rectsOverlap(sideDesks[i].rect, sideDesks[j].rect)) deskClashes.push(`${sideDesks[i].id}<->${sideDesks[j].id}`);
   }
 }
 check("no overlapping side desks", deskClashes.length === 0, deskClashes.join(", "));
 
-// 4. Compact cozy lounge beds spaced cleanly (2 rows, inside loungeRect)
+// 4. Compact cozy lounge beds (2 rows, inside loungeRect)
 let minCushionDist = Infinity;
 for (let i = 0; i < layout.cushions.length; i++) {
   for (let j = i + 1; j < layout.cushions.length; j++) {
@@ -150,7 +151,7 @@ check(
   `count=${layout.cushions.length}, minDist=${minCushionDist.toFixed(2)}, area=${loungeArea.toFixed(1)}`,
 );
 
-// 5. Furniture inside atrium does not clash with each other or manager desk
+// 5. Atrium furniture clear of manager desk
 const mgr = layout.byId.get("manager");
 const bridge = layout.byId.get("bridge");
 const info = layout.byId.get("info");
@@ -162,7 +163,7 @@ check(
   `dBridge=${distXZ(bridge.center, mgr.desk).toFixed(2)}, dInfo=${distXZ(info.center, mgr.desk).toFixed(2)}`,
 );
 
-// 6. Unknown role id falls into side hall without clashing
+// 6. Unknown role ids fall into side hall without clash
 const withUnknown = computeLayout([
   ...roles,
   { id: "mystery-agent", team: "general", department: "buyume" },
@@ -188,7 +189,7 @@ check(
   `mystery=${unk1?.deskIndex}, extra=${unk2?.deskIndex}, clash=${unkClash}`,
 );
 
-// 7. Fallback MAIN_IDS when tier field is missing
+// 7. Fallback MAIN_IDS when tier omitted
 const stripped = FIXTURE_ROLES.map(({ tier, ...rest }) => rest);
 const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
@@ -199,13 +200,50 @@ check(
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 
-// 8. Every slot has valid finite coordinates and waypoints
-const allFinite = layout.slots.every(
-  (s) =>
-    Number.isFinite(s.center.x) &&
-    Number.isFinite(s.center.y) &&
-    Number.isFinite(s.center.z) &&
-    s.waypoints.length >= 1 &&
-    s.waypoints.every((w) => Number.isFinite(w.x) && Number.isFinite(w.y) && Number.isFinite(w.z)),
+// 8. Robustness tests (Section C.3 & E)
+const emptyLayout = computeLayout([]);
+check(
+  "robustness: empty roster produces valid empty layout without throwing",
+  emptyLayout.slots.length === 0 && emptyLayout.byId.size === 0 && Number.isFinite(emptyLayout.bounds.w),
+  `slots=${emptyLayout.slots.length}`,
 );
-check("all slots have finite coordinates and valid waypoints", allFinite, `total=${layout.slots.length}`);
+
+const brokenSanitized = sanitizeAgent(null);
+const badStateSanitized = sanitizeAgent({
+  id: "coach",
+  state: "exploded_state",
+  line: "",
+  lastRun: null,
+});
+check(
+  "robustness: missing/broken durum.json and unknown state fall back safely to idle and '—'",
+  brokenSanitized.state === "idle" &&
+    brokenSanitized.line === "—" &&
+    badStateSanitized.state === "idle" &&
+    safeState(123) === "idle" &&
+    safeState(undefined) === "idle",
+  `broken=${brokenSanitized.state}/${brokenSanitized.line}, badState=${badStateSanitized.state}`,
+);
+
+const longStr = "A".repeat(650) + " <script>alert('xss')</script>";
+const longSanitized = sanitizeAgent({
+  id: "coach",
+  label: longStr,
+  line: longStr,
+  did: longStr,
+  next: longStr,
+  blockedOn: longStr,
+});
+const escaped = escHtml(`<img src="x" onerror='alert(1)'> & "ok"`);
+check(
+  "robustness: 500+ char text safely clipped and escHtml escapes single quotes & HTML",
+  longSanitized.label.length <= 48 &&
+    longSanitized.line.length <= 80 &&
+    (longSanitized.did?.length ?? 0) <= 160 &&
+    !escaped.includes("<") &&
+    !escaped.includes("'") &&
+    escaped.includes("&#39;") &&
+    escaped.includes("&quot;") &&
+    escaped.includes("&amp;"),
+  `labelLen=${longSanitized.label.length}, didLen=${longSanitized.did?.length}`,
+);

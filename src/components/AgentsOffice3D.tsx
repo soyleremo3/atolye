@@ -161,14 +161,16 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
         const live = r.live;
         const tier = tierOf(r);
         const state = (r.status === "planned" ? "planned" : running?.role === r.id ? "working" : live?.state ?? "idle") as OfficeState;
+        const doneAgeMs = live?.lastRun ? Date.now() - Date.parse(live.lastRun) : Infinity;
+        const mainDoneFresh = state === "done" && Number.isFinite(doneAgeMs) && doneAgeMs <= 24 * 60 * 60_000;
         const line =
           state === "planned" ? "yakında"
           : state === "working" ? `çalışıyor: ${clip(running?.role === r.id && running.tool ? running.tool : live?.did || live?.next || "iş yapıyor", 40)}`
           : state === "blocked" ? `takıldı: ${clip(live?.blockedOn || "—", 40)}`
           : state === "failed" ? `hata · ${ago(live?.lastRun)}`
-          : state === "done" ? `bitti · ${ago(live?.lastRun)}`
           : tier === "side" ? "yönetici iş verince"
-          : `uyuyor · ${live?.lastRun ? `son iş ${ago(live.lastRun)}` : "—"}`;
+          : mainDoneFresh ? `bitti · ${ago(live?.lastRun)}`
+          : `boşta · ${live?.lastRun ? `son iş ${ago(live.lastRun)}` : "—"}`;
         return {
           id: r.id,
           number: r.number,

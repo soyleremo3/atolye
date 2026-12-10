@@ -1,24 +1,27 @@
 /**
- * Atolye Agent Office v4 — Isometric Diorama Engine (Phase 2.5: polished framing, cards, walkways, cozy lounge).
+ * Atolye Agent Office v4 — Isometric Diorama Engine (Phase 2.6: Room Identity + System Hardening).
  * Keeps the exact public API of legacy DogOffice so AgentsOffice3D switches cleanly via settings toggle.
  *
- * Performance commitments:
- * - pixelRatio <= 1.5
- * - shadow map updated only when layout or theme changes (autoUpdate = false)
- * - shared geometry/material pool (BuildKit) + InstancedMesh for Side Hall desks & cozy beds
- * - 30 fps idle / 60 fps during camera interaction or tweening; 0 fps when hidden/inactive
- * - full GPU resource disposal in dispose()
+ * System & Performance guarantees (docs/ofis-v4-oda-ve-sistem.md Sections C, D, E):
+ * - pixelRatio <= 1.5; shadowMap updated ONLY on layout/theme rebuild (autoUpdate = false)
+ * - Demand rendering: stops drawing completely (0 fps) when static; renders single frame on change
+ * - <= 15 fps when window is unfocused; <= 30 fps idle when animating; 60 fps during camera interaction
+ * - Card visibility & collision run ONLY on camera or data change, never every frame
+ * - Incremental change-based updates on snapshot refresh; untrusted inputs sanitized
+ * - Full GPU resource cleanup verified by 10x theme + 10x hide/show leak test
+ * - Dev-only telemetry logging (silent in production builds)
  */
 import * as THREE from "three";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { buildAtrium, type BuiltAtrium } from "./build/atrium";
 import { buildDioramaBase } from "./build/diorama";
-import { BuildKit } from "./build/furniture";
+import { BuildKit, mergeStaticMeshes } from "./build/furniture";
 import { buildMainRoom, type BuiltRoom } from "./build/room";
 import { buildSideHall, type BuiltSideHall } from "./build/sideHall";
 import { OfficeCamera } from "./camera";
 import {
   createCard,
+  displayStateOf,
   resolveCardCollisions,
   updateCardContent,
   updateCardVisibility,
@@ -26,7 +29,28 @@ import {
 } from "./cards";
 import { computeLayout, type OfficeLayout } from "./layout";
 import { PALETTES } from "./palette";
+import { sanitizeAgent } from "./sanitize";
 import type { OfficeAgent, OfficeFilter, OfficeHit, OfficeOptions, OfficeState, OfficeTheme } from "./types";
+
+const STATUS_LAMP_HEX: Record<OfficeState, number> = {
+  idle: 0x969ca6,
+  working: 0xe86538,
+  done: 0x34b86a,
+  blocked: 0xe5991a,
+  failed: 0xef5353,
+  planned: 0x8d94a0,
+};
+
+export type OfficeStats = {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  textureMB: number;
+  avgFrameMs: number;
+  renderCount: number;
+  staticIdle: boolean;
+};
 
 export class Office {
   private renderer: THREE.WebGLRenderer;
@@ -55,17 +79,27 @@ export class Office {
 
   private lastAgents: OfficeAgent[] = [];
   private agentMap = new Map<string, OfficeAgent>();
-  private lastPending = 0;
+  private prevAgentSig = new Map<string, string>();
+  private lastPending = -1;
   private layoutKey = "";
 
   private selected: string | null = null;
   private hovered: string | null = null;
   private showAllLabels = true;
   private active = true;
+  private windowFocused = typeof document !== "undefined" ? document.hasFocus() : true;
+
   private frameId = 0;
   private fastUntil = 0;
   private lastFrame = 0;
+  private renderDirty = true;
   private cardsDirty = true;
+  private hasWorking = false;
+
+  // Frame telemetry (for dev-only logging and smoke performance report)
+  private frameSamples: number[] = [];
+  private renderCount = 0;
+  private lastDevLog = 0;
 
   constructor(private host: HTMLElement, private opts: OfficeOptions) {
     this.theme = opts.theme ?? "light";
@@ -109,7 +143,6 @@ export class Office {
     this.fill.position.set(18, 12, -10);
     this.scene.add(this.fill);
 
-    // Soft rim light behind diorama to separate dark studio edges cleanly from backdrop
     this.rim = new THREE.DirectionalLight(0x9ec0ff, 0.25);
     this.rim.position.set(-14, 10, -24);
     this.scene.add(this.rim);
@@ -121,104 +154,150 @@ export class Office {
     el.addEventListener("click", this.onClick);
     el.addEventListener("dblclick", this.onDouble);
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("focus", this.onWindowFocus);
+    window.addEventListener("blur", this.onWindowBlur);
 
     this.resize = new ResizeObserver(() => this.handleResize());
     this.resize.observe(host);
     this.handleResize();
 
     const bumpFast = () => {
-      this.fastUntil = performance.now() + 900;
+      this.fastUntil = performance.now() + 700;
       this.cardsDirty = true;
+      this.requestRender();
     };
     this.camRig.controls.addEventListener("start", () => {
       this.fastUntil = Infinity;
       this.camRig.clearActiveBox();
+      this.requestRender();
     });
     this.camRig.controls.addEventListener("end", bumpFast);
     this.camRig.controls.addEventListener("change", () => {
       this.cardsDirty = true;
-      if (this.fastUntil !== Infinity) this.fastUntil = performance.now() + 900;
+      if (this.fastUntil !== Infinity) this.fastUntil = performance.now() + 700;
+      this.requestRender();
     });
 
-    this.frameId = requestAnimationFrame(this.loop);
+    this.requestRender();
   }
 
   // ------------------------------------------------------------------ public API (DogOffice-compatible)
 
-  setAgents(agents: OfficeAgent[], pendingApprovals: number): void {
-    this.lastAgents = agents;
-    this.lastPending = pendingApprovals;
-    this.agentMap = new Map(agents.map((a) => [a.id, a]));
+  setAgents(rawAgents: OfficeAgent[], pendingApprovals: number): void {
+    const safeList = Array.isArray(rawAgents) ? rawAgents.map((a) => sanitizeAgent(a)) : [];
+    const safePending = Number.isFinite(pendingApprovals) ? Math.max(0, Math.floor(pendingApprovals)) : 0;
 
-    const key = agents
+    this.lastAgents = safeList;
+    this.agentMap = new Map(safeList.map((a) => [a.id, a]));
+    this.hasWorking = safeList.some((a) => a.state === "working");
+
+    const key = safeList
       .map((a) => `${a.id}:${a.tier ?? ""}:${a.department ?? a.team}:${a.agent === false ? 0 : 1}:${a.label}:${a.state === "planned" ? 1 : 0}`)
       .join("|");
 
+    let rebuilt = false;
     if (key !== this.layoutKey) {
       this.layoutKey = key;
+      this.prevAgentSig.clear();
       this.rebuild(true);
+      rebuilt = true;
     }
 
-    this.refreshDynamicState();
+    this.refreshIncrementalState(safePending, rebuilt);
+    this.requestRender();
   }
 
   setTheme(theme: OfficeTheme): void {
     if (this.theme === theme) return;
     this.theme = theme;
     this.applyLighting();
-    if (this.lastAgents.length) {
+    if (this.layoutKey) {
       const prevTarget = this.camRig.controls.target.clone();
       const prevPos = this.camRig.camera.position.clone();
       const prevZoom = this.camRig.camera.zoom;
+      this.prevAgentSig.clear();
       this.rebuild(false);
       this.camRig.controls.target.copy(prevTarget);
       this.camRig.camera.position.copy(prevPos);
       this.camRig.camera.zoom = prevZoom;
       this.camRig.updateFrustum(this.host);
-      this.refreshDynamicState();
+      this.refreshIncrementalState(Math.max(0, this.lastPending), true);
     }
+    this.requestRender();
   }
 
   setFilter(filter: OfficeFilter, immediate = false): void {
     this.filter = filter;
-    this.fastUntil = performance.now() + 900;
+    this.fastUntil = performance.now() + 850;
     if (this.layout) {
       this.camRig.flyToFilter(this.layout, filter, immediate);
     }
-    this.refreshCardVisibility();
     this.cardsDirty = true;
+    this.requestRender();
   }
 
   focus(id: string | null, zoom = 2.45): void {
-    this.fastUntil = performance.now() + 900;
+    this.fastUntil = performance.now() + 850;
     if (!this.layout) return;
     if (!id) {
       this.camRig.flyToFilter(this.layout, this.filter);
+      this.cardsDirty = true;
+      this.requestRender();
       return;
     }
     const slot = this.layout.byId.get(id);
     if (!slot) return;
-    const pad = slot.kind === "side-desk" ? 1.0 : 0.7;
+    const pad = slot.kind === "side-desk" ? 1.0 : 0.45;
     this.camRig.flyToBox(
       {
         minX: slot.rect.x - pad,
         maxX: slot.rect.x + slot.rect.w + pad,
-        minY: slot.elevation - 0.1,
-        maxY: slot.elevation + (slot.tier === "main" ? 2.4 : 1.3),
+        minY: slot.elevation - 0.05,
+        maxY: slot.elevation + (slot.tier === "main" ? 2.3 : 1.25),
         minZ: slot.rect.z - pad,
         maxZ: slot.rect.z + slot.rect.d + pad,
       },
-      zoom > 2.6 ? 0.05 : 0.14,
+      zoom > 2.6 ? 0.05 : 0.1,
       0.7,
     );
     this.cardsDirty = true;
+    this.requestRender();
+  }
+
+  /** Instant camera snap to a single room (used for close-up inspection shots). */
+  focusImmediate(id: string | null): void {
+    if (!this.layout) return;
+    if (!id) {
+      this.camRig.flyToFilter(this.layout, this.filter, true);
+    } else {
+      const slot = this.layout.byId.get(id);
+      if (!slot) return;
+      const pad = slot.kind === "atrium" ? 0.4 : 0.35;
+      this.camRig.flyToBox(
+        {
+          minX: slot.rect.x - pad,
+          maxX: slot.rect.x + slot.rect.w + pad,
+          minY: slot.elevation - 0.05,
+          maxY: slot.elevation + 2.3,
+          minZ: slot.rect.z - pad,
+          maxZ: slot.rect.z + slot.rect.d + pad,
+        },
+        0.08,
+        0,
+        true,
+      );
+    }
+    this.cardsDirty = true;
+    this.requestRender();
   }
 
   focusDepartment(deptId: string | null): void {
-    this.fastUntil = performance.now() + 900;
+    this.fastUntil = performance.now() + 850;
     if (!this.layout) return;
     if (!deptId) {
       this.camRig.flyToFilter(this.layout, this.filter);
+      this.cardsDirty = true;
+      this.requestRender();
       return;
     }
     if (deptId === "side") {
@@ -229,6 +308,7 @@ export class Office {
     if (box) {
       this.camRig.flyToBox(box, 0.08, 0.7);
       this.cardsDirty = true;
+      this.requestRender();
     }
   }
 
@@ -238,11 +318,10 @@ export class Office {
     this.updateSelectionOutlines();
     if (prev && prev !== id) this.refreshSingleCard(prev);
     if (id) this.refreshSingleCard(id);
-    this.refreshCardVisibility();
     this.cardsDirty = true;
+    this.requestRender();
   }
 
-  /** Programmatic hover helper (also used by visual smoke verification). */
   setHover(id: string | null): void {
     this.setHovered(id);
   }
@@ -254,16 +333,22 @@ export class Office {
 
   setShowAllLabels(all: boolean): void {
     this.showAllLabels = all;
-    this.refreshCardVisibility();
     this.cardsDirty = true;
+    this.requestRender();
   }
 
   setActive(active: boolean): void {
     this.active = active;
     this.labels.domElement.style.display = active ? "" : "none";
-    if (active && !document.hidden) {
+    if (!active) {
+      cancelAnimationFrame(this.frameId);
+      this.frameId = 0;
+      return;
+    }
+    if (!document.hidden) {
       this.clock.getDelta();
-      if (!this.frameId) this.frameId = requestAnimationFrame(this.loop);
+      this.cardsDirty = true;
+      this.requestRender();
     }
   }
 
@@ -271,11 +356,34 @@ export class Office {
     return this.agentMap.get(id)?.state ?? null;
   }
 
+  /** Returns live WebGL resource counts and frame timing telemetry (Section D). */
+  getStats(): OfficeStats {
+    const avgFrameMs =
+      this.frameSamples.length > 0
+        ? this.frameSamples.reduce((a, b) => a + b, 0) / this.frameSamples.length
+        : 0;
+    // Estimate GPU texture memory: CanvasTextures + 2048x2048 shadow map (16 MB)
+    const canvasMB = this.kit ? this.kit.estimateTextureMB() : 0;
+    const shadowMB = (2048 * 2048 * 4) / (1024 * 1024);
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      textureMB: Number((canvasMB + shadowMB).toFixed(2)),
+      avgFrameMs: Number(avgFrameMs.toFixed(3)),
+      renderCount: this.renderCount,
+      staticIdle: this.frameId === 0,
+    };
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.frameId);
     this.frameId = 0;
     this.resize.disconnect();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("focus", this.onWindowFocus);
+    window.removeEventListener("blur", this.onWindowBlur);
     const el = this.renderer.domElement;
     el.removeEventListener("pointermove", this.onMove);
     el.removeEventListener("click", this.onClick);
@@ -288,7 +396,7 @@ export class Office {
     this.labels.domElement.remove();
   }
 
-  // ------------------------------------------------------------------ build & theme
+  // ------------------------------------------------------------------ build & incremental updates
 
   private applyLighting(): void {
     const pal = PALETTES[this.theme];
@@ -324,10 +432,10 @@ export class Office {
     const layout = computeLayout(this.lastAgents);
     this.layout = layout;
 
-    // 1. Stepped diorama base, dark rim edge, walkways, stairs, corner trees
-    this.world.add(buildDioramaBase(kit, layout));
+    const dioramaBase = buildDioramaBase(kit, layout);
+    mergeStaticMeshes(dioramaBase, kit);
+    this.world.add(dioramaBase);
 
-    // 2. Main rooms & wall-less Manager Atrium
     const bridgeSlot = layout.byId.get("bridge");
     const infoSlot = layout.byId.get("info");
     let roomIdx = 0;
@@ -338,21 +446,22 @@ export class Office {
 
       if (slot.kind === "atrium") {
         const atrium = buildAtrium(kit, slot, agent, bridgeSlot, infoSlot);
+        mergeStaticMeshes(atrium.group, kit, new Set<THREE.Material>([atrium.screenMat, atrium.statusBulbMat, ...atrium.bridgeLeds]));
         this.world.add(atrium.group);
         this.atrium = atrium;
       } else if (slot.kind === "main-room") {
         const room = buildMainRoom(kit, slot, agent, roomIdx++);
+        mergeStaticMeshes(room.group, kit, new Set<THREE.Material>([room.screenMat, room.statusBulbMat, ...room.wallMats]));
         this.world.add(room.group);
         this.mainRooms.set(slot.id, room);
       }
     }
 
-    // 3. Lower-terrace Side Team Hall (InstancedMesh desks + compact cozy lounge)
     const sideHall = buildSideHall(kit, layout, this.agentMap);
+    mergeStaticMeshes(sideHall.group, kit);
     this.world.add(sideHall.group);
     this.sideHall = sideHall;
 
-    // 4. Frosted-glass CSS2D cards
     for (const slot of layout.slots) {
       const agent = this.agentMap.get(slot.id);
       if (!agent) continue;
@@ -369,7 +478,6 @@ export class Office {
       this.cards.set(slot.id, card);
     }
 
-    // Fit directional shadow frustum tightly around diorama bounds & refresh shadow map once
     const s = this.sun.shadow.camera as THREE.OrthographicCamera;
     const half = Math.max(layout.bounds.w, layout.bounds.d) / 2 + 5.0;
     s.left = s.bottom = -half;
@@ -386,23 +494,52 @@ export class Office {
     this.cardsDirty = true;
   }
 
-  private refreshDynamicState(): void {
-    const workingCount = this.lastAgents.filter((a) => a.state === "working").length;
-    const mainCount = this.layout ? this.layout.slots.filter((s) => s.tier === "main").length : 0;
-    const sideCount = this.layout ? this.layout.slots.filter((s) => s.tier === "side").length : 0;
-
-    if (this.atrium) {
-      this.atrium.updateStatusBoard(workingCount, this.lastPending, mainCount, sideCount);
-      this.atrium.setApprovals(this.lastPending);
-    }
+  /** Change-based incremental update (Section C.2): only updates rooms/cards whose data actually changed. */
+  private refreshIncrementalState(pending: number, forceAll: boolean): void {
+    let anyChanged = forceAll;
+    const isDark = this.theme === "dark";
 
     for (const [id, entry] of this.cards) {
       const a = this.agentMap.get(id);
       if (!a) continue;
+      const ds = displayStateOf(entry.slot, a);
+      const sig = `${a.state}|${ds}|${a.line}|${a.did ?? ""}|${a.next ?? ""}|${a.blockedOn ?? ""}|${a.lastRun ?? ""}`;
+      if (!forceAll && this.prevAgentSig.get(id) === sig) continue;
+      this.prevAgentSig.set(id, sig);
+      anyChanged = true;
+
       updateCardContent(entry, a, id === this.selected, id === this.hovered);
+
+      // Update room status lamp & abstract screen brightness
+      const lampHex = STATUS_LAMP_HEX[ds] ?? STATUS_LAMP_HEX.idle;
+      const lampInt = ds === "working" ? 1.5 : ds === "idle" || ds === "planned" ? (isDark ? 0.45 : 0.2) : isDark ? 1.15 : 0.65;
+      const screenInt = ds === "working" ? (isDark ? 1.05 : 0.85) : ds === "blocked" || ds === "failed" ? 0.55 : isDark ? 0.14 : 0.04;
+
+      const room = this.mainRooms.get(id);
+      if (room) {
+        room.statusBulbMat.color.setHex(lampHex);
+        room.statusBulbMat.emissive.setHex(lampHex);
+        room.statusBulbMat.emissiveIntensity = lampInt;
+        room.screenMat.emissiveIntensity = screenInt;
+      } else if (this.atrium && this.atrium.id === id) {
+        this.atrium.statusBulbMat.color.setHex(lampHex);
+        this.atrium.statusBulbMat.emissive.setHex(lampHex);
+        this.atrium.statusBulbMat.emissiveIntensity = lampInt;
+        this.atrium.screenMat.emissiveIntensity = screenInt;
+      }
     }
-    this.refreshCardVisibility();
-    this.cardsDirty = true;
+
+    if (anyChanged || pending !== this.lastPending) {
+      this.lastPending = pending;
+      const workingCount = this.lastAgents.filter((a) => a.state === "working").length;
+      const mainCount = this.layout ? this.layout.slots.filter((s) => s.tier === "main").length : 0;
+      const sideCount = this.layout ? this.layout.slots.filter((s) => s.tier === "side").length : 0;
+      if (this.atrium) {
+        this.atrium.updateStatusBoard(workingCount, pending, mainCount, sideCount);
+        this.atrium.setApprovals(pending);
+      }
+      this.cardsDirty = true;
+    }
   }
 
   private refreshSingleCard(id: string): void {
@@ -432,19 +569,18 @@ export class Office {
     if (this.hovered === id) return;
     const prev = this.hovered;
     this.hovered = id;
-    this.fastUntil = performance.now() + 600;
+    this.fastUntil = performance.now() + 500;
     if (prev) this.refreshSingleCard(prev);
     if (id) this.refreshSingleCard(id);
     this.updateSelectionOutlines();
-    this.refreshCardVisibility();
     this.cardsDirty = true;
+    this.requestRender();
   }
 
   private updateSelectionOutlines(): void {
     for (const [id, room] of this.mainRooms) {
       room.selectOutline.visible = id === this.selected;
       room.hoverOutline.visible = id === this.hovered && id !== this.selected;
-      // Gently brighten room walls on hover
       for (const m of room.wallMats) {
         m.emissive.setHex(id === this.hovered ? 0xffffff : 0x000000);
         m.emissiveIntensity = id === this.hovered ? (this.theme === "dark" ? 0.1 : 0.08) : 0;
@@ -462,7 +598,7 @@ export class Office {
     }
   }
 
-  // ------------------------------------------------------------------ input & resize
+  // ------------------------------------------------------------------ input & lifecycle
 
   private handleResize(): void {
     const w = this.host.clientWidth || 1;
@@ -471,6 +607,7 @@ export class Office {
     this.labels.setSize(w, h);
     this.camRig.refit(this.host);
     this.cardsDirty = true;
+    this.requestRender();
   }
 
   private hitTest(e: MouseEvent): OfficeHit | null {
@@ -502,6 +639,7 @@ export class Office {
       if (this.layout) this.camRig.flyToFilter(this.layout, this.filter);
     }
     this.opts.onSelect(h);
+    this.requestRender();
   };
 
   private onDouble = (e: MouseEvent): void => {
@@ -512,49 +650,93 @@ export class Office {
   };
 
   private onVisibility = (): void => {
-    if (!document.hidden && this.active && !this.frameId) {
+    if (document.hidden) {
+      cancelAnimationFrame(this.frameId);
+      this.frameId = 0;
+    } else if (this.active) {
       this.clock.getDelta();
-      this.frameId = requestAnimationFrame(this.loop);
+      this.requestRender();
     }
   };
 
-  // ------------------------------------------------------------------ render loop
+  private onWindowFocus = (): void => {
+    this.windowFocused = true;
+    if (this.active && !document.hidden) this.requestRender();
+  };
+
+  private onWindowBlur = (): void => {
+    this.windowFocused = false;
+  };
+
+  // ------------------------------------------------------------------ demand render loop (Section D)
+
+  private requestRender(): void {
+    this.renderDirty = true;
+    if (!this.active || document.hidden) return;
+    if (!this.frameId) {
+      this.clock.getDelta();
+      this.frameId = requestAnimationFrame(this.loop);
+    }
+  }
 
   private loop = (now: number): void => {
-    if (!this.active || document.hidden) {
-      this.frameId = 0;
+    this.frameId = 0;
+    if (!this.active || document.hidden) return;
+
+    const interacting = this.camRig.isTweening || now < this.fastUntil;
+    const targetFps = !this.windowFocused ? 15 : interacting ? 60 : 30;
+    const minInterval = 1000 / targetFps - 2;
+    if (!this.renderDirty && now - this.lastFrame < minInterval) {
+      this.frameId = requestAnimationFrame(this.loop);
       return;
     }
-    this.frameId = requestAnimationFrame(this.loop);
-
-    const fast = this.camRig.isTweening || now < this.fastUntil;
-    if (!fast && now - this.lastFrame < 1000 / 30 - 2) return;
     this.lastFrame = now;
+    this.renderDirty = false;
 
+    const t0 = performance.now();
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.getElapsedTime();
 
-    // Smooth room hover lift (0.08 units)
+    // Smooth room hover lift (settles cleanly to zero delta so static scene stops drawing)
+    let liftAnimating = false;
     const liftK = 1 - Math.exp(-dt * 12);
     for (const [id, room] of this.mainRooms) {
       const targetY = room.baseY + (id === this.hovered ? 0.08 : 0);
-      room.group.position.y += (targetY - room.group.position.y) * liftK;
+      const diff = targetY - room.group.position.y;
+      if (Math.abs(diff) > 0.0008) {
+        room.group.position.y += diff * liftK;
+        liftAnimating = true;
+      } else if (diff !== 0) {
+        room.group.position.y = targetY;
+      }
     }
 
-    // Subtle bridge server rack LED shimmer
-    if (this.atrium) {
-      const baseInt = this.theme === "dark" ? 1.35 : 0.75;
-      this.atrium.bridgeLeds.forEach((m, i) => {
-        m.emissiveIntensity = baseInt + Math.sin(t * (2.4 + i * 0.7) + i * 1.9) * 0.3;
-      });
+    // Pulse working room status lamps only while at least one agent is actively working
+    if (this.hasWorking) {
+      const pulse = 1.15 + Math.sin(t * 4.5) * 0.45;
+      for (const [id, room] of this.mainRooms) {
+        if (this.agentMap.get(id)?.state === "working") {
+          room.statusBulbMat.emissiveIntensity = pulse;
+        }
+      }
+      if (this.atrium && this.agentMap.get(this.atrium.id)?.state === "working") {
+        this.atrium.statusBulbMat.emissiveIntensity = pulse;
+      }
     }
 
-    const moved = this.camRig.update(dt);
-    this.refreshCardVisibility();
+    const camMoved = this.camRig.update(dt);
+    if (camMoved) this.cardsDirty = true;
+
+    // Card visibility & screen-space collision run ONLY on camera or data change (Section D)
+    if (this.cardsDirty) {
+      this.refreshCardVisibility();
+    }
+
     this.renderer.render(this.scene, this.camRig.camera);
     this.labels.render(this.scene, this.camRig.camera);
+    this.renderCount++;
 
-    if (moved || this.cardsDirty) {
+    if (this.cardsDirty) {
       resolveCardCollisions(
         this.cards,
         this.agentMap,
@@ -564,6 +746,25 @@ export class Office {
         { filter: this.filter, selected: this.selected, hovered: this.hovered },
       );
       this.cardsDirty = false;
+    }
+
+    const frameMs = performance.now() - t0;
+    // Skip the first 2 cold shader-compile frames when computing steady-state frame duration
+    if (this.renderCount > 2) {
+      this.frameSamples.push(frameMs);
+      if (this.frameSamples.length > 60) this.frameSamples.shift();
+    }
+
+    // Dev-only performance telemetry (stripped in production builds)
+    if (import.meta.env.DEV && now - this.lastDevLog > 5000) {
+      this.lastDevLog = now;
+      console.debug("[Office v4]", this.getStats());
+    }
+
+    // Demand rendering: stop rAF loop completely when static (0 draws until next event!)
+    const needsContinue = interacting || liftAnimating || this.hasWorking || this.renderDirty || this.cardsDirty;
+    if (needsContinue) {
+      this.frameId = requestAnimationFrame(this.loop);
     }
   };
 }

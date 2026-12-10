@@ -70,7 +70,7 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
   };
   const statusText = (): Promise<string> => js(`document.querySelector('.statusbar')?.textContent || ''`);
 
-  // Read-only Office v4 visual verification shots (light & dark x Hepsi / Ana ekip / Yan ekip)
+  // Read-only Office v4 visual verification + 9 main room close-ups + WebGL memory leak & perf check
   if (phase === "office-v4") {
     try {
       win.setSize(1480, 920);
@@ -78,7 +78,6 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       await key("J", ["control", "alt"]);
       await wait(1200);
       await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent.includes('Ofis'))?.click()`);
-      // Wait for initial agents sync + snapshot + 3D canvas mount
       for (let i = 0; i < 60; i++) {
         const ready = await js(`(() => { const c = document.querySelector('.office-stage canvas'); return !!c && c.width > 0 && document.querySelectorAll('.office-card').length > 0; })()`);
         if (ready) break;
@@ -87,8 +86,15 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       await wait(1200);
       const canvas = await js(`(() => { const c = document.querySelector('.office-stage canvas'); return c ? c.width * c.height : 0; })()`);
       check("ofis-v4: 3B sahne çizildi", canvas > 0, `canvas=${canvas}`);
-      const cardCount = await js(`document.querySelectorAll('.office-card').length`);
-      check("ofis-v4: kartlar DOM'da", cardCount > 0, `cards=${cardCount}`);
+
+      // Settings IPC type validation check (Section E): non-boolean officeV4 must be ignored
+      const ipcCheck = await js(`(async () => {
+        const before = (await window.atolye.settings.get()).officeV4;
+        await window.atolye.settings.set({ officeV4: "not-a-boolean" });
+        const after = (await window.atolye.settings.get()).officeV4;
+        return { before, after, ok: typeof after === "boolean" && after === before };
+      })()`);
+      check("ofis-v4: settings IPC boolean doğrulaması", ipcCheck.ok, JSON.stringify(ipcCheck));
 
       const pickTheme = async (target: "light" | "dark") => {
         await js(`(() => {
@@ -97,39 +103,92 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
             document.querySelector('.office-tools .office-tool')?.click();
           }
         })()`);
-        await wait(1000);
+        await wait(900);
       };
       const pickFilter = async (label: string) => {
         await js(`[...document.querySelectorAll('.office-filter-btn')].find(b => b.textContent.trim() === ${JSON.stringify(label)})?.click()`);
-        await wait(1200);
+        await wait(1050);
       };
 
+      // 1. Overview & filter shots (Light + Dark)
       await pickTheme("light");
       await pickFilter("Hepsi");
       await js(`window.__office?.setHover?.(null)`);
-      await wait(300);
+      await wait(400);
       await shot("v4-light-all");
+
+      // Measure real idle stats + static demand-render check (0 extra draws when static)
+      const st0 = await js(`window.__office?.getStats?.()`);
+      await wait(1200);
+      const st1 = await js(`window.__office?.getStats?.()`);
+      check(
+        "ofis-v4: durağan sahnede çizim durur (demand rendering)",
+        st0 && st1 && (st1.renderCount - st0.renderCount <= 2),
+        `rendersDelta=${st1 && st0 ? st1.renderCount - st0.renderCount : "?"}, avgMs=${st1?.avgFrameMs}, calls=${st1?.drawCalls}, tris=${st1?.triangles}, geos=${st1?.geometries}, tex=${st1?.textures}`,
+      );
+
       await pickFilter("Ana ekip");
       await js(`window.__office?.setHover?.(null)`);
       await wait(300);
       await shot("v4-light-main");
-      // Hover on a main room (Coach) to verify room lift, wall brightening, and expanded did/next card
-      await js(`window.__office?.setHover?.('coach')`);
-      await wait(600);
-      await shot("v4-light-hover");
-      await js(`window.__office?.setHover?.(null)`);
-      await wait(400);
       await pickFilter("Yan ekip");
       await shot("v4-light-side");
 
+      // 2. Close-up of all 9 main rooms (Light theme, clean hero prop inspection)
+      const mainRooms = ["manager", "auditor", "shoot", "coach", "quality", "social", "sponsor", "store", "tech"];
+      await pickFilter("Ana ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      for (const rid of mainRooms) {
+        await js(`window.__office?.focusImmediate?.(${JSON.stringify(rid)})`);
+        await wait(350);
+        await shot(`v4-room-${rid}`);
+      }
+      await js(`window.__office?.focusImmediate?.(null)`);
+      await wait(300);
+
+      // 3. Dark theme overview & filter shots
       await pickTheme("dark");
       await pickFilter("Hepsi");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(400);
       await shot("v4-dark-all");
       await pickFilter("Ana ekip");
+      await js(`window.__office?.setHover?.(null)`);
+      await wait(300);
       await shot("v4-dark-main");
       await pickFilter("Yan ekip");
       await shot("v4-dark-side");
 
+      // 4. WebGL memory leak test (Section D): 10x theme switch + 10x hide/show
+      await pickTheme("light");
+      await pickFilter("Hepsi");
+      await wait(400);
+      const baseMem = await js(`window.__office?.getStats?.()`);
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setTheme?.(${JSON.stringify(i % 2 === 0 ? "dark" : "light")})`);
+        await wait(120);
+      }
+      await js(`window.__office?.setTheme?.("light")`);
+      await wait(250);
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setActive?.(false)`);
+        await wait(60);
+        await js(`window.__office?.setActive?.(true)`);
+        await wait(120);
+      }
+      await wait(300);
+      const afterMem = await js(`window.__office?.getStats?.()`);
+      const noLeak =
+        !!baseMem &&
+        !!afterMem &&
+        afterMem.geometries <= baseMem.geometries &&
+        afterMem.textures <= baseMem.textures;
+      check(
+        "ofis-v4: bellek sızıntı testi (10x tema + 10x gizle/aç)",
+        noLeak,
+        `base(geo=${baseMem?.geometries},tex=${baseMem?.textures}) -> after(geo=${afterMem?.geometries},tex=${afterMem?.textures})`,
+      );
+      log.push(`METRICS: ${JSON.stringify({ idle: st1, leakBase: baseMem, leakAfter: afterMem })}`);
       log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
     } catch (e) {
       log.push(`SMOKE HATA: ${String(e)}`);

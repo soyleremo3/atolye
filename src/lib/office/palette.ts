@@ -1,59 +1,39 @@
 /**
- * Theme palettes, department color families, and procedural Canvas textures for Office v4.
- * Warm cream isometric diorama in Light mode, architectural twilight studio with crisp base rim in Dark mode.
- * Pastel palette with zero pure black.
+ * Theme palettes, Section B room identity colors, and procedural Canvas textures for Office v4.
+ * Color discipline (Section A.1): each room = 1 primary wall color + 1 lighter tone (rug/accent)
+ * + shared neutrals (cream floor, light wood, off-white/grey fixtures). Max 3 colors per room.
  */
 import * as THREE from "three";
 import type { DeptId } from "../departments";
+import { clipSafe } from "./sanitize";
 import type { OfficeTheme } from "./types";
 
 export type OfficePalette = {
-  /** Main tabletop diorama upper surface. */
   deckTop: number;
-  /** Diorama thick side bevel. */
   deckSide: number;
-  /** Recessed plinth under the diorama. */
   plinth: number;
-  /** Soft rim trim / bevel edge separating diorama base from background (especially crisp in Dark theme). */
   baseRim: number;
   baseRimEmissive: number;
   baseRimIntensity: number;
-  /** Lighter walkway path strip between main rooms. */
   walkway: number;
-  /** Lower stepped Side Hall floor. */
   sideFloor: number;
-  /** Main room interior cream floor. */
   roomFloor: number;
-  /** Faded planned room/desk tint. */
   plannedFloor: number;
-  /** Manager atrium warm oak inlay floor. */
   atriumFloor: number;
-  /** Lower wainscoting wall tone (two-tone walls). */
   wainscot: number;
-  /** Primary warm oak wood. */
   wood: number;
-  /** Darker walnut trim / legs. */
   woodDark: number;
-  /** Light maple / birch accent wood. */
   woodLight: number;
-  /** Soft cream fabric / cushions. */
   cream: number;
-  /** Off-white frames, papers, trims. */
   offWhite: number;
-  /** Soft dark charcoal (never pure black). */
   charcoal: number;
-  /** Metallic laptop shell. */
   metal: number;
-  /** Frosted glass tint for side hall partitions. */
   glass: number;
-  /** Warm lamp shade & glow. */
   lampShade: number;
   lampEmissive: number;
   lampIntensity: number;
-  /** Low-poly foliage palette. */
   foliage: [number, number, number];
   terracotta: number;
-  /** Lighting rig. */
   hemiSky: number;
   hemiGround: number;
   hemiInt: number;
@@ -64,7 +44,6 @@ export type OfficePalette = {
   rimColor: number;
   rimInt: number;
   exposure: number;
-  /** Selection and hover accents. */
   selectColor: number;
   hoverColor: number;
   wallDelta: number;
@@ -118,8 +97,8 @@ export const PALETTES: Record<OfficeTheme, OfficePalette> = {
     exposure: 1.03,
     selectColor: 0xe86538,
     hoverColor: 0xd9734a,
-    wallDelta: 0.05,
-    rugDelta: 0.02,
+    wallDelta: 0.04,
+    rugDelta: 0.12,
     floorTextAlpha: 0.86,
     floorTextDelta: -0.34,
     screenBg: "#252c3b",
@@ -180,34 +159,34 @@ export const PALETTES: Record<OfficeTheme, OfficePalette> = {
   },
 };
 
-/** Pastel wall base hues derived from DEPTS colors. */
+/** Section B room identity colors — distinct, professional, muted-pastel (no pure neon primaries). */
 export const ROOM_ACCENTS: Record<string, number> = {
-  manager: 0xe58a72, // yonetim warm coral
-  auditor: 0xdf947d, // yonetim muted salmon
-  shoot: 0x729ee0, // muhendislik sky cobalt
-  coach: 0x67b0d6, // muhendislik ocean mist
-  quality: 0x7f95de, // muhendislik periwinkle
-  social: 0xebaa56, // buyume warm apricot
-  sponsor: 0xebb955, // buyume butter gold
-  store: 0xe69f58, // buyume amber honey
-  tech: 0x9c86d6, // istihbarat soft lavender
+  manager: 0xdf7b63, // coral + cream
+  auditor: 0xc77a86, // dusty rose (gül kurusu)
+  shoot: 0x4f6fa8, // navy-blue (lacivert-mavi)
+  coach: 0x5ea6d8, // sky blue (gök mavisi)
+  quality: 0x49a4b0, // cyan (camgöbeği)
+  social: 0xd8aa45, // mustard yellow (hardal sarı)
+  sponsor: 0xe39460, // peach-orange (şeftali-turuncu)
+  store: 0x48afa3, // turquoise (turkuaz)
+  tech: 0x8d79cc, // lavender-purple (lavanta-mor)
 };
 
 export const DEPT_PASTELS: Record<DeptId, number> = {
-  yonetim: 0xe58a72,
-  muhendislik: 0x70a2df,
-  buyume: 0xebb255,
-  istihbarat: 0x9c86d6,
+  yonetim: 0xdf7b63,
+  muhendislik: 0x5b95cf,
+  buyume: 0xdea64b,
+  istihbarat: 0x8d79cc,
 };
 
-/** Muted side-hall palette for cozy low-profile dog beds (warm oat, linen, stone, soft clay, muted sage). */
+/** Muted side-hall palette for cozy low-profile dog beds. */
 export const LOUNGE_BED_COLORS = [
-  0xd9cbb6, // warm oat
-  0xcfc2ae, // soft stone
-  0xdcc3ae, // muted peach sand
-  0xc6c9bc, // dusty sage linen
-  0xd5beaa, // warm clay
-  0xc8c3bd, // dove grey-beige
+  0xd9cbb6,
+  0xcfc2ae,
+  0xdcc3ae,
+  0xc6c9bc,
+  0xd5beaa,
+  0xc8c3bd,
 ];
 
 export function hexStr(n: number): string {
@@ -220,7 +199,7 @@ export function shadeColor(n: number, deltaL: number, deltaS = 0): number {
   c.getHSL(hsl);
   c.setHSL(
     hsl.h,
-    Math.max(0.04, Math.min(0.92, hsl.s + deltaS)),
+    Math.max(0.04, Math.min(0.88, hsl.s + deltaS)),
     Math.max(0.08, Math.min(0.94, hsl.l + deltaL)),
   );
   return c.getHex();
@@ -242,7 +221,6 @@ export function makeCanvasTexture(
   return tex;
 }
 
-/** Shared wall-to-floor ambient occlusion gradient strip texture. */
 export function makeAoTexture(pal: OfficePalette): THREE.CanvasTexture {
   return makeCanvasTexture(64, 64, (g) => {
     const grad = g.createLinearGradient(0, 0, 0, 64);
@@ -256,10 +234,9 @@ export function makeAoTexture(pal: OfficePalette): THREE.CanvasTexture {
 
 export type RugPattern = "diamond" | "stripes" | "chevron" | "dots" | "woven";
 
-/** Procedural woven rug texture with department accent pattern. */
 export function makeRugTexture(accent: number, pal: OfficePalette, pattern: RugPattern): THREE.CanvasTexture {
-  const base = shadeColor(accent, pal.rugDelta, -0.06);
-  const light = shadeColor(base, 0.16, -0.05);
+  const base = shadeColor(accent, pal.rugDelta, -0.1);
+  const light = shadeColor(base, 0.14, -0.06);
   const deep = shadeColor(base, -0.1, 0.02);
 
   return makeCanvasTexture(512, 320, (g) => {
@@ -295,13 +272,9 @@ export function makeRugTexture(accent: number, pal: OfficePalette, pattern: RugP
       }
     } else if (pattern === "stripes") {
       g.fillStyle = hexStr(light);
-      for (let y = 62; y < 270; y += 44) {
-        g.fillRect(46, y, 420, 14);
-      }
+      for (let y = 62; y < 270; y += 44) g.fillRect(46, y, 420, 14);
       g.fillStyle = hexStr(deep);
-      for (let y = 84; y < 260; y += 44) {
-        g.fillRect(62, y, 388, 5);
-      }
+      for (let y = 84; y < 260; y += 44) g.fillRect(62, y, 388, 5);
     } else if (pattern === "chevron") {
       g.strokeStyle = hexStr(light);
       g.lineWidth = 10;
@@ -315,7 +288,6 @@ export function makeRugTexture(accent: number, pal: OfficePalette, pattern: RugP
         g.stroke();
       }
     } else if (pattern === "woven") {
-      // Calm, understated woven mat for the cozy lounge corner
       g.strokeStyle = hexStr(light);
       g.lineWidth = 3;
       for (let y = 52; y <= 268; y += 22) {
@@ -351,7 +323,7 @@ export function makeRugTexture(accent: number, pal: OfficePalette, pattern: RugP
   });
 }
 
-/** Bold, high-contrast architectural floor label readable even at overview ("Hepsi") zoom. */
+/** Bold architectural floor label (text clipped safely for canvas rendering). */
 export function makeFloorLabelTexture(
   text: string,
   accent: number,
@@ -359,6 +331,7 @@ export function makeFloorLabelTexture(
   align: CanvasTextAlign = "center",
   fontSize = 112,
 ): THREE.CanvasTexture {
+  const safe = clipSafe(text, 28).toLocaleUpperCase("tr");
   return makeCanvasTexture(1024, 184, (g) => {
     g.font = `900 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
     g.fillStyle = hexStr(shadeColor(accent, pal.floorTextDelta, 0.04));
@@ -366,16 +339,17 @@ export function makeFloorLabelTexture(
     g.textBaseline = "middle";
     g.textAlign = align;
     const x = align === "center" ? 512 : align === "right" ? 996 : 24;
-    g.fillText(text.toLocaleUpperCase("tr"), x, 94, 976);
+    g.fillText(safe, x, 94, 976);
   });
 }
 
-/** Coach tactical whiteboard basketball half-court texture. */
-export function makeCourtBoardTexture(isDark: boolean): THREE.CanvasTexture {
+// ------------------------------------------------------------------ Section B procedural wall art textures
+
+export function makeCourtBoardTexture(isDark: boolean, accent: number): THREE.CanvasTexture {
   return makeCanvasTexture(512, 320, (g) => {
-    g.fillStyle = isDark ? "#232a38" : "#fdfbf6";
+    g.fillStyle = isDark ? "#232c3d" : "#fdfbf6";
     g.fillRect(0, 0, 512, 320);
-    g.strokeStyle = isDark ? "#5d7399" : "#c7b8a3";
+    g.strokeStyle = hexStr(shadeColor(accent, isDark ? 0.12 : -0.15));
     g.lineWidth = 4;
     g.strokeRect(20, 20, 472, 280);
     g.strokeRect(180, 20, 152, 130);
@@ -385,23 +359,22 @@ export function makeCourtBoardTexture(isDark: boolean): THREE.CanvasTexture {
     g.beginPath();
     g.arc(256, 62, 185, 0.14 * Math.PI, 0.86 * Math.PI);
     g.stroke();
-    g.strokeStyle = "#e86538";
+    g.strokeStyle = "#d96c43";
     g.lineWidth = 5;
     g.beginPath();
     g.moveTo(120, 225);
     g.quadraticCurveTo(190, 155, 240, 110);
     g.stroke();
-    g.fillStyle = "#4f86d9";
-    g.font = "800 32px sans-serif";
+    g.fillStyle = hexStr(accent);
+    g.font = "900 34px sans-serif";
     g.fillText("X", 108, 242);
     g.fillText("X", 365, 225);
-    g.fillStyle = "#e86538";
+    g.fillStyle = "#d96c43";
     g.fillText("O", 242, 118);
     g.fillText("O", 322, 148);
   });
 }
 
-/** Auditor wall clock dial texture. */
 export function makeClockTexture(isDark: boolean): THREE.CanvasTexture {
   return makeCanvasTexture(256, 256, (g) => {
     g.fillStyle = isDark ? "#2c3446" : "#fffdf8";
@@ -431,14 +404,138 @@ export function makeClockTexture(isDark: boolean): THREE.CanvasTexture {
     g.moveTo(128, 128);
     g.lineTo(176, 86);
     g.stroke();
-    g.fillStyle = "#e86538";
+    g.fillStyle = "#df7b63";
     g.beginPath();
     g.arc(128, 128, 9, 0, Math.PI * 2);
     g.fill();
   });
 }
 
-/** Manager Atrium live status screen canvas updater. */
+export function makeWallDecorTexture(
+  kind: "chart" | "court" | "calendar" | "testgrid" | "socialgrid" | "leads" | "rules" | "radar",
+  accent: number,
+  isDark: boolean,
+): THREE.CanvasTexture {
+  const bg = isDark ? "#262f42" : "#fcf9f2";
+  const ink = isDark ? "#d8e0f0" : "#4a423b";
+  const muted = isDark ? "#66748f" : "#c4b7a4";
+  const acc = hexStr(accent);
+  const accSoft = hexStr(shadeColor(accent, isDark ? -0.05 : 0.2));
+
+  return makeCanvasTexture(256, 192, (g) => {
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 256, 192);
+    g.strokeStyle = muted;
+    g.lineWidth = 4;
+    g.strokeRect(8, 8, 240, 176);
+
+    if (kind === "chart") {
+      // Framed audit bar/schedule chart
+      g.fillStyle = acc;
+      g.fillRect(20, 20, 216, 18);
+      for (let i = 0; i < 4; i++) {
+        const y = 52 + i * 30;
+        g.fillStyle = muted;
+        g.fillRect(24, y, 42, 12);
+        g.fillStyle = i % 2 === 0 ? acc : accSoft;
+        g.fillRect(76, y, 60 + i * 28, 12);
+      }
+    } else if (kind === "court") {
+      // Minimal basketball half-court blueprint
+      g.strokeStyle = acc;
+      g.lineWidth = 3;
+      g.strokeRect(24, 24, 208, 144);
+      g.strokeRect(92, 24, 72, 68);
+      g.beginPath();
+      g.arc(128, 92, 26, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(128, 42, 84, 0.15 * Math.PI, 0.85 * Math.PI);
+      g.stroke();
+    } else if (kind === "calendar") {
+      // Training calendar grid
+      g.fillStyle = acc;
+      g.fillRect(18, 18, 220, 28);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 5; c++) {
+          g.fillStyle = (r + c) % 3 === 0 ? accSoft : muted;
+          g.fillRect(24 + c * 42, 58 + r * 36, 34, 26);
+        }
+      }
+    } else if (kind === "testgrid") {
+      // Green / red QA status matrix
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 6; c++) {
+          const fail = r === 2 && c === 4;
+          g.fillStyle = fail ? "#d96b6b" : "#4fa87e";
+          g.fillRect(22 + c * 36, 26 + r * 36, 26, 26);
+        }
+      }
+    } else if (kind === "socialgrid") {
+      // 3x3 post squares collage
+      const cols = [acc, accSoft, muted];
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          g.fillStyle = cols[(r * 2 + c) % 3];
+          g.fillRect(36 + c * 62, 20 + r * 52, 52, 42);
+        }
+      }
+    } else if (kind === "leads") {
+      // Sponsor leads pinboard cards
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3; c++) {
+          const x = 22 + c * 74;
+          const y = 26 + r * 74;
+          g.fillStyle = (r + c) % 2 === 0 ? accSoft : bg;
+          g.fillRect(x, y, 62, 58);
+          g.strokeStyle = acc;
+          g.lineWidth = 2;
+          g.strokeRect(x, y, 62, 58);
+          g.fillStyle = acc;
+          g.beginPath();
+          g.arc(x + 31, y + 8, 4, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    } else if (kind === "rules") {
+      // Store rules checklist board
+      g.fillStyle = acc;
+      g.fillRect(20, 20, 216, 20);
+      for (let i = 0; i < 4; i++) {
+        const y = 54 + i * 30;
+        g.fillStyle = acc;
+        g.beginPath();
+        g.arc(32, y + 6, 6, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = ink;
+        g.fillRect(48, y + 2, 168 - i * 16, 8);
+      }
+    } else {
+      // Tech radar poster
+      const cx = 128;
+      const cy = 96;
+      g.strokeStyle = acc;
+      g.lineWidth = 2.5;
+      for (const r of [22, 44, 66]) {
+        g.beginPath();
+        g.arc(cx, cy, r, 0, Math.PI * 2);
+        g.stroke();
+      }
+      g.beginPath();
+      g.moveTo(cx - 72, cy);
+      g.lineTo(cx + 72, cy);
+      g.moveTo(cx, cy - 72);
+      g.lineTo(cx, cy + 72);
+      g.stroke();
+      g.fillStyle = acc;
+      g.beginPath();
+      g.arc(cx + 34, cy - 24, 6, 0, Math.PI * 2);
+      g.arc(cx - 26, cy + 18, 5, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+}
+
 export function drawAtriumScreen(
   canvas: HTMLCanvasElement,
   workingCount: number,

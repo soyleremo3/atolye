@@ -14,6 +14,7 @@
  */
 import { deptOf, tierOf, type DeptId, type TierId } from "../departments";
 import type { OfficeAgent, OfficeFilter } from "./types";
+export { clipSafe, escHtml, ROOM_HERO_PROPS, safeState, sanitizeAgent } from "./sanitize";
 
 export type Vec3 = { x: number; y: number; z: number };
 export type Rect = { x: number; z: number; w: number; d: number };
@@ -157,8 +158,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: ROW0_X0, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
     deskLocal: [2.85, 1.4],
     chairLocal: [2.85, 2.12],
-    bedLocal: [1.2, 3.22],
-    waypointLocal: [2.2, 2.8],
+    bedLocal: [0.95, 2.95],
+    waypointLocal: [2.15, 2.75],
   },
   {
     id: "coach",
@@ -167,8 +168,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: ROW0_X0 + ROW0_W + GAP, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
     deskLocal: [2.85, 1.4],
     chairLocal: [2.85, 2.12],
-    bedLocal: [1.2, 3.22],
-    waypointLocal: [2.2, 2.8],
+    bedLocal: [0.95, 2.95],
+    waypointLocal: [2.15, 2.75],
   },
   {
     id: "quality",
@@ -177,8 +178,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: ROW0_X0 + (ROW0_W + GAP) * 2, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
     deskLocal: [2.85, 1.4],
     chairLocal: [2.85, 2.12],
-    bedLocal: [1.2, 3.22],
-    waypointLocal: [2.2, 2.8],
+    bedLocal: [0.95, 2.95],
+    waypointLocal: [2.15, 2.75],
   },
   // Row 1 — Auditor | Manager Atrium (wall-less) | Social
   {
@@ -188,8 +189,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: -HALF_W, z: ROW1_Z, w: 4.7, d: ROW1_D },
     deskLocal: [2.72, 1.44],
     chairLocal: [2.72, 2.16],
-    bedLocal: [1.15, 3.3],
-    waypointLocal: [2.1, 2.85],
+    bedLocal: [0.95, 3.05],
+    waypointLocal: [2.05, 2.8],
   },
   {
     id: "manager",
@@ -198,8 +199,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: -HALF_W + 4.7 + GAP, z: ROW1_Z, w: 10.36, d: ROW1_D },
     deskLocal: [5.18, 1.98],
     chairLocal: [5.18, 2.78],
-    bedLocal: [2.3, 3.38],
-    waypointLocal: [3.8, 3.1],
+    bedLocal: [1.95, 3.18],
+    waypointLocal: [3.6, 3.0],
   },
   {
     id: "social",
@@ -208,8 +209,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: HALF_W - 4.7, z: ROW1_Z, w: 4.7, d: ROW1_D },
     deskLocal: [2.72, 1.44],
     chairLocal: [2.72, 2.16],
-    bedLocal: [1.15, 3.3],
-    waypointLocal: [2.1, 2.85],
+    bedLocal: [0.95, 3.05],
+    waypointLocal: [2.05, 2.8],
   },
   // Row 2 — Tech | Sponsor | Store (+ right staircase landing)
   {
@@ -219,8 +220,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: -HALF_W, z: ROW2_Z, w: 4.7, d: ROW2_D },
     deskLocal: [2.72, 1.4],
     chairLocal: [2.72, 2.12],
-    bedLocal: [1.15, 3.2],
-    waypointLocal: [2.1, 2.78],
+    bedLocal: [0.95, 2.92],
+    waypointLocal: [2.05, 2.72],
   },
   {
     id: "sponsor",
@@ -229,8 +230,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: -HALF_W + 4.7 + GAP, z: ROW2_Z, w: 5.8, d: ROW2_D },
     deskLocal: [3.2, 1.4],
     chairLocal: [3.2, 2.12],
-    bedLocal: [1.3, 3.2],
-    waypointLocal: [2.4, 2.78],
+    bedLocal: [1.1, 2.95],
+    waypointLocal: [2.35, 2.72],
   },
   {
     id: "store",
@@ -239,8 +240,8 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     rect: { x: -HALF_W + 4.7 + GAP + 5.8 + GAP, z: ROW2_Z, w: 5.8, d: ROW2_D },
     deskLocal: [3.2, 1.4],
     chairLocal: [3.2, 2.12],
-    bedLocal: [1.3, 3.2],
-    waypointLocal: [2.4, 2.78],
+    bedLocal: [1.1, 2.95],
+    waypointLocal: [2.35, 2.72],
   },
 ];
 
@@ -503,15 +504,15 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
 
   const bounds = { minX, maxX, minZ, maxZ, w: maxX - minX, d: maxZ - minZ };
 
-  // Exact 3D framing boxes for each filter preset
+  // Exact 3D framing boxes for each filter preset ("all" ~10% tighter, equal top/bottom margins)
   const presetBoxes: Record<OfficeFilter, Box3Data> = {
     all: {
-      minX: bounds.minX - 0.45,
-      maxX: bounds.maxX + 0.45,
-      minY: SIDE_ELEVATION - 0.65,
-      maxY: WALL_HEIGHT + 0.15,
-      minZ: bounds.minZ - 0.45,
-      maxZ: bounds.maxZ + 0.45,
+      minX: bounds.minX + 0.45,
+      maxX: bounds.maxX - 0.45,
+      minY: SIDE_ELEVATION - 0.35,
+      maxY: WALL_HEIGHT - 0.15,
+      minZ: bounds.minZ + 0.45,
+      maxZ: bounds.maxZ - 0.45,
     },
     main: {
       minX: MAIN_DECK.x + 1.0,

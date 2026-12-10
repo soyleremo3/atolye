@@ -14,15 +14,15 @@
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { WALL_HEIGHT, type AgentSlot } from "./layout";
+import { clipSafe, escHtml } from "./sanitize";
 import type { OfficeAgent, OfficeFilter, OfficeState } from "./types";
 
-const escHtml = (s: string) =>
-  s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+const clip = clipSafe;
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
-/** Recent completion window (10 min): older side "done" states render as idle/waiting (grey), never green. */
-const RECENT_DONE_MS = 10 * 60_000;
+/** Recent completion window for main roles (24 h): older "done" shows grey "boşta · son iş ...". */
+const MAIN_RECENT_DONE_MS = 24 * 60 * 60_000;
+/** Recent completion window for side roles (10 min): older side "done" renders as idle/waiting (grey). */
+const SIDE_RECENT_DONE_MS = 10 * 60_000;
 
 const MAIN_CARD_LABELS: Record<string, string> = {
   manager: "Yönetici",
@@ -59,13 +59,18 @@ export type CardEntry = {
   obj: CSS2DObject;
 };
 
-/** Determines visual status for dots/badges (old side-role "done" displays as idle/waiting grey). */
+/**
+ * Determines visual status for dots/lamps/badges:
+ * - Main role "done" older than 24 h displays as grey "idle" (never green).
+ * - Side role "done" older than 10 min displays as grey "idle" ("yönetici iş verince").
+ */
 export function displayStateOf(slot: AgentSlot, agent: OfficeAgent, nowMs = Date.now()): OfficeState {
   if (agent.state === "planned") return "planned";
   if (agent.state === "working" || agent.state === "blocked" || agent.state === "failed") return agent.state;
-  if (slot.tier === "side" && agent.state === "done") {
+  if (agent.state === "done") {
     const t = agent.lastRun ? Date.parse(agent.lastRun) : NaN;
-    if (Number.isNaN(t) || nowMs - t > RECENT_DONE_MS) return "idle";
+    const windowMs = slot.tier === "side" ? SIDE_RECENT_DONE_MS : MAIN_RECENT_DONE_MS;
+    if (Number.isNaN(t) || nowMs - t > windowMs) return "idle";
   }
   return agent.state;
 }
@@ -87,8 +92,8 @@ export function createCard(
 
   const obj = new CSS2DObject(el);
   if (slot.kind === "atrium") {
-    // Back-left edge of Atrium so it never covers the central floor/desk
-    obj.position.set(slot.rect.x + 2.35, slot.elevation + WALL_HEIGHT + 0.12, slot.rect.z + 0.45);
+    // Centered cleanly above the status monolith so it NEVER covers the bridge server rack or info shelf
+    obj.position.set(slot.rect.x + slot.rect.w / 2, slot.elevation + WALL_HEIGHT + 0.34, slot.rect.z + 0.58);
   } else if (slot.kind === "main-room") {
     // Anchored above the room's back-left wall corner so the room floor stays completely clear
     obj.position.set(slot.rect.x + 0.45, slot.elevation + WALL_HEIGHT + 0.42, slot.rect.z + 0.42);

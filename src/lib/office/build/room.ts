@@ -1,7 +1,10 @@
 /**
- * Main-team room builder: two-tone walls (wainscoting + pastel upper + cap + wall-floor AO),
- * patterned woven rug, floor label along front edge, desk + laptop (+ dual screen for Engineering),
- * chair, dog bed, plant, wall frames, and role-specific signature prop.
+ * Main-team room builder (Section A & B):
+ * - 3-color discipline: 1 primary wall color (back) + 1 lighter tone (left wall + rug) + shared neutrals
+ * - Status lamp at door/wall corner matching agent state color
+ * - Abstract per-room canvas screen content (dims when idle, glows when working)
+ * - Floor label positioned cleanly on the front-right/center edge, never overlapping the dog bed
+ * - Hero prop + helpers + single wall decor, >= 40% free floor
  */
 import * as THREE from "three";
 import { WALL_HEIGHT, WALL_THICKNESS, type AgentSlot } from "../layout";
@@ -14,14 +17,23 @@ import {
   type RugPattern,
 } from "../palette";
 import type { OfficeAgent } from "../types";
-import { makeChair, makeDogBed, makeMainDesk, makePlant, makeWallFrame, type BuildKit } from "./furniture";
+import {
+  makeChair,
+  makeDogBed,
+  makeMainDesk,
+  makePlant,
+  makeStatusLamp,
+  type BuildKit,
+} from "./furniture";
 import { buildRoomProp } from "./props";
+import { makeRoomScreenTexture } from "./screens";
 
 export type BuiltRoom = {
   id: string;
   slot: AgentSlot;
   group: THREE.Group;
   screenMat: THREE.MeshStandardMaterial;
+  statusBulbMat: THREE.MeshStandardMaterial;
   selectOutline: THREE.LineSegments;
   hoverOutline: THREE.LineSegments;
   wallMats: THREE.MeshStandardMaterial[];
@@ -35,7 +47,6 @@ const DEPT_RUG: Record<string, RugPattern> = {
   istihbarat: "dots",
 };
 
-/** Short, crisp architectural room names stamped on each main room's front floor edge. */
 const FLOOR_NAMES: Record<string, string> = {
   shoot: "Shoot Motoru",
   coach: "Coach",
@@ -62,13 +73,13 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   floor.position.set(w / 2, 0.06, d / 2);
   g.add(floor);
 
-  // Two-tone walls (back wall + left wall): lower cream wainscoting + upper pastel accent + trim cap
-  const upperColor = shadeColor(accent, faded ? (kit.isDark ? -0.1 : 0.2) : pal.wallDelta);
-  const upperWallMat = kit.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: upperColor, roughness: 0.86 }),
-  );
+  // Color discipline (Section A.1): back wall = primary room color; left wall = lighter tone
+  const backColor = shadeColor(accent, faded ? (kit.isDark ? -0.1 : 0.2) : pal.wallDelta);
+  const sideColor = shadeColor(backColor, kit.isDark ? 0.06 : 0.09, -0.05);
+  const backWallMat = kit.trackMaterial(new THREE.MeshStandardMaterial({ color: backColor, roughness: 0.86 }));
+  const leftWallMat = kit.trackMaterial(new THREE.MeshStandardMaterial({ color: sideColor, roughness: 0.86 }));
   const lowerWallMat = kit.mat(pal.wainscot, { roughness: 0.88 });
-  const trimMat = kit.mat(shadeColor(upperColor, kit.isDark ? 0.14 : -0.14), { roughness: 0.72 });
+  const trimMat = kit.mat(shadeColor(backColor, kit.isDark ? 0.14 : -0.14), { roughness: 0.72 });
 
   const wainscotH = 0.72;
   const upperH = WALL_HEIGHT - wainscotH;
@@ -77,7 +88,7 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   const backLow = kit.rbox(w, wainscotH, WALL_THICKNESS, lowerWallMat, 0.02);
   backLow.position.set(w / 2, 0.12 + wainscotH / 2, WALL_THICKNESS / 2);
   g.add(backLow);
-  const backUp = kit.rbox(w, upperH, WALL_THICKNESS, upperWallMat, 0.03);
+  const backUp = kit.rbox(w, upperH, WALL_THICKNESS, backWallMat, 0.03);
   backUp.position.set(w / 2, 0.12 + wainscotH + upperH / 2, WALL_THICKNESS / 2);
   g.add(backUp);
   const backRail = kit.rbox(w, 0.045, WALL_THICKNESS + 0.035, trimMat, 0.015, false);
@@ -87,11 +98,11 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   backCap.position.set(w / 2, 0.12 + WALL_HEIGHT + 0.025, WALL_THICKNESS / 2);
   g.add(backCap);
 
-  // Left wall
+  // Left wall (lighter tone)
   const leftLow = kit.rbox(WALL_THICKNESS, wainscotH, d, lowerWallMat, 0.02);
   leftLow.position.set(WALL_THICKNESS / 2, 0.12 + wainscotH / 2, d / 2);
   g.add(leftLow);
-  const leftUp = kit.rbox(WALL_THICKNESS, upperH, d, upperWallMat, 0.03);
+  const leftUp = kit.rbox(WALL_THICKNESS, upperH, d, leftWallMat, 0.03);
   leftUp.position.set(WALL_THICKNESS / 2, 0.12 + wainscotH + upperH / 2, d / 2);
   g.add(leftUp);
   const leftRail = kit.rbox(WALL_THICKNESS + 0.035, 0.045, d, trimMat, 0.015, false);
@@ -101,43 +112,50 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   leftCap.position.set(WALL_THICKNESS / 2, 0.12 + WALL_HEIGHT + 0.025, d / 2);
   g.add(leftCap);
 
-  // Wall-floor fake AO strips along back & left seams
+  // Wall-floor AO strips
   const aoBack = kit.aoStrip(w - WALL_THICKNESS, 0.36);
   aoBack.position.set(w / 2 + WALL_THICKNESS / 2, 0.123, WALL_THICKNESS + 0.18);
   g.add(aoBack);
-
   const aoLeft = kit.aoStrip(d - WALL_THICKNESS, 0.36);
   aoLeft.rotation.z = Math.PI / 2;
   aoLeft.position.set(WALL_THICKNESS + 0.18, 0.123, d / 2 + WALL_THICKNESS / 2);
   g.add(aoLeft);
 
-  // Patterned woven rug
+  // Patterned rug (positioned cleanly under center/desk zone so >=40% cream floor & front label stay clear)
   const rugPattern = DEPT_RUG[slot.department] ?? "diamond";
   const rugTex = kit.trackTexture(makeRugTexture(accent, pal, rugPattern));
   const rugMat = kit.trackMaterial(new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.96 }));
-  const rugW = Math.min(2.85, w * 0.56);
-  const rug = new THREE.Mesh(kit.planeGeo(rugW, 1.55), rugMat);
+  const rugW = Math.min(2.65, w * 0.52);
+  const rug = new THREE.Mesh(kit.planeGeo(rugW, 1.48), rugMat);
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(w * 0.48, 0.126, d * 0.67);
+  rug.position.set(w * 0.56, 0.126, d * 0.57);
   rug.receiveShadow = true;
   g.add(rug);
 
-  // Room name printed large & bold along front edge of floor (readable at "Hepsi" zoom)
+  // Bold floor name label along the open front edge (completely clear of dog bed & props!)
   const floorTitle = FLOOR_NAMES[slot.id] ?? agent.label;
-  const labelTex = kit.trackTexture(makeFloorLabelTexture(floorTitle, accent, pal, "center", 122));
+  const labelTex = kit.trackTexture(makeFloorLabelTexture(floorTitle, accent, pal, "right", 118));
   const labelMat = kit.trackMaterial(new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false }));
-  const labelMesh = new THREE.Mesh(kit.planeGeo(Math.min(w - 0.35, 4.35), 0.78), labelMat);
+  const labelW = Math.min(w - 1.15, 3.85);
+  const labelMesh = new THREE.Mesh(kit.planeGeo(labelW, 0.72), labelMat);
   labelMesh.rotation.x = -Math.PI / 2;
-  labelMesh.position.set(w / 2, 0.129, d - 0.38);
+  labelMesh.position.set(w - labelW / 2 - 0.22, 0.129, d - 0.36);
   g.add(labelMesh);
 
-  // Desk + chair
+  // Status lamp mounted at front end of left wall (door/entry corner, visible at Hepsi zoom!)
+  const { group: lampGroup, bulbMat: statusBulbMat } = makeStatusLamp(kit);
+  lampGroup.position.set(WALL_THICKNESS + 0.02, 1.56, d - 0.38);
+  g.add(lampGroup);
+
+  // Desk + abstract per-room screen content + chair
+  const screenTex = kit.trackTexture(makeRoomScreenTexture(slot.prop ?? "shoot"));
   const deskX = slot.desk.x - slot.rect.x;
   const deskZ = slot.desk.z - slot.rect.z;
   const { group: deskGroup, screenMat } = makeMainDesk(kit, {
-    width: Math.min(2.0, w * 0.38),
+    width: Math.min(1.92, w * 0.37),
     accent,
-    dualMonitor: slot.department === "muhendislik",
+    screenTex,
+    dualMonitor: slot.id === "shoot" || slot.department === "muhendislik",
   });
   deskGroup.position.set(deskX, 0.12, deskZ);
   g.add(deskGroup);
@@ -146,25 +164,17 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   chair.position.set(slot.chair.x - slot.rect.x, 0.12, slot.chair.z - slot.rect.z);
   g.add(chair);
 
-  // Dog bed
-  const bed = makeDogBed(kit, accent, 1.0);
+  // Dog bed (tucked neatly at front-left, away from front-right floor label!)
+  const bed = makeDogBed(kit, accent, 0.9);
   bed.position.set(slot.bed.x - slot.rect.x, 0.12, slot.bed.z - slot.rect.z);
   g.add(bed);
 
-  // Potted low-poly plant in back-right corner
-  const plant = makePlant(kit, index % 2 === 0 ? 1.08 : 0.94, index);
-  plant.position.set(w - 0.48, 0.12, 0.56);
+  // Compact potted plant in back-right corner
+  const plant = makePlant(kit, 0.88, index);
+  plant.position.set(w - 0.44, 0.12, 0.52);
   g.add(plant);
 
-  // Wall art frames on back wall (raised for taller walls)
-  const frameCount = w >= 5.2 ? 2 : 1;
-  for (let i = 0; i < frameCount; i++) {
-    const f = makeWallFrame(kit, accent, i === 0 && frameCount === 1);
-    f.position.set(w * 0.42 + i * 0.76, 1.56, WALL_THICKNESS + 0.025);
-    g.add(f);
-  }
-
-  // Role-specific custom 3D prop
+  // Section B room hero prop + helpers + single wall decor
   if (slot.prop) {
     g.add(buildRoomProp(kit, slot.prop, w, d, accent));
   }
@@ -193,9 +203,10 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
     slot,
     group: g,
     screenMat,
+    statusBulbMat,
     selectOutline,
     hoverOutline,
-    wallMats: [upperWallMat],
+    wallMats: [backWallMat, leftWallMat],
     baseY: slot.elevation,
   };
 }

@@ -35,7 +35,7 @@ export class OfficeCamera {
   readonly camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
   readonly controls: OrbitControls;
   private tween: TweenState | null = null;
-  private insets = { left: 16, right: 326, top: 62, bottom: 60 };
+  private insets = { left: 16, right: 326, top: 60, bottom: 60 };
   private hostSize = { w: 1200, h: 720 };
   private activeBox: Box3Data | null = null;
   private activeMargin = 0.065;
@@ -135,7 +135,7 @@ export class OfficeCamera {
   resetToFilter(layout: OfficeLayout, filter: OfficeFilter, host: HTMLElement): void {
     this.updateFrustum(host);
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.065 : filter === "main" ? 0.045 : 0.055;
+    const margin = filter === "all" ? 0.032 : filter === "main" ? 0.045 : 0.055;
     this.activeBox = box;
     this.activeMargin = margin;
     const t = this.computeTargetForBox(box, margin);
@@ -172,7 +172,7 @@ export class OfficeCamera {
 
   flyToFilter(layout: OfficeLayout, filter: OfficeFilter, immediate = false): void {
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.065 : filter === "main" ? 0.045 : 0.055;
+    const margin = filter === "all" ? 0.032 : filter === "main" ? 0.045 : 0.055;
     this.flyToBox(box, margin, 0.7, immediate);
   }
 

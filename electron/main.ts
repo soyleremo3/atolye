@@ -408,16 +408,28 @@ function handle(channel: string, fn: Handler): void {
 function registerIpc(): void {
   handle("settings:get", () => ({ ...settings, dark: nativeTheme.shouldUseDarkColors }));
   handle("settings:set", (patch: Partial<Settings>) => {
-    const allowed: (keyof Settings)[] = ["theme", "fontSize", "editorFont", "readableWidth", "spellcheck", "defaultMode", "session", "bookmarks", "palette", "accent", "openAtLogin", "officeV4"];
-    for (const key of allowed) if (patch && key in patch) (settings as any)[key] = (patch as any)[key];
-    if (patch?.theme) {
+    if (!patch || typeof patch !== "object") return { ...settings, dark: nativeTheme.shouldUseDarkColors };
+    // Strict type validation on settings fields (Section E)
+    if (patch.theme === "system" || patch.theme === "dark" || patch.theme === "light") settings.theme = patch.theme;
+    if (typeof patch.fontSize === "number" && Number.isFinite(patch.fontSize)) settings.fontSize = Math.min(24, Math.max(12, Math.round(patch.fontSize)));
+    if (patch.editorFont === "sans" || patch.editorFont === "mono") settings.editorFont = patch.editorFont;
+    if (typeof patch.readableWidth === "boolean") settings.readableWidth = patch.readableWidth;
+    if (typeof patch.spellcheck === "boolean") settings.spellcheck = patch.spellcheck;
+    if (patch.defaultMode === "edit" || patch.defaultMode === "split" || patch.defaultMode === "read") settings.defaultMode = patch.defaultMode;
+    if (patch.palette && ["kum", "okyanus", "orman", "lavanta", "klasik"].includes(patch.palette)) settings.palette = patch.palette;
+    if (typeof patch.accent === "string") settings.accent = patch.accent.slice(0, 24);
+    if (typeof patch.openAtLogin === "boolean") settings.openAtLogin = patch.openAtLogin;
+    if (typeof patch.officeV4 === "boolean") settings.officeV4 = patch.officeV4;
+    if (Array.isArray(patch.bookmarks) && patch.bookmarks.every((x) => typeof x === "string")) settings.bookmarks = patch.bookmarks.slice(0, 500);
+    if (patch.session && typeof patch.session === "object") settings.session = { ...settings.session, ...patch.session };
+    if (patch.theme) {
       nativeTheme.themeSource = settings.theme;
       const { bg, fg } = themeColors();
       win?.setTitleBarOverlay({ color: bg, symbolColor: fg, height: 38 });
       win?.setBackgroundColor(bg);
     }
-    if (patch && "spellcheck" in patch) win?.webContents.session.setSpellCheckerEnabled(!!settings.spellcheck);
-    if (patch && "openAtLogin" in patch) applyLoginItem();
+    if ("spellcheck" in patch) win?.webContents.session.setSpellCheckerEnabled(!!settings.spellcheck);
+    if ("openAtLogin" in patch) applyLoginItem();
     saveSettingsSoon();
     return { ...settings, dark: nativeTheme.shouldUseDarkColors };
   });

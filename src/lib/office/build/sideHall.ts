@@ -74,6 +74,7 @@ export function buildSideHall(
   // ---------------- InstancedMesh for all side desks, laptops, chairs, glass dividers ----------------
   if (n > 0) {
     const deskTopGeo = kit.rboxGeo(1.38, 0.06, 0.68, 0.025);
+    const deskStripGeo = kit.rboxGeo(1.34, 0.014, 0.075, 0.006);
     const deskLegGeo = kit.cylGeo(0.024, 0.02, 0.62, 8);
     const laptopBaseGeo = kit.rboxGeo(0.42, 0.022, 0.28, 0.01);
     const laptopLidGeo = kit.rboxGeo(0.42, 0.26, 0.02, 0.01);
@@ -82,7 +83,8 @@ export function buildSideHall(
     const chairPostGeo = kit.cylGeo(0.028, 0.028, 0.3, 8);
     const dividerGeo = kit.rboxGeo(0.035, 0.42, 0.68, 0.01);
 
-    const topInst = new THREE.InstancedMesh(deskTopGeo, kit.mat(pal.wood, { roughness: 0.78 }), n);
+    const topInst = new THREE.InstancedMesh(deskTopGeo, kit.mat(pal.woodLight, { roughness: 0.78 }), n);
+    const stripInst = new THREE.InstancedMesh(deskStripGeo, kit.mat(0xffffff, { roughness: 0.72 }), n);
     const legInst = new THREE.InstancedMesh(deskLegGeo, kit.mat(pal.woodDark, { roughness: 0.84 }), n * 4);
     const lbaseInst = new THREE.InstancedMesh(laptopBaseGeo, kit.mat(pal.metal, { roughness: 0.48, metalness: 0.2 }), n);
     const llidInst = new THREE.InstancedMesh(laptopLidGeo, kit.mat(pal.metal, { roughness: 0.48, metalness: 0.2 }), n);
@@ -108,12 +110,18 @@ export function buildSideHall(
       const cx = slot.chair.x;
       const cz = slot.chair.z;
 
-      // Tabletop
+      // Tabletop + thin department-colored accent strip (Section B Side Hall language)
       dummy.position.set(dx, floorY + 0.64, dz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       topInst.setMatrixAt(i, dummy.matrix);
+
+      color.setHex(shadeColor(deptCol, planned ? (kit.isDark ? -0.24 : 0.24) : kit.isDark ? -0.1 : 0.02));
+      dummy.position.set(dx, floorY + 0.676, dz - 0.28);
+      dummy.updateMatrix();
+      stripInst.setMatrixAt(i, dummy.matrix);
+      stripInst.setColorAt(i, color);
 
       // 4 legs
       const legOffsets: [number, number][] = [
@@ -222,6 +230,7 @@ export function buildSideHall(
     });
 
     topInst.instanceMatrix.needsUpdate = true;
+    stripInst.instanceMatrix.needsUpdate = true;
     legInst.instanceMatrix.needsUpdate = true;
     lbaseInst.instanceMatrix.needsUpdate = true;
     llidInst.instanceMatrix.needsUpdate = true;
@@ -229,10 +238,11 @@ export function buildSideHall(
     backInst.instanceMatrix.needsUpdate = true;
     postInst.instanceMatrix.needsUpdate = true;
     divInst.instanceMatrix.needsUpdate = true;
+    if (stripInst.instanceColor) stripInst.instanceColor.needsUpdate = true;
     if (seatInst.instanceColor) seatInst.instanceColor.needsUpdate = true;
     if (backInst.instanceColor) backInst.instanceColor.needsUpdate = true;
 
-    g.add(topInst, legInst, lbaseInst, llidInst, seatInst, backInst, postInst, divInst);
+    g.add(topInst, stripInst, legInst, lbaseInst, llidInst, seatInst, backInst, postInst, divInst);
   }
 
   // ---------------- Compact Cozy Corner (low-profile dog beds in muted side-hall tones, 2 loose rows) ----------------
