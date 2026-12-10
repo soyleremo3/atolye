@@ -704,7 +704,7 @@ if (brainModPath) {
     `stanceSamples=${stanceZs.length}, drift=${(drift * 1000).toFixed(1)} mm`,
   );
 
-  // 14. Stage 2b Strict Quantitative Pose Checks on REAL skinned SDF mesh vertices (public/models/dog-v2.glb)
+  // 14. Stage 2c Strict Quantitative Pose & Shape Checks across ALL 13 Studio Variants (real skinned SDF GLB!)
   const glbBuf = fs.readFileSync(path.resolve(__dirname, "..", "public", "models", "dog-v2.glb"));
   const jsonLen = glbBuf.readUInt32LE(12);
   const gltf = JSON.parse(glbBuf.subarray(20, 20 + jsonLen).toString("utf8"));
@@ -718,38 +718,169 @@ if (brainModPath) {
     if (acc.componentType === 5121) return new Uint8Array(glbBuf.buffer, glbBuf.byteOffset + off, acc.count * comps);
     return new Uint16Array(glbBuf.buffer, glbBuf.byteOffset + off, acc.count * comps);
   };
-  const prim0 = gltf.meshes.find((m) => m.name === "dog_semi_straight").primitives[0];
-  const restPos = readAcc(prim0.attributes.POSITION);
-  const skinJ = readAcc(prim0.attributes.JOINTS_0);
-  const skinW = readAcc(prim0.attributes.WEIGHTS_0);
-  const vCount = restPos.length / 3;
+
+  const smoothstep01 = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  // Pre-build exact sculpted rest-pose vertex buffers for all 13 studio variants (matching dogModel.ts paintDogCoat!)
+  const variantMeshes = studioCatalog.map((entry) => {
+    const spec = entry.spec;
+    const archName = `dog_${spec.earStyle}_${spec.tailStyle}`;
+    const prim = gltf.meshes.find((m) => m.name === archName).primitives[0];
+    const basePos = readAcc(prim.attributes.POSITION);
+    const baseNorm = readAcc(prim.attributes.NORMAL);
+    const skinJ = readAcc(prim.attributes.JOINTS_0);
+    const skinW = readAcc(prim.attributes.WEIGHTS_0);
+    const restPos = new Float32Array(basePos);
+    const vCount = restPos.length / 3;
+
+    // Apply exact per-variant snout & fluff shaping from dogModel.ts
+    const snoutDelta = (spec.snoutScale - 1.0) * 0.032;
+    const fluffDelta = (spec.fluff - 0.65) * 0.014;
+    let standMinY = Infinity;
+    let standMaxY = -Infinity;
+    let standMinZ = Infinity;
+    let standMaxZ = -Infinity;
+    let noseIdx = 0;
+    let maxNoseZ = -Infinity;
+    for (let i = 0; i < vCount; i++) {
+      let x = restPos[i * 3];
+      let y = restPos[i * 3 + 1];
+      let z = restPos[i * 3 + 2];
+      if (Math.abs(snoutDelta) > 1e-4 && z > 0.35 && y > 0.49 && y < 0.62) {
+        z += snoutDelta * smoothstep01(0.35, 0.44, z);
+      }
+      if (Math.abs(fluffDelta) > 1e-4) {
+        const chestW = Math.exp(-(((z - 0.2) ** 2) / 0.012 + ((y - 0.365) ** 2) / 0.012));
+        const cheekW = Math.exp(-(((Math.abs(x) - 0.085) ** 2) / 0.005 + ((z - 0.28) ** 2) / 0.008 + ((y - 0.545) ** 2) / 0.006));
+        const push = (chestW + cheekW * 0.85) * fluffDelta;
+        if (push !== 0) {
+          x += baseNorm[i * 3] * push;
+          y += baseNorm[i * 3 + 1] * push;
+          z += baseNorm[i * 3 + 2] * push;
+        }
+      }
+      restPos[i * 3] = x;
+      restPos[i * 3 + 1] = y;
+      restPos[i * 3 + 2] = z;
+      if (y < standMinY) standMinY = y;
+      if (y > standMaxY) standMaxY = y;
+      if (z < standMinZ) standMinZ = z;
+      if (z > standMaxZ) standMaxZ = z;
+      if (z > maxNoseZ && y > 0.5 && y < 0.6) {
+        maxNoseZ = z;
+        noseIdx = i;
+      }
+    }
+    return {
+      id: entry.id,
+      archName,
+      spec,
+      restPos,
+      skinJ,
+      skinW,
+      vCount,
+      standHeight: standMaxY - Math.min(0, standMinY),
+      bodyLength: standMaxZ - standMinZ,
+      noseIdx,
+    };
+  });
 
   const THREE = require("three");
   const poseRig = createHeadlessDogRig({ ...vManager1, scale: 1.0 });
   const poseBrain = new DogAnimationBrain(poseRig, { seed: 9 });
   const invBinds = poseRig.skeleton.boneInverses;
+  const boneIndex = {};
+  poseRig.skeleton.bones.forEach((b, i) => {
+    boneIndex[b.name] = i;
+  });
 
-  /** Computes true Linear-Blend-Skinned min Y across all 3,400+ real mesh vertices in current bone pose. */
-  const computeSkinnedMinY = () => {
+  const EAR_TAIL_SET = new Set([
+    boneIndex.earL,
+    boneIndex.earLTip,
+    boneIndex.earR,
+    boneIndex.earRTip,
+    boneIndex.tail0,
+    boneIndex.tail1,
+    boneIndex.tail2,
+    boneIndex.tail3,
+  ]);
+  const BODY_TRUNK_SET = new Set([boneIndex.root, boneIndex.spine0, boneIndex.spine1, boneIndex.spine2]);
+  const HIPS_SET = new Set([boneIndex.root, boneIndex.spine0, boneIndex.upperLegBL, boneIndex.upperLegBR]);
+  const TAIL_TIP_SET = new Set([boneIndex.tail2, boneIndex.tail3]);
+  const JAW_SET = new Set([boneIndex.jaw]);
+
+  const computeBoneMats = () => {
     poseRig.root.updateMatrixWorld(true);
     poseRig.skeleton.update();
-    const boneMats = poseRig.skeleton.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, invBinds[i]));
+    return poseRig.skeleton.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, invBinds[i]));
+  };
+
+  /** Evaluates true Linear-Blend-Skinned vertex metrics for one variant in the current skeleton pose. */
+  const evalSkinnedVariant = (vm, boneMats) => {
     let minY = Infinity;
+    let maxY = -Infinity;
+    let maxYNoEarTail = -Infinity;
+    let minBodyY = Infinity;
+    let minHipsY = Infinity;
+    let nosePos = new THREE.Vector3();
+    let tailTipPos = new THREE.Vector3();
+    let tailTipCount = 0;
+    let minChinY = Infinity;
+    let chinPos = new THREE.Vector3();
+
+    const { restPos, skinJ, skinW, vCount, noseIdx } = vm;
     for (let i = 0; i < vCount; i++) {
       const vx = restPos[i * 3];
       const vy = restPos[i * 3 + 1];
       const vz = restPos[i * 3 + 2];
+      let px = 0;
       let py = 0;
+      let pz = 0;
+      let domBone = skinJ[i * 4];
+      let domW = -1;
+      let trunkW = 0;
+      let hipsW = 0;
+      let tailTipW = 0;
+      let jawW = 0;
       for (let k = 0; k < 4; k++) {
         const w = skinW[i * 4 + k];
         if (w <= 0) continue;
-        const e = boneMats[skinJ[i * 4 + k]].elements;
-        // Row 1 of column-major Matrix4: e[1]*x + e[5]*y + e[9]*z + e[13]
+        const j = skinJ[i * 4 + k];
+        if (w > domW) {
+          domW = w;
+          domBone = j;
+        }
+        if (BODY_TRUNK_SET.has(j)) trunkW += w;
+        if (HIPS_SET.has(j)) hipsW += w;
+        if (TAIL_TIP_SET.has(j)) tailTipW += w;
+        if (JAW_SET.has(j)) jawW += w;
+        const e = boneMats[j].elements;
+        px += w * (e[0] * vx + e[4] * vy + e[8] * vz + e[12]);
         py += w * (e[1] * vx + e[5] * vy + e[9] * vz + e[13]);
+        pz += w * (e[2] * vx + e[6] * vy + e[10] * vz + e[14]);
       }
       if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      if (!EAR_TAIL_SET.has(domBone) && py > maxYNoEarTail) maxYNoEarTail = py;
+      if (trunkW >= 0.45 && py < minBodyY) minBodyY = py;
+      if (hipsW >= 0.45 && py < minHipsY) minHipsY = py;
+      if (i === noseIdx) nosePos.set(px, py, pz);
+      if (tailTipW >= 0.6) {
+        tailTipPos.x += px;
+        tailTipPos.y += py;
+        tailTipPos.z += pz;
+        tailTipCount++;
+      }
+      if (jawW >= 0.35 && py < minChinY) {
+        minChinY = py;
+        chinPos.set(px, py, pz);
+      }
     }
-    return minY;
+    if (tailTipCount > 0) tailTipPos.multiplyScalar(1 / tailTipCount);
+    return { minY, maxY, maxYNoEarTail, minBodyY, minHipsY, nosePos, tailTipPos, chinPos };
   };
 
   const samplePoseAt = (clipName, tSec) => {
@@ -757,12 +888,17 @@ if (brainModPath) {
     poseBrain.playClip(clipName, 0);
     const steps = Math.max(1, Math.ceil(tSec / (1 / 60)));
     for (let i = 0; i < steps; i++) poseBrain.update(tSec / steps);
-    poseRig.root.updateMatrixWorld(true);
+    return computeBoneMats();
   };
 
   const getBonePos = (name) => new THREE.Vector3().setFromMatrixPosition(poseRig.bones[name].matrixWorld);
+  const getBoneFwd = (name) => {
+    const q = new THREE.Quaternion();
+    poseRig.bones[name].getWorldQuaternion(q);
+    return new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+  };
 
-  // 14a. No vertex > 5 mm below its support surface across ALL key poses!
+  // 14a. No vertex > 5 mm below its support surface across ALL 13 variants & ALL 9 key poses!
   const surfaceCases = [
     { name: "idle", clip: "idle", t: 0.5, surfaceY: 0.0 },
     { name: "sit", clip: "sit", t: 0.55, surfaceY: 0.0 },
@@ -774,19 +910,128 @@ if (brainModPath) {
     { name: "walk(stance)", clip: "walk", t: 0.16, surfaceY: 0.0 },
     { name: "done(land)", clip: "done", t: 1.75, surfaceY: 0.0 },
   ];
-  const minYReport = [];
   let worstBelowMm = 0;
+  let worstBelowWho = "";
+  const restGaps = [];
   for (const c of surfaceCases) {
-    samplePoseAt(c.clip, c.t);
-    const minY = computeSkinnedMinY();
-    const belowMm = (c.surfaceY - minY) * 1000;
-    if (belowMm > worstBelowMm) worstBelowMm = belowMm;
-    minYReport.push(`${c.name}:${((minY - c.surfaceY) * 1000).toFixed(1)}mm`);
+    const mats = samplePoseAt(c.clip, c.t);
+    for (const vm of variantMeshes) {
+      const ev = evalSkinnedVariant(vm, mats);
+      const belowMm = (c.surfaceY - ev.minY) * 1000;
+      if (belowMm > worstBelowMm) {
+        worstBelowMm = belowMm;
+        worstBelowWho = `${c.name}/${vm.id}`;
+      }
+      // Track resting body-part gap specifically for sit, blocked, work, sleep, failed!
+      if (c.clip === "sit" || c.clip === "blocked" || c.clip === "work") {
+        restGaps.push({ pose: c.name, variant: vm.id, gapMm: (ev.minHipsY - c.surfaceY) * 1000 });
+      } else if (c.clip === "sleep" || c.clip === "failed") {
+        restGaps.push({ pose: c.name, variant: vm.id, gapMm: (ev.minBodyY - c.surfaceY) * 1000 });
+      }
+    }
   }
   check(
-    "dog-v2 pose: no vertex > 5 mm below support surface in any key pose",
+    "dog-v2 pose (13 variants): no vertex > 5 mm below support surface in any key pose",
     worstBelowMm <= 5.0,
-    `worstBelow=${worstBelowMm.toFixed(1)}mm (${minYReport.join(", ")})`,
+    `worstBelow=${worstBelowMm.toFixed(1)}mm (${worstBelowWho || "none"})`,
+  );
+
+  // 14a-2. Resting body-part gap within 0..3 mm (hips on floor/chair, body on bed, chest/belly on floor) across ALL 13 variants!
+  const worstPosGap = restGaps.reduce((a, b) => (b.gapMm > a.gapMm ? b : a));
+  const worstNegGap = restGaps.reduce((a, b) => (b.gapMm < a.gapMm ? b : a));
+  const gapSummaryByPose = ["sit", "blocked", "work(chair)", "sleep(bed)", "failed(sphinx)"].map((p) => {
+    const list = restGaps.filter((g) => g.pose === p).map((g) => g.gapMm);
+    return `${p}:[${Math.min(...list).toFixed(1)}..${Math.max(...list).toFixed(1)}mm]`;
+  });
+  check(
+    "dog-v2 pose (13 variants): resting body gap within 0..3 mm (sit/blocked/work hips, sleep body, failed chest)",
+    worstPosGap.gapMm <= 3.0 && worstNegGap.gapMm >= 0.0,
+    `range=[${worstNegGap.gapMm.toFixed(1)}..${worstPosGap.gapMm.toFixed(1)}mm] (${gapSummaryByPose.join(", ")})`,
+  );
+
+  // 14e. Sleep donut shape checks across ALL 13 variants!
+  const sleepMats = samplePoseAt("sleep", 0.5);
+  const sleepHeadPos = getBonePos("head");
+  const sleepHeadFwd = getBoneFwd("head").setY(0).normalize();
+  const sleepPelvisFwd = getBoneFwd("spine0").setY(0).normalize();
+  const sleepYawDeg = (Math.acos(Math.max(-1, Math.min(1, sleepHeadFwd.dot(sleepPelvisFwd)))) * 180) / Math.PI;
+  const HEAD_RADIUS = 0.098;
+  const sleepHeadErrCm = Math.abs(sleepHeadPos.y - (0.06 + HEAD_RADIUS)) * 100;
+  let worstSleepHeightRatio = 0;
+  let worstSleepHeightVar = "";
+  let worstSleepCurlRatio = 0;
+  let worstSleepCurlVar = "";
+  for (const vm of variantMeshes) {
+    const ev = evalSkinnedVariant(vm, sleepMats);
+    const hRatio = (ev.maxY - 0.06) / vm.standHeight;
+    if (hRatio > worstSleepHeightRatio) {
+      worstSleepHeightRatio = hRatio;
+      worstSleepHeightVar = vm.id;
+    }
+    const noseTailDist = ev.nosePos.distanceTo(ev.tailTipPos);
+    const curlRatio = noseTailDist / vm.bodyLength;
+    if (curlRatio > worstSleepCurlRatio) {
+      worstSleepCurlRatio = curlRatio;
+      worstSleepCurlVar = vm.id;
+    }
+  }
+  check(
+    "dog-v2 sleep (13 variants): curled donut (height<=45%, head<=4cm of bed+r, nose-tail<=35%, yaw>=120°)",
+    worstSleepHeightRatio <= 0.45 &&
+      sleepHeadErrCm <= 4.0 &&
+      worstSleepCurlRatio <= 0.35 &&
+      sleepYawDeg >= 120,
+    `maxH=${(worstSleepHeightRatio * 100).toFixed(1)}%(${worstSleepHeightVar}), headErr=${sleepHeadErrCm.toFixed(1)}cm, noseTail=${(worstSleepCurlRatio * 100).toFixed(1)}%(${worstSleepCurlVar}), yaw=${sleepYawDeg.toFixed(1)}°`,
+  );
+
+  // 14f. Sphinx (`failed`) shape checks across ALL 13 variants!
+  const sphinxMats = samplePoseAt("failed", 0.5);
+  const pelvisZ = getBonePos("spine0").z;
+  const chestZ = getBonePos("spine2").z;
+  const pawFLp = getBonePos("pawFL");
+  const pawFRp = getBonePos("pawFR");
+  const pawBLp = getBonePos("pawBL");
+  const pawBRp = getBonePos("pawBR");
+  const frontPawMid = pawFLp.clone().add(pawFRp).multiplyScalar(0.5);
+  const hindBetween = pawBLp.z > pelvisZ && pawBLp.z < chestZ && pawBRp.z > pelvisZ && pawBRp.z < chestZ;
+  const frontAhead = pawFLp.z > chestZ && pawFRp.z > chestZ;
+  let worstSphinxHRatio = 0;
+  let worstSphinxHVar = "";
+  let worstChinDistCm = 0;
+  let worstChinVar = "";
+  for (const vm of variantMeshes) {
+    const ev = evalSkinnedVariant(vm, sphinxMats);
+    const hRatio = ev.maxYNoEarTail / vm.standHeight;
+    if (hRatio > worstSphinxHRatio) {
+      worstSphinxHRatio = hRatio;
+      worstSphinxHVar = vm.id;
+    }
+    // Distance from lowest chin/jaw vertex to top surface of front paws (pawMid with paw top y = pawY + 0.025)
+    const pawTop = frontPawMid.clone();
+    pawTop.y += 0.025;
+    const chinDistCm = Math.max(0, ev.chinPos.distanceTo(pawTop)) * 100;
+    if (chinDistCm > worstChinDistCm) {
+      worstChinDistCm = chinDistCm;
+      worstChinVar = vm.id;
+    }
+  }
+  check(
+    "dog-v2 sphinx (13 variants): flat sphinx (height<=55%, hind between pelvis-chest, front ahead, chin<=2cm of paws)",
+    worstSphinxHRatio <= 0.55 && hindBetween && frontAhead && worstChinDistCm <= 2.0,
+    `maxH=${(worstSphinxHRatio * 100).toFixed(1)}%(${worstSphinxHVar}), hindZ=${pawBLp.z.toFixed(3)} in [${pelvisZ.toFixed(2)},${chestZ.toFixed(2)}], frontZ=${pawFLp.z.toFixed(3)}, chinToPaws=${worstChinDistCm.toFixed(1)}cm(${worstChinVar})`,
+  );
+
+  // 14g. Sit front lower-leg bones within 15 degrees of vertical!
+  samplePoseAt("sit", 0.55);
+  const downVec = new THREE.Vector3(0, -1, 0);
+  const flDir = getBonePos("pawFL").sub(getBonePos("lowerLegFL")).normalize();
+  const frDir = getBonePos("pawFR").sub(getBonePos("lowerLegFR")).normalize();
+  const sitFlDeg = (Math.acos(Math.max(-1, Math.min(1, flDir.dot(downVec)))) * 180) / Math.PI;
+  const sitFrDeg = (Math.acos(Math.max(-1, Math.min(1, frDir.dot(downVec)))) * 180) / Math.PI;
+  check(
+    "dog-v2 sit: front lower-leg bones within 15° of vertical",
+    sitFlDeg <= 15.0 && sitFrDeg <= 15.0,
+    `FL=${sitFlDeg.toFixed(1)}°, FR=${sitFrDeg.toFixed(1)}°`,
   );
 
   // 14b. Planted contacts within 10 mm of support surfaces (floor 0, bed 0.06, chair 0.45, desk 0.75)

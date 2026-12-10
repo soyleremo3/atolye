@@ -35,7 +35,7 @@ import {
 } from "../lib/office/actor/dogIK";
 
 type StudioMode = "single" | "lineup" | "officeScale";
-type StudioAngle = "threeQuarter" | "front" | "side" | "face" | "back";
+type StudioAngle = "threeQuarter" | "front" | "side" | "top" | "face" | "back";
 type StudioTheme = "light" | "dark";
 type StudioProp = "auto" | "none" | "desk" | "bed";
 
@@ -49,6 +49,7 @@ const ANGLE_PRESETS: Record<StudioAngle, { label: string; cam: CameraPreset }> =
   threeQuarter: { label: "3/4 Açı", cam: { pos: [1.14, 0.72, 1.28], target: [0, 0.39, 0.04], fov: 32 } },
   front: { label: "Ön", cam: { pos: [0, 0.54, 1.62], target: [0, 0.4, 0.05], fov: 30 } },
   side: { label: "Yan", cam: { pos: [1.85, 0.48, 0.0], target: [0, 0.36, 0.0], fov: 31 } },
+  top: { label: "Üst", cam: { pos: [0.02, 2.25, 0.24], target: [0.0, 0.14, 0.04], fov: 34 } },
   face: { label: "Yakın Yüz", cam: { pos: [0.18, 0.62, 0.9], target: [0, 0.57, 0.34], fov: 26 } },
   back: { label: "Arka", cam: { pos: [-0.46, 0.68, -1.55], target: [0, 0.4, -0.04], fov: 31 } },
 };
@@ -895,12 +896,12 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       const padMat = new THREE.MeshStandardMaterial({ color: 0xe6d4be, roughness: 0.92 });
       const rimMat = new THREE.MeshStandardMaterial({ color: 0xc29e7a, roughness: 0.88 });
       const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.set(0.08, STUDIO_BED_TOP_Y / 2, 0.02);
+      pad.position.set(0.02, STUDIO_BED_TOP_Y / 2, -0.02);
       pad.receiveShadow = true;
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      rim.position.set(0.08, STUDIO_BED_TOP_Y + 0.014, 0.02);
+      rim.position.set(0.02, STUDIO_BED_TOP_Y + 0.014, -0.02);
       s.propRoot.add(pad, rim);
-      if (s.shadowMesh) s.shadowMesh.position.set(0.06, STUDIO_BED_TOP_Y + 0.002, -0.02);
+      if (s.shadowMesh) s.shadowMesh.position.set(0.02, STUDIO_BED_TOP_Y + 0.002, -0.02);
       s.propExtras.push({
         dispose: () => {
           padGeo.dispose();
@@ -931,7 +932,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     if (isDeskView && angle === "threeQuarter") {
       preset = { pos: [1.58, 1.24, 1.56], target: [0, 0.68, 0.14], fov: 33 };
     } else if (isDeskView && angle === "side") {
-      preset = { pos: [2.15, 0.78, 0.14], target: [0, 0.62, 0.14], fov: 32 };
+      preset = { pos: [2.32, 0.88, 0.14], target: [0, 0.68, 0.14], fov: 32 };
     }
 
     s.camera.fov = preset.fov;
@@ -954,7 +955,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       >
         <header className="dog-studio-head">
           <div className="dog-studio-title">
-            <b>Köpek Stüdyosu (v2 · Aşama 2b · IK + Mobilya)</b>
+            <b>Köpek Stüdyosu (v2 · Aşama 2c · IK + Poz Doğrulama)</b>
             <span className="dog-studio-meta">
               Köpek: {hud.dogTriangles.toLocaleString("tr")} üçgen · {hud.dogDrawCalls} draw call · {hud.bones} kemik
               {" · "}Güncelleme: {hud.animMs.toFixed(2)} ms

@@ -247,118 +247,82 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       const grabCanvas = (): Promise<string> =>
         js(`document.querySelector('.dog-studio-stage canvas').toDataURL('image/png')`);
 
-      // 1. Face & chin smoothness verification (Yönetici / Shoot / Kalite face close-ups Light + Yönetici Dark)
-      await js(`window.__dogStudio.setPropMode('none');`);
-      for (const vid of ["manager", "shoot", "quality"] as const) {
-        await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setShowGrid(false); window.__dogStudio.setVariant('${vid}'); window.__dogStudio.setClip('idle', 0); window.__dogStudio.step(0.05); window.__dogStudio.setAngle('face');`);
-        await wait(240);
-        await shot(`dog-s2b-face-${vid}-light`);
-      }
-      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('face'); window.__dogStudio.step(0.02);`);
-      await wait(220);
-      await shot("dog-s2b-face-manager-dark");
-
-      // 2. Key poses — SIDE view & 3/4 view with stand-in furniture (Light & Dark)!
-      await js(`window.__dogStudio.setPropMode('auto');`);
-      const keyPoseGroups: Array<{
-        suffix: string;
-        poses: Array<{ clip: string; t: number; title: string }>;
-      }> = [
-        {
-          suffix: "keyposes-a",
-          poses: [
-            { clip: "sit", t: 0.54, title: "sit · oturma (kalça+arka diz yerde)" },
-            { clip: "work", t: 0.62, title: "work · sandalye (0.45) + masa (0.75)" },
-            { clip: "sleep", t: 0.9, title: "sleep · yatak üstünde (0.06) kıvrık" },
-            { clip: "failed", t: 0.8, title: "failed · sfenks yatış (dirsek+diz yerde)" },
-          ],
-        },
-        {
-          suffix: "keyposes-b",
-          poses: [
-            { clip: "wake", t: 1.3, title: "play-bow · gerinme tepe noktası" },
-            { clip: "done", t: 0.82, title: "done · zıplama tepe noktası (apex)" },
-            { clip: "blocked", t: 0.9, title: "blocked · düzeltilmiş oturuş + kafa eğme" },
-            { clip: "idle_earScratch", t: 0.95, title: "idle · kulak kaşıma (oturuş)" },
-          ],
-        },
-      ];
-
+      // Stage 2c Required Screenshots:
+      // 1. Sleep ON bed (Side + 3/4 + Top) for light & dark (both straight-tail Manager & curled-tail Shoot!)
+      // 2. Failed sphinx ON floor (Side + 3/4 + Top) for light & dark
+      // 3. Sit Side view (vertical front legs + hips touching ground) + Work Side view (hips touching chair)
       for (const theme of ["light", "dark"] as const) {
         const bg = theme === "dark" ? "#192030" : "#faf4ea";
         const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setPropMode('auto');`);
-        await wait(240);
-        for (const grp of keyPoseGroups) {
-          await saveSheet(`dog-s2b-${grp.suffix}-${theme}`, 2, grp.poses.length, 540, 340, bg, fg, async () => {
-            const out: Array<{ label: string; dataUrl: string }> = [];
-            for (const p of grp.poses) {
-              await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('${p.clip}', 0); window.__dogStudio.step(${p.t});`);
-              await wait(160);
-              await js(`window.__dogStudio.setAngle('side');`);
+        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setPropMode('auto');`);
+        await wait(220);
+
+        // Sleep on bed: Side + 3/4 + Top (2 variants: manager + shoot)
+        await saveSheet(`dog-s2c-sleep-${theme}`, 3, 2, 460, 340, bg, fg, async () => {
+          const out: Array<{ label: string; dataUrl: string }> = [];
+          for (const [vid, vlabel] of [
+            ["manager", "Yönetici (düz kuyruk)"],
+            ["shoot", "Shoot (kıvrık kuyruk + dik kulak)"],
+          ] as const) {
+            await js(`window.__dogStudio.setVariant('${vid}'); window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('sleep', 0); window.__dogStudio.step(0.5);`);
+            await wait(160);
+            for (const [ang, alabel] of [
+              ["side", "YAN"],
+              ["threeQuarter", "3/4"],
+              ["top", "ÜST"],
+            ] as const) {
+              await js(`window.__dogStudio.setAngle('${ang}');`);
               await wait(140);
-              out.push({ label: `${p.title} · YAN`, dataUrl: await grabCanvas() });
-              await js(`window.__dogStudio.setAngle('threeQuarter');`);
-              await wait(140);
-              out.push({ label: `${p.title} · 3/4`, dataUrl: await grabCanvas() });
+              out.push({ label: `sleep (yatakta) · ${vlabel} · ${alabel}`, dataUrl: await grabCanvas() });
             }
-            return out;
-          });
-        }
+          }
+          return out;
+        });
+
+        // Failed sphinx on floor: Side + 3/4 + Top
+        await saveSheet(`dog-s2c-failed-${theme}`, 3, 1, 460, 340, bg, fg, async () => {
+          const out: Array<{ label: string; dataUrl: string }> = [];
+          await js(`window.__dogStudio.setVariant('manager'); window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('failed', 0); window.__dogStudio.step(0.5);`);
+          await wait(160);
+          for (const [ang, alabel] of [
+            ["side", "YAN"],
+            ["threeQuarter", "3/4"],
+            ["top", "ÜST"],
+          ] as const) {
+            await js(`window.__dogStudio.setAngle('${ang}');`);
+            await wait(140);
+            out.push({ label: `failed (sfenks yatış) · ${alabel}`, dataUrl: await grabCanvas() });
+          }
+          return out;
+        });
+
+        // Sit side view (vertical front legs + hips touching ground) + Work side view (hips touching chair 0.45)
+        await saveSheet(`dog-s2c-sit-work-side-${theme}`, 2, 1, 560, 380, bg, fg, async () => {
+          const out: Array<{ label: string; dataUrl: string }> = [];
+          await js(`window.__dogStudio.setVariant('manager'); window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('sit', 0); window.__dogStudio.step(0.55); window.__dogStudio.setAngle('side');`);
+          await wait(180);
+          out.push({ label: "sit · YAN (dik ön bacaklar, kalça zeminde)", dataUrl: await grabCanvas() });
+          await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('work', 0); window.__dogStudio.step(0.55); window.__dogStudio.setAngle('side');`);
+          await wait(180);
+          out.push({ label: "work · YAN (kalça sandalyede 0.45, patiler masada 0.75)", dataUrl: await grabCanvas() });
+          return out;
+        });
       }
 
-      // 3. Walk foot-sliding check over calibrated 0.18 m stationary ground grid (Light + Dark)
+      // Walk foot-sliding telemetry check
       let maxObservedDriftMm = 0;
-      for (const theme of ["light", "dark"] as const) {
-        const bg = theme === "dark" ? "#192030" : "#faf4ea";
-        const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('none'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('side');`);
-        await wait(240);
-        await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('walk', 0); window.__dogStudio.resetWalkPosition(-0.24);`);
-        await wait(120);
-        const stancePawZ: number[] = [];
-        await saveSheet(`dog-s2b-walk-footslide-${theme}`, 5, 1, 320, 230, bg, fg, async () => {
-          const out: Array<{ label: string; dataUrl: string }> = [];
-          const dtStep = 0.064;
-          for (let i = 0; i < 5; i++) {
-            const st = await js(`window.__dogStudio.step(${i === 0 ? 0.032 : dtStep})`);
-            stancePawZ.push(st.paws.FL[2]);
-            out.push({
-              label: `t=${(0.032 + i * dtStep).toFixed(2)}s · gövde z=${st.rootZ.toFixed(2)} · FL z=${st.paws.FL[2].toFixed(3)}`,
-              dataUrl: await grabCanvas(),
-            });
-          }
-          return out;
-        });
-        const driftMm = (Math.max(...stancePawZ) - Math.min(...stancePawZ)) * 1000;
-        maxObservedDriftMm = Math.max(maxObservedDriftMm, driftMm);
+      await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('none'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('side');`);
+      await wait(180);
+      await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('walk', 0); window.__dogStudio.resetWalkPosition(-0.24);`);
+      await wait(80);
+      const stancePawZ: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const st = await js(`window.__dogStudio.step(${i === 0 ? 0.032 : 0.064})`);
+        stancePawZ.push(st.paws.FL[2]);
       }
+      maxObservedDriftMm = (Math.max(...stancePawZ) - Math.min(...stancePawZ)) * 1000;
 
-      // 4. Full Transition Test sequence (idle -> wake -> walk -> sit -> work -> done -> walk -> sleep) Light & Dark
-      for (const theme of ["light", "dark"] as const) {
-        const bg = theme === "dark" ? "#192030" : "#faf4ea";
-        const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('auto'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('threeQuarter');`);
-        await wait(240);
-        await js(`window.__dogStudio.startTransitionTest();`);
-        await wait(100);
-        const stepOffsets = [0.5, 2.0, 1.7, 1.8, 1.6, 2.05, 2.05, 2.1];
-        await saveSheet(`dog-s2b-transition-${theme}`, 4, 2, 360, 250, bg, fg, async () => {
-          const out: Array<{ label: string; dataUrl: string }> = [];
-          for (let i = 0; i < stepOffsets.length; i++) {
-            if (i === 2 || i === 6) await js(`window.__dogStudio.resetWalkPosition(-0.22);`);
-            const st = await js(`window.__dogStudio.step(${stepOffsets[i]})`);
-            await wait(100);
-            out.push({
-              label: `${i + 1}/8 · ${st.clip} (gövde z=${st.rootZ.toFixed(2)})`,
-              dataUrl: await grabCanvas(),
-            });
-          }
-          return out;
-        });
-      }
-
-      // 5. Real CPU animation update benchmark (1 dog & 21 dogs simultaneously over 120 frames)
+      // Real CPU animation update benchmark (1 dog & 21 dogs simultaneously over 120 frames)
       const bench = await js(`window.__dogStudio.benchmark21Dogs(120)`);
       const finalStats = await js(`window.__dogStudio.getStats()`);
 
@@ -368,13 +332,13 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats }),
       );
       log.push(
-        `METRICS_DOG_S2B: ${JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats })}`,
+        `METRICS_DOG_S2C: ${JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats })}`,
       );
       log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
     } catch (e) {
       log.push(`SMOKE HATA: ${String(e)}`);
     }
-    await fs.writeFile(path.join(outDir, "log-dog-s2b.txt"), log.join("\n"), "utf8");
+    await fs.writeFile(path.join(outDir, "log-dog-s2c.txt"), log.join("\n"), "utf8");
     app.quit();
     return;
   }

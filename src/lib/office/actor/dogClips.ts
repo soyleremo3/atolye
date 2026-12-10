@@ -175,8 +175,8 @@ function standingIK(surfaceY = STUDIO_GROUND_Y): Record<LegId, LegIKTarget> {
 
 /**
  * Real Canine Sit (on ground y = 0 or chair seat y = 0.45):
- * - Hips down on support surface, spine upright ~36°, chest proud.
- * - Front legs straight & vertical supporting the chest.
+ * - Hips touching support surface (0..3 mm resting gap across all 13 variants), spine proud & upright.
+ * - Front legs straight & VERTICAL right under the shoulders (within <= 15° of vertical in side view!).
  * - Hind legs folded neatly alongside hips with hocks flat on the surface and hind paws forward!
  */
 function solveSitPose(
@@ -185,71 +185,81 @@ function solveSitPose(
   frontIKOverride?: { FL: LegIKTarget; FR: LegIKTarget },
 ): SolvedBonePose {
   const baseRot: Partial<Record<DogBoneName, EulerTuple>> = {
-    spine0: [-0.62, 0, 0],
-    spine1: [-0.22, 0, 0],
-    spine2: [0.46, 0, 0],
-    neck: [0.34, 0, 0],
-    head: [0.04, 0, 0],
-    tail0: [-0.32, 0.18, 0],
-    tail1: [0.34, 0.22, 0],
-    tail2: [0.22, 0.18, 0],
+    spine0: [-0.74, 0, 0],
+    spine1: [-0.24, 0, 0],
+    spine2: [0.54, 0, 0],
+    neck: [0.38, 0, 0],
+    head: [0.06, 0, 0],
+    tail0: [-0.08, 0.22, 0],
+    tail1: [0.18, 0.22, 0],
+    tail2: [0.14, 0.18, 0],
     ...extraRot,
   };
   return solveDogPose({
-    rootPos: [0, surfaceY - 0.225, -0.02],
+    rootPos: [0, surfaceY - 0.2515, -0.02],
     rot: baseRot,
-    ik: {
-      FL: frontIKOverride?.FL ?? {
-        pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, 0.135],
-        poleDir: [0, 0, -1],
-        minMidY: surfaceY + ELBOW_SOLE,
-      },
-      FR: frontIKOverride?.FR ?? {
-        pawWorld: [-0.092, surfaceY + FRONT_PAW_SOLE, 0.135],
-        poleDir: [0, 0, -1],
-        minMidY: surfaceY + ELBOW_SOLE,
-      },
-      BL: {
-        pawWorld: [0.115, surfaceY + HIND_PAW_SOLE, 0.085],
-        poleDir: [0, -1, -0.35],
-        minMidY: surfaceY + HOCK_SOLE,
-      },
-      BR: {
-        pawWorld: [-0.115, surfaceY + HIND_PAW_SOLE, 0.085],
-        poleDir: [0, -1, -0.35],
-        minMidY: surfaceY + HOCK_SOLE,
-      },
+    ik: (bones) => {
+      const pFL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFL.matrixWorld);
+      const pFR = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFR.matrixWorld);
+      return {
+        // Front paws straight below shoulder/chest (vertical forearms ~11° <= 15° AND cleanly ahead of hind paws!)
+        FL: frontIKOverride?.FL ?? {
+          pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, pFL.z - 0.025],
+          poleDir: [0, 0, -1],
+          minMidY: surfaceY + ELBOW_SOLE,
+        },
+        FR: frontIKOverride?.FR ?? {
+          pawWorld: [-0.092, surfaceY + FRONT_PAW_SOLE, pFR.z - 0.025],
+          poleDir: [0, 0, -1],
+          minMidY: surfaceY + ELBOW_SOLE,
+        },
+        // Hind paws folded neatly on ground/chair right beside the front paws!
+        BL: {
+          pawWorld: [0.122, surfaceY + HIND_PAW_SOLE, 0.045],
+          poleDir: [0.35, -1, -0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+        },
+        BR: {
+          pawWorld: [-0.122, surfaceY + HIND_PAW_SOLE, 0.045],
+          poleDir: [-0.35, -1, -0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+        },
+      };
     },
   });
 }
 
 /**
- * Curled Cozy Donut Sleep ON Bed (bed cushion top y = 0.06):
- * - Belly/flank resting flat ON bed surface (zero vertices below 0.06).
- * - Spine curved smoothly into a cozy C-donut, head resting gently ON front paws,
- *   tail wrapped around toward the nose, all 4 legs tucked cleanly on the bed via dynamic IK!
+ * Curled Cozy Donut Sleep Lying FLAT ON Bed (bed cushion top y = 0.06):
+ * - Belly/flank resting directly ON bed surface (0..3 mm resting gap across all 13 variants!).
+ * - Pure horizontal C-curve yaw along spine1/spine2/neck (>= 120° pelvis-to-head yaw) so neck pitches
+ *   cleanly DOWN to place the head ON the bed/paws (within 4 cm of bedTopY + headRadius, maxH <= 45%).
+ * - Tail pitches DOWN (+rotX) & curls FLAT around the +X (left) flank right up to the nose (<= 35% body length!).
  */
 function solveSleepPose(breath = 0, twitch = 0, surfaceY = STUDIO_BED_TOP_Y): SolvedBonePose {
   return solveDogPose({
-    rootPos: [0, surfaceY - 0.228 + breath * 0.004, -0.02],
+    // Centered neatly inside bed; YXZ Euler order ensures horizontal curl yaw NEVER tilts head or tail upward!
+    eulerOrder: "YXZ",
+    rootPos: [-0.14, surfaceY - 0.2556 + breath * 0.001, 0.04],
     rot: {
-      spine0: [0.06, 0.62, 0.12],
-      spine1: [0.04 + breath * 0.024, 0.68, 0.06],
-      spine2: [0.06 - breath * 0.02, 0.56, 0.04],
-      neck: [0.54, 0.45, -0.08],
-      head: [-0.22, 0.28, -0.14],
+      spine0: [0.0, 0.0, 0.04],
+      spine1: [0.02 + breath * 0.008, 0.98, 0.02],
+      spine2: [0.7 - breath * 0.008, 0.96, 0.0],
+      // Neck pitches cleanly DOWN onto the bed after horizontal spine curl; head rests flat on paws/flank!
+      neck: [0.74, 0.64, 0.0],
+      head: [-1.12, 0.42, -0.04],
       eyelidL: [1.18, 0, 0],
       eyelidR: [1.18, 0, 0],
-      earL: [-0.36, 0, -0.28 + twitch * 0.12],
-      earR: [-0.36, 0, 0.28],
-      // Tail lies completely FLAT on the bed cushion and wraps warmly around the flank toward the nose!
-      tail0: [-0.88, 0.92, 0.16],
-      tail1: [-0.32, 0.86, 0.1],
-      tail2: [-0.24, 0.84 + breath * 0.04, 0.06],
-      tail3: [-0.14, 0.72, 0.04],
+      // Ears folded flat & relaxed sideways against the skull (keeps even pointy ears <= 40% standing height!)
+      earL: [0.15, 0, -1.48 + twitch * 0.06],
+      earR: [0.15, 0, 1.48],
+      // NEGATIVE rotX pitches the -Z/+Y tail FLAT ONTO THE BED; NEGATIVE rotY wraps it around +X right to the nose!
+      tail0: [-1.04, -1.08, 0.0],
+      tail1: [-0.24, -0.96, 0.0],
+      tail2: [-0.16, -0.88 + breath * 0.02, 0.0],
+      tail3: [-0.1, -0.72, 0.0],
     },
     ik: (bones) => {
-      // Compute curled spine2 and spine0 world forward/right frames so all 4 paws tuck naturally on the bed!
       const qChest = new THREE.Quaternion();
       const qHip = new THREE.Quaternion();
       bones.spine2.getWorldQuaternion(qChest);
@@ -268,20 +278,20 @@ function solveSleepPose(breath = 0, twitch = 0, surfaceY = STUDIO_BED_TOP_Y): So
       const hindPawY = surfaceY + HIND_PAW_SOLE;
 
       return {
-        // Front paws tucked smoothly forward under the resting head on the bed cushion!
+        // Front legs tucked flat on the bed right underneath the resting chin/head!
         FL: {
-          pawWorld: [pFL.x + chestFwd.x * 0.22, pawY, pFL.z + chestFwd.z * 0.22],
-          poleDir: [chestBack.x * 0.5, -1, chestBack.z * 0.5],
-          minMidY: surfaceY + ELBOW_SOLE,
+          pawWorld: [pFL.x + chestFwd.x * 0.24, pawY, pFL.z + chestFwd.z * 0.24],
+          poleDir: [chestBack.x * 0.6, -1, chestBack.z * 0.6],
+          minMidY: surfaceY + ELBOW_SOLE + 0.014,
           pawForward: [chestFwd.x, 0, chestFwd.z],
         },
         FR: {
           pawWorld: [pFR.x + chestFwd.x * 0.24, pawY, pFR.z + chestFwd.z * 0.24],
-          poleDir: [chestBack.x * 0.5, -1, chestBack.z * 0.5],
-          minMidY: surfaceY + ELBOW_SOLE,
+          poleDir: [chestBack.x * 0.6, -1, chestBack.z * 0.6],
+          minMidY: surfaceY + ELBOW_SOLE + 0.014,
           pawForward: [chestFwd.x, 0, chestFwd.z],
         },
-        // Hind paws tucked cleanly forward alongside the curled flank on the bed!
+        // Hind legs tucked neatly forward alongside the curled body on the bed!
         BL: {
           pawWorld: [pBL.x + hipFwd.x * 0.27, hindPawY, pBL.z + hipFwd.z * 0.27],
           poleDir: [hipBack.x * 0.35, -1, hipBack.z * 0.35],
@@ -289,7 +299,7 @@ function solveSleepPose(breath = 0, twitch = 0, surfaceY = STUDIO_BED_TOP_Y): So
           pawForward: [hipFwd.x, 0, hipFwd.z],
         },
         BR: {
-          pawWorld: [pBR.x + hipFwd.x * 0.28, hindPawY, pBR.z + hipFwd.z * 0.28],
+          pawWorld: [pBR.x + hipFwd.x * 0.27, hindPawY, pBR.z + hipFwd.z * 0.27],
           poleDir: [hipBack.x * 0.35, -1, hipBack.z * 0.35],
           minMidY: surfaceY + HOCK_SOLE,
           pawForward: [hipFwd.x, 0, hipFwd.z],
@@ -300,53 +310,58 @@ function solveSleepPose(breath = 0, twitch = 0, surfaceY = STUDIO_BED_TOP_Y): So
 }
 
 /**
- * Clean Canine Sphinx Lie-Down for `failed` ON Ground (y = 0):
- * - Chest & belly resting softly on ground, spine flat.
- * - Front legs stretched straight forward along the ground with elbows on floor (ZERO chest clipping!).
- * - Hind legs tucked neatly beside hips with hocks flat on ground.
- * - Chin resting gently on/between front paws, ears back, sad drooping eyelids!
+ * Clean Canine Sphinx Lie-Down for `failed` FLAT ON Ground (y = 0):
+ * - Chest & belly resting directly ON the floor (0..3 mm resting gap across all 13 variants!).
+ * - Front legs straight forward along the ground with elbows on floor ahead of chest.
+ * - Hind legs folded neatly UNDER/BESIDE the hips (hocks flat on floor, hind paws between pelvis & chest).
+ * - Chin resting directly ON/between the front paws (<= 2 cm), ears drooped back, tail flat on floor!
  */
 function solveFailedPose(breath = 0, surfaceY = STUDIO_GROUND_Y): SolvedBonePose {
   return solveDogPose({
-    rootPos: [0, surfaceY - 0.218 + breath * 0.004, 0],
+    rootPos: [0, surfaceY - 0.2572 + breath * 0.001, 0],
     rot: {
       spine0: [0.02, 0, 0],
-      spine1: [0.02 + breath * 0.022, 0, 0],
-      spine2: [0.03 - breath * 0.018, 0, 0],
-      neck: [0.44, 0, 0],
-      head: [-0.18, 0, 0.05],
-      eyelidL: [0.58, 0, 0],
-      eyelidR: [0.58, 0, 0],
-      earL: [-0.62, 0, -0.34],
-      earR: [-0.62, 0, 0.34],
-      // Drooped flat tail resting softly on the floor (never perky when failed!)
-      tail0: [-0.76, 0.14, 0],
-      tail1: [0.04, 0.16, 0],
-      tail2: [0.02, 0.1, 0],
+      spine1: [0.02 + breath * 0.008, 0, 0],
+      spine2: [0.22 - breath * 0.006, 0, 0],
+      // Pitch neck down-forward & level head so chin rests directly ON top of the outstretched front paws!
+      neck: [0.92, 0, 0],
+      head: [-0.98, 0, 0.02],
+      eyelidL: [0.64, 0, 0],
+      eyelidR: [0.64, 0, 0],
+      earL: [-0.9, 0, -0.52],
+      earR: [-0.9, 0, 0.52],
+      // NEGATIVE rotX lays the sad -Z/+Y tail FLAT on the floor behind the rump!
+      tail0: [-0.88, 0.14, 0],
+      tail1: [-0.14, 0.16, 0],
+      tail2: [-0.08, 0.1, 0],
     },
-    ik: {
-      // Front paws stretched straight forward along the ground; elbows rest cleanly beside chest!
-      FL: {
-        pawWorld: [0.108, surfaceY + FRONT_PAW_SOLE, 0.345],
-        poleDir: [0.18, -0.45, -1],
-        minMidY: surfaceY + ELBOW_SOLE,
-      },
-      FR: {
-        pawWorld: [-0.108, surfaceY + FRONT_PAW_SOLE, 0.345],
-        poleDir: [-0.18, -0.45, -1],
-        minMidY: surfaceY + ELBOW_SOLE,
-      },
-      // Hind legs folded neatly beside hips, hocks flat on ground, hind paws forward!
-      BL: {
-        pawWorld: [0.122, surfaceY + HIND_PAW_SOLE, 0.095],
-        poleDir: [0.12, -1, -0.35],
-        minMidY: surfaceY + HOCK_SOLE,
-      },
-      BR: {
-        pawWorld: [-0.122, surfaceY + HIND_PAW_SOLE, 0.095],
-        poleDir: [-0.12, -1, -0.35],
-        minMidY: surfaceY + HOCK_SOLE,
-      },
+    ik: (bones) => {
+      // Place front paws directly beneath the chin tip (jaw extends ~6.8 cm forward from jaw bone hinge!)
+      const pJaw = new THREE.Vector3().setFromMatrixPosition(bones.jaw.matrixWorld);
+      const frontZ = Math.min(0.468, pJaw.z + 0.07);
+      return {
+        FL: {
+          pawWorld: [0.086, surfaceY + FRONT_PAW_SOLE, frontZ],
+          poleDir: [0.45, -0.5, -0.6],
+          minMidY: surfaceY + ELBOW_SOLE,
+        },
+        FR: {
+          pawWorld: [-0.086, surfaceY + FRONT_PAW_SOLE, frontZ],
+          poleDir: [-0.45, -0.5, -0.6],
+          minMidY: surfaceY + ELBOW_SOLE,
+        },
+        // Hind legs folded neatly beside hips: hocks flat on floor, hind paws tucked between pelvis & chest!
+        BL: {
+          pawWorld: [0.128, surfaceY + HIND_PAW_SOLE, 0.035],
+          poleDir: [0.85, -0.5, -0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+        },
+        BR: {
+          pawWorld: [-0.128, surfaceY + HIND_PAW_SOLE, 0.035],
+          poleDir: [-0.85, -0.5, -0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+        },
+      };
     },
   });
 }
@@ -713,8 +728,8 @@ function buildBlockedClip(reduced: boolean): DogClipMeta {
       browR: [-0.25, 0, -0.14],
       earL: [0.08, 0, 0.22],
       earR: [-0.14, 0, 0.18],
-      tail0: [-0.36, s * 0.06, 0],
-      tail1: [0.28, s * 0.08, 0],
+      tail0: [-0.1, s * 0.06, 0],
+      tail1: [0.18, s * 0.08, 0],
     });
   });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };

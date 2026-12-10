@@ -201,18 +201,38 @@ function solveOneLegIK(rig: CanonicalPoseRig, legId: LegId, target: LegIKTarget)
   // Exact world position of mid-joint B (elbow or hock)
   _vB.copy(_vA).addScaledVector(_vU, L1 * cosA).addScaledVector(_vV, L1 * sinA);
 
-  // If elbow/hock dips below support surface, lift B cleanly onto surface plane while keeping exact reach!
+  // If elbow/hock dips below support surface, solve exact 2D circle-circle intersection on plane y = minMidY
+  // so BOTH |B - A| == L1 AND |T - B| == L2 hold simultaneously (ZERO paw overshoot on flat floor/bed/chair!).
   if (target.minMidY !== undefined && _vB.y < target.minMidY) {
-    // Keep B on the horizontal plane y = minMidY at distance L1 from A, closest to original B
-    const dy = target.minMidY - _vA.y;
-    if (Math.abs(dy) < L1 - 0.005) {
-      const horizR = Math.sqrt(L1 * L1 - dy * dy);
+    const midY = target.minMidY;
+    const dy1 = midY - _vA.y;
+    const dy2 = _vT.y - midY;
+    const r1Sq = L1 * L1 - dy1 * dy1;
+    const r2Sq = L2 * L2 - dy2 * dy2;
+    const dx = _vT.x - _vA.x;
+    const dz = _vT.z - _vA.z;
+    const dh = Math.hypot(dx, dz);
+    if (r1Sq > 1e-5 && r2Sq > 1e-5 && dh > 1e-5) {
+      const r1 = Math.sqrt(r1Sq);
+      const r2 = Math.sqrt(r2Sq);
+      const dClamped = clamp(dh, Math.abs(r1 - r2) + 1e-4, r1 + r2 - 1e-4);
+      const a = (r1 * r1 + dClamped * dClamped - r2 * r2) / (2 * dClamped);
+      const h = Math.sqrt(Math.max(0, r1 * r1 - a * a));
+      const ux = dx / dh;
+      const uz = dz / dh;
+      // Two candidate intersections on plane y = midY; pick the one aligned with poleDir!
+      const px = -uz;
+      const pz = ux;
+      const sideSign = px * target.poleDir[0] + pz * target.poleDir[2] >= 0 ? 1 : -1;
+      _vB.set(_vA.x + ux * a + px * h * sideSign, midY, _vA.z + uz * a + pz * h * sideSign);
+    } else if (r1Sq > 1e-5) {
+      const horizR = Math.sqrt(r1Sq);
       const bx = _vB.x - _vA.x;
       const bz = _vB.z - _vA.z;
       const hLen = Math.hypot(bx, bz) || 1;
-      _vB.set(_vA.x + (bx / hLen) * horizR, target.minMidY, _vA.z + (bz / hLen) * horizR);
+      _vB.set(_vA.x + (bx / hLen) * horizR, midY, _vA.z + (bz / hLen) * horizR);
     } else {
-      _vB.y = target.minMidY;
+      _vB.y = midY;
     }
   }
 
@@ -261,6 +281,7 @@ function solveOneLegIK(rig: CanonicalPoseRig, legId: LegId, target: LegIKTarget)
 export function solveDogPose(opts: {
   rootPos?: [number, number, number];
   rot?: Partial<Record<DogBoneName, EulerTuple>>;
+  eulerOrder?: THREE.EulerOrder;
   ik?:
     | Partial<Record<LegId, LegIKTarget>>
     | ((bones: Record<DogBoneName, THREE.Bone>) => Partial<Record<LegId, LegIKTarget>>);
@@ -271,9 +292,10 @@ export function solveDogPose(opts: {
   const rp = opts.rootPos ?? [0, 0, 0];
   rig.bones.root.position.set(rp[0], rp[1], rp[2]);
 
+  const order = opts.eulerOrder ?? "XYZ";
   if (opts.rot) {
     for (const [name, euler] of Object.entries(opts.rot) as [DogBoneName, EulerTuple][]) {
-      _e.set(euler[0], euler[1], euler[2], "XYZ");
+      _e.set(euler[0], euler[1], euler[2], order);
       rig.bones[name].quaternion.setFromEuler(_e);
     }
   }
