@@ -5,9 +5,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Building2, CircleAlert, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, X, ZoomIn } from "lucide-react";
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
-import { DogOffice, type OfficeAgent, type OfficeState, type OfficeTheme } from "../lib/dogOffice";
+import { DogOffice } from "../lib/dogOffice";
+import { Office } from "../lib/office/Office";
+import type { OfficeAgent, OfficeFilter, OfficeState, OfficeTheme } from "../lib/office/types";
 import { toast, useStore } from "../store";
-import { DEPTS, deptBriefPath, deptInfo, deptOf, provider, type DeptId } from "../lib/departments";
+import { DEPTS, deptBriefPath, deptInfo, deptOf, provider, tierOf, type DeptId } from "../lib/departments";
 
 type Props = {
   snap: AgentsSnapshot;
@@ -47,9 +49,11 @@ function approvalSummary(body: string): string {
 
 export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onChanged, ago, modelLabel, focusDeptReq }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const office = useRef<DogOffice | null>(null);
+  const office = useRef<Office | DogOffice | null>(null);
+  const useV4 = useStore((s) => s.settings?.officeV4 !== false);
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedDept, setFocusedDept] = useState<DeptId | null>(null);
+  const [filter, setFilter] = useState<OfficeFilter>("all");
   const [running, setRunning] = useState<{ role: string; tool: string } | null>(null);
   const [feed, setFeed] = useState<{ at: number; who: string; text: string; tone?: "ok" | "bad" }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -154,15 +158,33 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
     () =>
       snap.roles.map((r) => {
         const live = r.live;
+        const tier = tierOf(r);
         const state = (r.status === "planned" ? "planned" : running?.role === r.id ? "working" : live?.state ?? "idle") as OfficeState;
         const line =
-          state === "planned" ? "planlı · henüz kurulmadı"
+          state === "planned" ? "yakında"
           : state === "working" ? `çalışıyor: ${clip(running?.role === r.id && running.tool ? running.tool : live?.did || live?.next || "iş yapıyor", 40)}`
-          : state === "blocked" ? `takıldı: ${clip(live?.blockedOn || "", 40)}`
+          : state === "blocked" ? `takıldı: ${clip(live?.blockedOn || "—", 40)}`
           : state === "failed" ? `hata · ${ago(live?.lastRun)}`
           : state === "done" ? `bitti · ${ago(live?.lastRun)}`
-          : `hazır · ${r.zaman ? `${clip(r.zaman, 34)} · ` : ""}${live?.lastRun ? `son iş ${ago(live.lastRun)}` : "henüz iş almadı"}`;
-        return { id: r.id, number: r.number, label: short(r.ad ?? r.name), team: r.team, department: deptOf(r), provider: provider(r.model), lead: r.id === "manager", state, line };
+          : tier === "side" ? "yönetici iş verince"
+          : `uyuyor · ${live?.lastRun ? `son iş ${ago(live.lastRun)}` : "—"}`;
+        return {
+          id: r.id,
+          number: r.number,
+          label: short(r.ad ?? r.name),
+          team: r.team,
+          department: deptOf(r),
+          tier,
+          agent: r.agent,
+          provider: provider(r.model),
+          lead: r.id === "manager",
+          state,
+          line,
+          did: live?.did || undefined,
+          next: live?.next || undefined,
+          blockedOn: live?.blockedOn || undefined,
+          lastRun: live?.lastRun ?? null,
+        };
       }),
     [snap.roles, running, ago],
   );
@@ -184,14 +206,15 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
   useEffect(() => {
     if (!alive || !host.current) return;
     try {
-      office.current = new DogOffice(host.current, {
+      const Ctor = useV4 ? Office : DogOffice;
+      office.current = new Ctor(host.current, {
         theme: initialThemeRef.current,
         onSelect: (hit) => {
           if (hit?.kind === "approvals") cb.current.onApprovals();
           else setSelected(hit?.kind === "agent" ? hit.id : null);
         },
       });
-      (window as unknown as { __office?: DogOffice }).__office = office.current;
+      (window as unknown as { __office?: Office | DogOffice }).__office = office.current;
     } catch (e) {
       setError(`3B ofis açılamadı (${String((e as Error).message || e)}). Kart görünümünü kullan.`);
     }
@@ -199,15 +222,18 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
       office.current?.dispose();
       office.current = null;
     };
-  }, [alive]);
+  }, [alive, useV4]);
 
   const pending = snap.approvals.pending.filter((a) => !hidden.includes(a.name));
-  useEffect(() => office.current?.setAgents(agents, snap.approvals.pending.length), [agents, snap.approvals.pending.length, alive]);
-  useEffect(() => office.current?.setTheme(studioTheme), [studioTheme, alive]);
-  useEffect(() => office.current?.setActive(active), [active, alive]);
-  useEffect(() => office.current?.select(selected), [selected, alive]);
-  useEffect(() => office.current?.setInsets(showHello ? 296 : 16, showSide ? (compact ? 280 : 326) : 16), [showHello, showSide, compact, alive]);
-  useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive]);
+  useEffect(() => office.current?.setAgents(agents, snap.approvals.pending.length), [agents, snap.approvals.pending.length, alive, useV4]);
+  useEffect(() => office.current?.setTheme(studioTheme), [studioTheme, alive, useV4]);
+  useEffect(() => office.current?.setActive(active), [active, alive, useV4]);
+  useEffect(() => office.current?.select(selected), [selected, alive, useV4]);
+  useEffect(() => office.current?.setInsets(showHello ? 296 : 16, showSide ? (compact ? 280 : 326) : 16), [showHello, showSide, compact, alive, useV4]);
+  useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive, useV4]);
+  useEffect(() => {
+    if (office.current instanceof Office) office.current.setFilter(filter);
+  }, [filter, alive, useV4]);
 
   // Merkez'den "Ofiste Gor" istegi geldiginde kamerayi ilgili departmana odaklar
   useEffect(() => {
@@ -288,11 +314,35 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
         <p>{snap.approvals.pending.length ? <>Senden <b>{snap.approvals.pending.length} onay</b> bekleniyor.</> : "Bekleyen onay yok."}</p>
       </section>}
 
-      <div className="office-pill glass"><i className={`dot${counts.working ? " live" : ""}`} /> {counts.working} ajan çalışıyor</div>
+      <div className="office-topbar">
+        {useV4 && (
+          <div className="office-filter glass" role="tablist" aria-label="Ekip filtresi">
+            {([
+              ["all", "Hepsi"],
+              ["main", "Ana ekip"],
+              ["side", "Yan ekip"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={filter === id}
+                className={`office-filter-btn${filter === id ? " on" : ""}`}
+                onClick={() => {
+                  setFocusedDept(null);
+                  setFilter(id);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="office-pill glass"><i className={`dot${counts.working ? " live" : ""}`} /> {counts.working} ajan çalışıyor</div>
+      </div>
 
       {/* 4 departman hizli kamera odak cubugu */}
       <nav className="office-dock glass" aria-label="Departman odağı">
-        <button className={`office-dock-btn${focusedDept === null ? " on" : ""}`} onClick={() => focusDept(null)}>Tümü</button>
+        <button className={`office-dock-btn${focusedDept === null && filter !== "side" ? " on" : ""}`} onClick={() => { setFilter("all"); focusDept(null); }}>Tümü</button>
         {deptStats.map(({ dept, total, working }) => (
           <button
             key={dept.id}
@@ -305,6 +355,19 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onCha
             {working > 0 && <b className="office-dock-live">{working}</b>}
           </button>
         ))}
+        {useV4 && (
+          <button
+            className={`office-dock-btn${filter === "side" ? " on" : ""}`}
+            title="Yan Ekip Salonu — yönetici iş verince çalışır"
+            onClick={() => {
+              setFocusedDept(null);
+              setFilter((prev) => (prev === "side" ? "all" : "side"));
+            }}
+          >
+            <i className="office-dock-dot" style={{ background: "#a68a64" }} />
+            <span>Yan Ekip</span>
+          </button>
+        )}
         {focusedInfo && (
           <button
             className="office-dock-btn office-dock-brief"

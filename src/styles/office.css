@@ -95,7 +95,9 @@
 }
 .office-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--o-accent) 55%, var(--o-card-border)); }
 .office-card b { font-size: 11px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
-.office-card span { color: var(--o-muted); overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.office-card span { color: var(--o-muted); overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; min-width: 0; }
+.office-card .v4-line-txt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: inherit; }
+.office-card .v4-lbl { display: inline; color: inherit; overflow: hidden; text-overflow: ellipsis; }
 .office-card.st-idle span, .office-card.st-planned span { font-size: 9.5px; }
 .office-card.st-working span { color: var(--o-accent); font-weight: 600; }
 .office-card.st-blocked span { color: #d99016; font-weight: 600; }
@@ -134,7 +136,66 @@
 @keyframes office-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.75); } }
 .office .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--o-muted); opacity: 0.55; flex: none; }
 .office .dot.ready { background: #34b86a; opacity: 1; width: 6px; height: 6px; margin-right: 4px; vertical-align: 0; }
+.office .dot.planned { background: var(--o-muted); opacity: 0.6; width: 6px; height: 6px; margin-right: 4px; vertical-align: 0; }
 .office .dot.live { background: var(--o-accent); opacity: 1; animation: office-pulse 1.2s ease-in-out infinite; }
+
+/* v4 frosted-glass cards: main vs compact side vs atrium furniture */
+.office-card.v4-main {
+  max-width: 192px;
+  padding: 5px 10px 6px;
+  border-radius: 10px;
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+}
+.office-card.v4-main b { font-size: 11.5px; }
+.office-card.v4-side {
+  max-width: 158px;
+  padding: 3px 8px 4px;
+  border-radius: 9px;
+  font-size: 9.5px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.office-card.v4-side.v4-compact {
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--o-card-quiet);
+  max-width: 132px;
+}
+.office-card.v4-side.v4-compact b {
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.office-card.v4-side.v4-compact b .dot { margin-right: 0; }
+.office-card.v4-furn {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--o-card-quiet);
+  opacity: 0.82;
+  max-width: 130px;
+}
+.office-card.v4-furn b { font-size: 9.5px; font-weight: 600; color: var(--o-muted); }
+.office-card.hov {
+  z-index: 6;
+  max-width: 240px;
+  white-space: normal;
+  border-color: color-mix(in srgb, var(--o-accent) 60%, var(--o-card-border));
+}
+.v4-card-extra {
+  display: block;
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--o-line);
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: var(--o-body);
+  white-space: normal;
+}
 
 /* sol ust: selamlama */
 .office-hello { position: absolute; top: 14px; left: 14px; width: 274px; padding: 13px 15px; }
@@ -150,10 +211,25 @@
 .office-hello p:last-child { margin-bottom: 0; }
 .office-hello b { color: var(--o-ink); }
 
-/* ust orta: calisan sayisi */
-.office-pill {
+/* ust orta: ekip filtresi + calisan sayisi */
+.office-topbar {
   position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
-  padding: 6px 14px; border-radius: 999px; display: flex; gap: 8px; align-items: center; font-weight: 600;
+  display: flex; align-items: center; gap: 8px; z-index: 3;
+}
+.office-filter {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px;
+}
+.office-filter-btn {
+  border: 1px solid transparent; background: transparent; color: var(--o-body);
+  font: inherit; font-size: 12px; font-weight: 600; padding: 4px 11px; border-radius: 999px;
+  cursor: pointer; white-space: nowrap; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.office-filter-btn:hover { background: var(--o-btn-hover); color: var(--o-ink); }
+.office-filter-btn.on {
+  background: var(--o-btn-dark-bg); color: var(--o-btn-dark-fg);
+}
+.office-pill {
+  padding: 6px 14px; border-radius: 999px; display: flex; gap: 8px; align-items: center; font-weight: 600; white-space: nowrap;
 }
 
 /* alt orta: 4 departman hizli kamera odak cubugu */
@@ -232,7 +308,7 @@
 /* katmanlar: sahne < kartlar < paneller */
 .office-stage { z-index: 0; }
 .office-labels { z-index: 1; }
-.office-hello, .office-pill, .office-side, .office-error { z-index: 2; }
+.office-hello, .office-topbar, .office-pill, .office-side, .office-error { z-index: 2; }
 
 .office.compact .office-side { width: 260px; }
 .office.compact .office-hello { width: 260px; padding: 12px 14px; }

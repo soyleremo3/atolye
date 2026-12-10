@@ -139,6 +139,8 @@ export type Settings = {
   palette?: "kum" | "okyanus" | "orman" | "lavanta" | "klasik";
   accent?: string;
   openAtLogin?: boolean;
+  /** Experimental 3D Office v4 diorama toggle (falls back to legacy v3 DogOffice when off). */
+  officeV4?: boolean;
 };
 
 type AtolyeApi = {

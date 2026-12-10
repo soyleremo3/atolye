@@ -297,6 +297,10 @@ function SettingsDialog() {
             <input type="checkbox" checked={settings.readableWidth} onChange={(e) => void updateSettings({ readableWidth: e.target.checked })} />
             <span>Okunabilir satır genişliği</span>
           </label>
+          <label className="setting check">
+            <input type="checkbox" checked={settings.officeV4 !== false} onChange={(e) => void updateSettings({ officeV4: e.target.checked })} />
+            <span>Ofis v4 (deneysel)</span>
+          </label>
         </section>
         <section>
           <h4>Editör</h4>

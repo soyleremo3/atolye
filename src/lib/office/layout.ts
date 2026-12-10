@@ -470,9 +470,9 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
 
   // Camera presets for filters
   const presets: Record<OfficeFilter, CameraTarget> = {
-    all: { center: { x: 0, y: 0, z: (minZ + maxZ) / 2 }, zoom: 1.0 },
-    main: { center: { x: 0, y: 0.3, z: -3.2 }, zoom: 1.38 },
-    side: { center: { x: 0, y: SIDE_ELEVATION + 0.25, z: 7.85 }, zoom: 1.65 },
+    all: { center: { x: 0, y: 0, z: (minZ + maxZ) / 2 }, zoom: 1.05 },
+    main: { center: { x: 0, y: 0.25, z: -3.1 }, zoom: 1.24 },
+    side: { center: { x: -0.35, y: SIDE_ELEVATION + 0.2, z: 7.8 }, zoom: 1.38 },
   };
 
   // Department camera presets (computed from main rooms of each department, falling back to all roles)

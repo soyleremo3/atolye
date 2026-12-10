@@ -58,6 +58,7 @@ type Settings = {
   bookmarks: string[];
   palette: "kum" | "okyanus" | "orman" | "lavanta" | "klasik";
   accent: string;
+  officeV4?: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -73,6 +74,7 @@ const DEFAULTS: Settings = {
   bookmarks: [],
   palette: "kum",
   accent: "",
+  officeV4: true,
 };
 
 let settings: Settings = DEFAULTS;
@@ -406,7 +408,7 @@ function handle(channel: string, fn: Handler): void {
 function registerIpc(): void {
   handle("settings:get", () => ({ ...settings, dark: nativeTheme.shouldUseDarkColors }));
   handle("settings:set", (patch: Partial<Settings>) => {
-    const allowed: (keyof Settings)[] = ["theme", "fontSize", "editorFont", "readableWidth", "spellcheck", "defaultMode", "session", "bookmarks", "palette", "accent", "openAtLogin"];
+    const allowed: (keyof Settings)[] = ["theme", "fontSize", "editorFont", "readableWidth", "spellcheck", "defaultMode", "session", "bookmarks", "palette", "accent", "openAtLogin", "officeV4"];
     for (const key of allowed) if (patch && key in patch) (settings as any)[key] = (patch as any)[key];
     if (patch?.theme) {
       nativeTheme.themeSource = settings.theme;
