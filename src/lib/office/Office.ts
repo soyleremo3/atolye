@@ -13,8 +13,14 @@
  */
 import * as THREE from "three";
 import { CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-import { DogBrain, type DogFrame, type DogPhase } from "./actor/brain";
-import { DogRenderer } from "./actor/dog";
+import { type DogPhase } from "./actor/brain";
+import {
+  DogAudioEngine,
+  getActiveAudioContextCount,
+  type SoundLogEntry,
+} from "./actor/dogAudio";
+import type { DogClipName } from "./actor/dogClips";
+import { DogV2OfficeManager } from "./actor/dogV2Office";
 import { buildAtrium, type BuiltAtrium } from "./build/atrium";
 import { buildDioramaBase } from "./build/diorama";
 import { BuildKit, mergeStaticMeshes } from "./build/furniture";
@@ -52,10 +58,16 @@ export type OfficeStats = {
   textures: number;
   textureMB: number;
   avgFrameMs: number;
+  fps: number;
   renderCount: number;
   staticIdle: boolean;
+  allAsleepMode: boolean;
   awakeDogs: number;
+  dogCount: number;
+  culledDogs: number;
+  lodHalfDogs: number;
   activePackets: number;
+  audioContexts: number;
 };
 
 export class Office {
@@ -84,13 +96,15 @@ export class Office {
   private sideHall: BuiltSideHall | null = null;
   private cards = new Map<string, CardEntry>();
 
-  // Phase 3 character & FX systems
-  private brains = new Map<string, DogBrain>();
-  private frames = new Map<string, DogFrame>();
+  // Stage 3 Dog v2 character, audio & FX systems
+  private audio: DogAudioEngine;
+  private dogsV2: DogV2OfficeManager | null = null;
   private roomLifts = new Map<string, number>();
-  private dogs: DogRenderer | null = null;
   private bubbles: BubbleSystem | null = null;
   private packets: PacketSystem | null = null;
+  private fpsSamples: number[] = [];
+  private lastRenderTs = 0;
+  private allAsleepMode = false;
 
   private lastAgents: OfficeAgent[] = [];
   private agentMap = new Map<string, OfficeAgent>();
@@ -122,6 +136,7 @@ export class Office {
 
   constructor(private host: HTMLElement, private opts: OfficeOptions) {
     this.theme = opts.theme ?? "light";
+    this.audio = new DogAudioEngine();
 
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
       this.motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -302,13 +317,13 @@ export class Office {
     } else {
       const slot = this.layout.byId.get(id);
       if (!slot) return;
-      const pad = slot.kind === "atrium" ? 0.4 : 0.35;
+      const pad = slot.kind === "atrium" ? 0.4 : slot.kind === "side-desk" ? 0.85 : 0.35;
       this.camRig.flyToBox(
         {
           minX: slot.rect.x - pad,
           maxX: slot.rect.x + slot.rect.w + pad,
           minY: slot.elevation - 0.05,
-          maxY: slot.elevation + 2.3,
+          maxY: slot.elevation + (slot.tier === "main" ? 2.3 : 1.15),
           minZ: slot.rect.z - pad,
           maxZ: slot.rect.z + slot.rect.d + pad,
         },
@@ -358,8 +373,24 @@ export class Office {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = Boolean(reduced);
-    for (const b of this.brains.values()) b.setReducedMotion(this.reducedMotion);
+    this.dogsV2?.setReducedMotion(this.reducedMotion);
     this.requestRender();
+  }
+
+  setSoundSettings(patch: unknown): void {
+    this.audio.setSettings(patch);
+  }
+
+  setSoundMuted(muted: boolean): void {
+    this.audio.setQuickMuted(muted);
+  }
+
+  getSoundLog(): SoundLogEntry[] {
+    return this.audio.getLog();
+  }
+
+  dogClipOf(id: string): DogClipName | null {
+    return this.dogsV2?.getClipOf(id) ?? null;
   }
 
   getCameraState(): SavedCameraState {
@@ -392,6 +423,7 @@ export class Office {
   setActive(active: boolean): void {
     this.active = active;
     this.labels.domElement.style.display = active ? "" : "none";
+    this.audio.setVisible(active && !document.hidden);
     if (!active) {
       cancelAnimationFrame(this.frameId);
       this.frameId = 0;
@@ -409,18 +441,23 @@ export class Office {
   }
 
   dogPhaseOf(id: string): DogPhase | null {
-    return this.brains.get(id)?.currentPhase ?? null;
+    return this.dogsV2?.getPhaseOf(id) ?? null;
   }
 
-  /** Returns live WebGL resource counts and frame timing telemetry (Section D). */
+  /** Returns live WebGL resource counts, LOD, audio, and frame timing telemetry. */
   getStats(): OfficeStats {
     const avgFrameMs =
       this.frameSamples.length > 0
         ? this.frameSamples.reduce((a, b) => a + b, 0) / this.frameSamples.length
         : 0;
+    const avgIntervalMs =
+      this.fpsSamples.length > 0
+        ? this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length
+        : 0;
+    const fps = this.frameId === 0 ? 0 : avgIntervalMs > 1 ? 1000 / avgIntervalMs : 0;
     const canvasMB = this.kit ? this.kit.estimateTextureMB() : 0;
     const shadowMB = (2048 * 2048 * 4) / (1024 * 1024);
-    const fxMB = 0.25; // 3x128px bubble sprites + 64px blob shadow
+    const fxMB = 0.35; // bubbles + blob shadow + shared Dog v2 iris canvas textures
     return {
       drawCalls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -428,10 +465,16 @@ export class Office {
       textures: this.renderer.info.memory.textures,
       textureMB: Number((canvasMB + shadowMB + fxMB).toFixed(2)),
       avgFrameMs: Number(avgFrameMs.toFixed(3)),
+      fps: Number(fps.toFixed(1)),
       renderCount: this.renderCount,
       staticIdle: this.frameId === 0,
+      allAsleepMode: this.allAsleepMode,
       awakeDogs: this.lastAwakeCount,
+      dogCount: this.dogsV2?.getActorCount() ?? 0,
+      culledDogs: this.dogsV2?.lastCulledCount ?? 0,
+      lodHalfDogs: this.dogsV2?.lastLodHalfCount ?? 0,
       activePackets: this.packets ? this.packets.mesh.count : 0,
+      audioContexts: getActiveAudioContextCount(),
     };
   }
 
@@ -449,8 +492,7 @@ export class Office {
     el.removeEventListener("dblclick", this.onDouble);
     this.camRig.dispose();
     this.clearScene();
-    this.brains.clear();
-    this.frames.clear();
+    this.audio.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     el.remove();
@@ -479,8 +521,8 @@ export class Office {
     this.mainRooms.clear();
     this.atrium = null;
     this.sideHall = null;
-    this.dogs?.dispose();
-    this.dogs = null;
+    this.dogsV2?.dispose();
+    this.dogsV2 = null;
     this.bubbles?.dispose();
     this.bubbles = null;
     this.packets?.dispose();
@@ -492,6 +534,7 @@ export class Office {
 
   private rebuild(resetCamera: boolean): void {
     this.clearScene();
+    this.frameSamples.length = 0;
     const pal = PALETTES[this.theme];
     const kit = new BuildKit(pal, this.theme === "dark");
     this.kit = kit;
@@ -537,11 +580,8 @@ export class Office {
     this.world.add(sideHall.group);
     this.sideHall = sideHall;
 
-    // Phase 3: Reconcile DogBrains (preserves mid-walk state across theme switches; handles add/remove safely)
-    const activeDogEntries: { slot: (typeof layout.slots)[number]; agent: OfficeAgent }[] = [];
-    const liveIds = new Set<string>();
-    let seedIdx = 0;
-
+    // Stage 3: Dog v2 actors with per-room real furniture IK, shared GLB archetypes & audio engine
+    const activeDogEntries: { slot: (typeof layout.slots)[number]; agent: OfficeAgent; displayState: OfficeState }[] = [];
     for (const slot of layout.slots) {
       const agent = this.agentMap.get(slot.id);
       if (!agent) continue;
@@ -549,31 +589,14 @@ export class Office {
         (slot.kind === "main-room" || slot.kind === "atrium" || slot.kind === "side-desk") &&
         agent.state !== "planned"
       ) {
-        liveIds.add(slot.id);
-        activeDogEntries.push({ slot, agent });
-        const existing = this.brains.get(slot.id);
-        if (existing) {
-          existing.updateSlot(slot);
-          existing.setReducedMotion(this.reducedMotion);
-        } else {
-          const initialVisual = displayStateOf(slot, agent);
-          const brain = new DogBrain(slot, initialVisual, seedIdx * 1.37 + 0.5);
-          brain.setReducedMotion(this.reducedMotion);
-          this.brains.set(slot.id, brain);
-        }
-        seedIdx++;
-      }
-    }
-    for (const id of [...this.brains.keys()]) {
-      if (!liveIds.has(id)) {
-        this.brains.delete(id);
-        this.frames.delete(id);
+        activeDogEntries.push({ slot, agent, displayState: displayStateOf(slot, agent) });
       }
     }
 
-    // Shared InstancedMesh dog renderer, bubbles, and Bezier work packets
-    this.dogs = new DogRenderer(activeDogEntries);
-    this.world.add(this.dogs.group);
+    this.dogsV2 = new DogV2OfficeManager(this.audio);
+    this.dogsV2.setReducedMotion(this.reducedMotion);
+    this.dogsV2.syncRoster(activeDogEntries, () => this.requestRender());
+    this.world.add(this.dogsV2.group);
 
     this.bubbles = new BubbleSystem(this.theme === "dark");
     this.world.add(this.bubbles.group);
@@ -635,9 +658,8 @@ export class Office {
 
       updateCardContent(entry, a, id === this.selected, id === this.hovered);
 
-      // Drive dog state machine smoothly from display state (so >24h done sleeps cleanly)
-      const brain = this.brains.get(id);
-      if (brain) brain.setState(ds);
+      // Drive Dog v2 state machine smoothly from display state (so >24h done sleeps cleanly)
+      this.dogsV2?.setAgentState(id, a, ds);
 
       // Update room status lamp & abstract screen brightness
       const lampHex = STATUS_LAMP_HEX[ds] ?? STATUS_LAMP_HEX.idle;
@@ -719,6 +741,7 @@ export class Office {
     this.fastUntil = performance.now() + 500;
     if (prev) this.refreshSingleCard(prev);
     if (id) this.refreshSingleCard(id);
+    this.dogsV2?.setHovered(id, this.camRig.camera.position);
     this.updateSelectionOutlines();
     this.cardsDirty = true;
     this.requestRender();
@@ -782,6 +805,7 @@ export class Office {
     const h = this.hitTest(e);
     if (h?.kind === "agent") {
       this.select(h.id);
+      this.dogsV2?.triggerClick(h.id);
     } else if (!h) {
       this.select(null);
       if (this.layout) this.camRig.flyToFilter(this.layout, this.filter);
@@ -798,6 +822,7 @@ export class Office {
   };
 
   private onVisibility = (): void => {
+    this.audio.setVisible(this.active && !document.hidden);
     if (document.hidden) {
       cancelAnimationFrame(this.frameId);
       this.frameId = 0;
@@ -809,11 +834,13 @@ export class Office {
 
   private onWindowFocus = (): void => {
     this.windowFocused = true;
+    this.audio.setFocused(true);
     if (this.active && !document.hidden) this.requestRender();
   };
 
   private onWindowBlur = (): void => {
     this.windowFocused = false;
+    this.audio.setFocused(false);
   };
 
   private onReducedMotionChange = (e: MediaQueryListEvent): void => {
@@ -836,18 +863,28 @@ export class Office {
     if (!this.active || document.hidden) return;
 
     const interacting = this.camRig.isTweening || now < this.fastUntil;
-    const targetFps = !this.windowFocused ? 15 : interacting ? 60 : 30;
+    const asleepThrottle =
+      this.allAsleepMode && !interacting && !this.hasWorking && !this.hasFailed && !this.reducedMotion;
+    const targetFps = !this.windowFocused ? (asleepThrottle ? 8 : 14) : interacting ? 60 : asleepThrottle ? 8 : 30;
     const minInterval = 1000 / targetFps - 2;
     if (!this.renderDirty && now - this.lastFrame < minInterval) {
       this.frameId = requestAnimationFrame(this.loop);
       return;
     }
     this.inLoop = true;
+    if (this.lastRenderTs > 0) {
+      const interval = now - this.lastRenderTs;
+      if (interval > 2 && interval < 2000) {
+        this.fpsSamples.push(interval);
+        if (this.fpsSamples.length > 30) this.fpsSamples.shift();
+      }
+    }
+    this.lastRenderTs = now;
     this.lastFrame = now;
     this.renderDirty = false;
 
     const t0 = performance.now();
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const dt = Math.min(0.14, this.clock.getDelta());
     const t = this.clock.getElapsedTime();
 
     // 1. Room hover lift
@@ -866,21 +903,22 @@ export class Office {
       this.roomLifts.set(id, room.group.position.y - room.baseY);
     }
 
-    // 2. Step all dog state machines
+    // 2. Update all Dog v2 actors (frustum-culled + distance/screen-size LOD!)
     let awakeCount = 0;
-    for (const [id, brain] of this.brains) {
-      const f = brain.step(dt);
-      this.frames.set(id, f);
-      if (f.isAwake) awakeCount++;
+    if (this.dogsV2) {
+      const res = this.dogsV2.update(
+        dt,
+        this.camRig.camera,
+        this.host.clientHeight || 720,
+        this.roomLifts,
+        this.selected,
+      );
+      awakeCount = res.awakeCount;
+      if (this.bubbles && this.layout) {
+        this.bubbles.sync(res.bubbles, this.layout.byId, this.roomLifts, t, this.reducedMotion);
+      }
     }
     this.lastAwakeCount = awakeCount;
-
-    if (this.dogs) {
-      this.dogs.syncFrames(this.frames, this.roomLifts);
-    }
-    if (this.bubbles && this.layout) {
-      this.bubbles.sync(this.frames, this.layout.byId, this.roomLifts, t, this.reducedMotion);
-    }
 
     // 3. Bezier work packets (only while at least one role is working and motion is not reduced)
     const packetsActive =
@@ -921,7 +959,9 @@ export class Office {
     }
 
     this.renderer.render(this.scene, this.camRig.camera);
-    this.labels.render(this.scene, this.camRig.camera);
+    if (this.cardsDirty || liftAnimating) {
+      this.labels.render(this.scene, this.camRig.camera);
+    }
     this.renderCount++;
 
     if (this.cardsDirty) {
@@ -947,16 +987,21 @@ export class Office {
       console.debug("[Office v4]", this.getStats());
     }
 
-    // Demand rendering: stop rAF loop completely when no dog is awake and no camera/hover/packet motion
-    const needsContinue =
-      interacting ||
-      liftAnimating ||
-      awakeCount > 0 ||
-      packetsActive ||
-      this.hasWorking ||
-      this.hasFailed ||
-      this.renderDirty ||
-      this.cardsDirty;
+    // Power-saving render policy:
+    // - When all dogs are asleep & nothing else moves: throttle to <= 10 fps (8 fps) for gentle sleep breathing,
+    //   or stop completely (0 fps) when prefers-reduced-motion is active!
+    const allAsleep =
+      awakeCount === 0 &&
+      !interacting &&
+      !liftAnimating &&
+      !packetsActive &&
+      !this.hasWorking &&
+      !this.hasFailed &&
+      !this.renderDirty &&
+      !this.cardsDirty;
+    this.allAsleepMode = allAsleep;
+
+    const needsContinue = !allAsleep || (!this.reducedMotion && (this.dogsV2?.getActorCount() ?? 0) > 0);
 
     this.inLoop = false;
     if (needsContinue) {

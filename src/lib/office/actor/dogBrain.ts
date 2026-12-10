@@ -11,13 +11,23 @@ import {
   DOG_WALK_SPEED,
   getDogClipLibrary,
   IDLE_VARIATION_CLIPS,
+  STUDIO_CLIP_PROFILE,
   type DogClipMeta,
   type DogClipName,
+  type DogClipProfile,
 } from "./dogClips";
 import { DogLookLayer } from "./dogLook";
 import { createHeadlessDogRig, type BuiltDogV2 } from "./dogModel";
 export { createHeadlessDogRig };
-export { DOG_CLIP_NAMES, DOG_WALK_CYCLE_S, DOG_WALK_SPEED, IDLE_VARIATION_CLIPS } from "./dogClips";
+export {
+  DOG_CLIP_NAMES,
+  DOG_WALK_CYCLE_S,
+  DOG_WALK_SPEED,
+  IDLE_VARIATION_CLIPS,
+  makeRoomClipProfile,
+  STUDIO_CLIP_PROFILE,
+  type DogClipProfile,
+} from "./dogClips";
 
 export type DogSemanticState =
   | "idle"
@@ -132,6 +142,7 @@ export class DogAnimationBrain {
   readonly idleScheduler: IdleVariationScheduler;
 
   private reducedMotion = false;
+  private profile: DogClipProfile = STUDIO_CLIP_PROFILE;
   private library: Record<DogClipName, DogClipMeta>;
   private actions = new Map<DogClipName, THREE.AnimationAction>();
   private currentClip: DogClipName = "idle";
@@ -153,13 +164,14 @@ export class DogAnimationBrain {
   private seqStepElapsed = 0;
   private onStepChange?: (clip: DogClipName, seqStep: number, seqTotal: number) => void;
 
-  constructor(dog: BuiltDogV2, opts?: { seed?: number; reducedMotion?: boolean }) {
+  constructor(dog: BuiltDogV2, opts?: { seed?: number; reducedMotion?: boolean; profile?: DogClipProfile }) {
     this.dog = dog;
     this.reducedMotion = !!opts?.reducedMotion;
+    this.profile = opts?.profile ?? STUDIO_CLIP_PROFILE;
     this.mixer = new THREE.AnimationMixer(dog.skinnedMesh);
     this.look = new DogLookLayer(opts?.seed ?? 1);
     this.idleScheduler = new IdleVariationScheduler((opts?.seed ?? 1) + 17, 14);
-    this.library = getDogClipLibrary(this.reducedMotion);
+    this.library = getDogClipLibrary(this.reducedMotion, this.profile);
     this.buildActions();
     this.playClip("idle", 0);
   }
@@ -183,7 +195,7 @@ export class DogAnimationBrain {
     if (this.reducedMotion === enabled) return;
     const prevClip = this.currentClip;
     this.reducedMotion = enabled;
-    this.library = getDogClipLibrary(enabled);
+    this.library = getDogClipLibrary(enabled, this.profile);
     this.buildActions();
     this.playClip(prevClip, 0.2);
   }
@@ -323,7 +335,7 @@ export class DogAnimationBrain {
   }
 
   /** Advances mixer, crossfade cleanup, transition sequence, idle variations, and post-mixer look-at/blink/twitch. */
-  update(dt: number): void {
+  update(dt: number, opts?: { skipLookAt?: boolean }): void {
     const rawDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
     const scaledDt = rawDt * this.timeScale;
     this.elapsedSec += scaledDt;
@@ -379,14 +391,16 @@ export class DogAnimationBrain {
     this.look.unapply(this.dog.bones);
     this.mixer.update(scaledDt);
 
-    // 6. Apply separate post-mixer look-at + additive blink + additive ear-twitch layer!
-    const meta = this.library[this.currentClip];
-    this.look.apply(rawDt, this.dog.root, this.dog.bones, {
-      lookTarget: this.lookTarget,
-      allowLookAt: meta.allowLookAt,
-      allowBlink: meta.allowBlink,
-      reducedMotion: this.reducedMotion,
-    });
+    // 6. Apply separate post-mixer look-at + additive blink + additive ear-twitch layer (skipped for far LOD dogs!)
+    if (!opts?.skipLookAt) {
+      const meta = this.library[this.currentClip];
+      this.look.apply(rawDt, this.dog.root, this.dog.bones, {
+        lookTarget: this.lookTarget,
+        allowLookAt: meta.allowLookAt,
+        allowBlink: meta.allowBlink,
+        reducedMotion: this.reducedMotion,
+      });
+    }
   }
 
   dispose(): void {

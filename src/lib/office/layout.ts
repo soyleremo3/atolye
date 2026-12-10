@@ -30,6 +30,22 @@ export {
   SIDE_DOG_PRESETS,
 } from "./actor/dogVariants";
 export {
+  DEFAULT_DOG_SOUND_SETTINGS,
+  isInQuietHours,
+  isMinuteInQuietRange,
+  parseHHMM,
+  sanitizeDogSoundSettings,
+  TIME_HHMM_RE,
+  type DogSoundSettings,
+} from "./soundSettings";
+export {
+  ALL_DOG_SOUND_KINDS,
+  DogSoundGate,
+  GLOBAL_COOLDOWN_MS,
+  PER_DOG_COOLDOWN_MS,
+  STARTUP_SILENCE_MS,
+} from "./actor/dogAudio";
+export {
   buildOfficeFeed,
   computeTodayCounts,
   deriveOfficeCounters,
@@ -611,5 +627,90 @@ export function computeLayout(roles: readonly LayoutRoleInput[]): OfficeLayout {
     deptBoxes,
     presets,
     deptPresets,
+  };
+}
+
+export type RoomFurnitureSurfaces = {
+  /** Exact world Y of the room floor slab top. */
+  floorY: number;
+  /** Exact world Y of the room's dog bed cushion top. */
+  bedTopY: number;
+  /** Exact world Y of the room's office chair seat top. */
+  chairSeatY: number;
+  /** Exact world Y of the room's desk tabletop. */
+  deskTopY: number;
+  /** World Z of the desk edge closest to the chair (front edge facing +Z). */
+  deskFrontEdgeZ: number;
+  /** World chair center (X, floorY, Z) where the dog sits when working. */
+  chairPos: Vec3;
+  /** World bed center (X, floorY, Z) where the dog sleeps. */
+  bedPos: Vec3;
+  /** Open floor position right beside the desk/chair for blocked / failed / done poses (zero chair overlap!). */
+  nextToDeskPos: Vec3;
+};
+
+/**
+ * Computes exact real-world furniture surface heights and contact positions for ANY Office v4 slot
+ * (matching build/room.ts, build/atrium.ts, build/sideHall.ts, and build/furniture.ts down to the millimeter!).
+ */
+export function getRoomFurnitureSurfaces(slot: AgentSlot): RoomFurnitureSurfaces {
+  if (slot.kind === "atrium") {
+    const floorY = slot.elevation + 0.14;
+    // makeDogBed(..., 1.05): cushion top = (0.07 + 0.045) * 1.05 = 0.12075
+    const bedTopY = floorY + 0.12075;
+    // makeChair: seat center 0.45 + half-thickness 0.035 = 0.485
+    const chairSeatY = floorY + 0.485;
+    // makeMainDesk(executive): top center 0.75 + half-thickness 0.035 = 0.785, depth = 1.02
+    const deskTopY = floorY + 0.785;
+    const deskFrontEdgeZ = slot.desk.z + 0.51;
+    return {
+      floorY,
+      bedTopY,
+      chairSeatY,
+      deskTopY,
+      deskFrontEdgeZ,
+      chairPos: { x: slot.chair.x, y: floorY, z: slot.chair.z },
+      bedPos: { x: slot.bed.x, y: floorY, z: slot.bed.z },
+      nextToDeskPos: { x: slot.chair.x - 1.15, y: floorY, z: slot.chair.z + 0.14 },
+    };
+  }
+
+  if (slot.kind === "side-desk") {
+    const floorY = slot.elevation + 0.08;
+    // sideHall lounge pad: center floorY + 0.032, height 0.045 -> top = floorY + 0.0545
+    const bedTopY = floorY + 0.0545;
+    // sideHall chair seat: center floorY + 0.36, height 0.06 -> top = floorY + 0.39
+    const chairSeatY = floorY + 0.39;
+    // sideHall desk top: center floorY + 0.64, height 0.06 -> top = floorY + 0.67, depth = 0.68
+    const deskTopY = floorY + 0.67;
+    const deskFrontEdgeZ = slot.desk.z + 0.34;
+    return {
+      floorY,
+      bedTopY,
+      chairSeatY,
+      deskTopY,
+      deskFrontEdgeZ,
+      chairPos: { x: slot.chair.x, y: floorY, z: slot.chair.z },
+      bedPos: { x: slot.bed.x, y: floorY, z: slot.bed.z },
+      nextToDeskPos: { x: slot.chair.x + 0.52, y: floorY, z: slot.chair.z + 0.24 },
+    };
+  }
+
+  // Main room (8 main rooms)
+  const floorY = slot.elevation + 0.12;
+  // makeDogBed(..., 0.9): cushion top = (0.07 + 0.045) * 0.9 = 0.1035
+  const bedTopY = floorY + 0.1035;
+  const chairSeatY = floorY + 0.485;
+  const deskTopY = floorY + 0.785;
+  const deskFrontEdgeZ = slot.desk.z + 0.4;
+  return {
+    floorY,
+    bedTopY,
+    chairSeatY,
+    deskTopY,
+    deskFrontEdgeZ,
+    chairPos: { x: slot.chair.x, y: floorY, z: slot.chair.z },
+    bedPos: { x: slot.bed.x, y: floorY, z: slot.bed.z },
+    nextToDeskPos: { x: slot.chair.x - 0.88, y: floorY, z: slot.chair.z + 0.16 },
   };
 }

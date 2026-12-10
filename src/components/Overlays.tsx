@@ -3,6 +3,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import { create } from "zustand";
 import { Code2, File, FileText, Globe, Image as ImageIcon, PenTool } from "lucide-react";
 import { api } from "../api";
+import { playDogSoundPreview } from "../lib/office/actor/dogAudio";
+import { DEFAULT_DOG_SOUND_SETTINGS, sanitizeDogSoundSettings, type DogSoundSettings } from "../lib/office/soundSettings";
 
 const DogStudioModal = lazy(() => import("./DogStudioModal"));
 import { COMMANDS } from "../lib/commands";
@@ -301,11 +303,96 @@ function SettingsDialog() {
             <input type="checkbox" checked={settings.readableWidth} onChange={(e) => void updateSettings({ readableWidth: e.target.checked })} />
             <span>Okunabilir satır genişliği</span>
           </label>
-          <label className="setting check">
-            <input type="checkbox" checked={settings.officeV4 !== false} onChange={(e) => void updateSettings({ officeV4: e.target.checked })} />
-            <span>Ofis v4 (deneysel)</span>
-          </label>
         </section>
+        {(() => {
+          const ds: DogSoundSettings = sanitizeDogSoundSettings(settings.dogSounds, DEFAULT_DOG_SOUND_SETTINGS);
+          const patchSound = (patch: Partial<DogSoundSettings>) =>
+            void updateSettings({ dogSounds: sanitizeDogSoundSettings(patch, ds) });
+          const patchEvent = (key: keyof DogSoundSettings["events"], val: boolean) =>
+            patchSound({ events: { ...ds.events, [key]: val } });
+          return (
+            <section className="settings-office-section">
+              <h4>Ofis</h4>
+              <label className="setting check">
+                <input type="checkbox" checked={settings.officeV4 !== false} onChange={(e) => void updateSettings({ officeV4: e.target.checked })} />
+                <span>Ofis v4 (deneysel)</span>
+              </label>
+              <label className="setting check">
+                <input type="checkbox" checked={ds.enabled} onChange={(e) => patchSound({ enabled: e.target.checked })} />
+                <span>Köpek sesleri</span>
+              </label>
+              <label className="setting">
+                <span>Ses düzeyi <em>%{Math.round(ds.volume * 100)}</em></span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(ds.volume * 100)}
+                  disabled={!ds.enabled}
+                  onChange={(e) => patchSound({ volume: Number(e.target.value) / 100 })}
+                />
+              </label>
+              <div className="setting column">
+                <span>Olay sesleri</span>
+                <div className="row-gap" style={{ flexWrap: "wrap", gap: "8px 14px" }}>
+                  <label className="setting check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={ds.events.start} disabled={!ds.enabled} onChange={(e) => patchEvent("start", e.target.checked)} />
+                    <span>Başladı</span>
+                  </label>
+                  <label className="setting check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={ds.events.done} disabled={!ds.enabled} onChange={(e) => patchEvent("done", e.target.checked)} />
+                    <span>Bitti</span>
+                  </label>
+                  <label className="setting check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={ds.events.problem} disabled={!ds.enabled} onChange={(e) => patchEvent("problem", e.target.checked)} />
+                    <span>Takıldı / hata</span>
+                  </label>
+                  <label className="setting check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={ds.events.interact} disabled={!ds.enabled} onChange={(e) => patchEvent("interact", e.target.checked)} />
+                    <span>Hover / tıklama</span>
+                  </label>
+                </div>
+              </div>
+              <label className="setting check">
+                <input type="checkbox" checked={ds.quietEnabled} disabled={!ds.enabled} onChange={(e) => patchSound({ quietEnabled: e.target.checked })} />
+                <span>Sessiz saatler</span>
+              </label>
+              {ds.quietEnabled && (
+                <div className="setting">
+                  <span>Sessiz aralık</span>
+                  <div className="row-gap" style={{ alignItems: "center" }}>
+                    <input
+                      type="time"
+                      aria-label="Sessiz saat başlangıç"
+                      value={ds.quietStart}
+                      disabled={!ds.enabled}
+                      onChange={(e) => patchSound({ quietStart: e.target.value })}
+                    />
+                    <span>–</span>
+                    <input
+                      type="time"
+                      aria-label="Sessiz saat bitiş"
+                      value={ds.quietEnd}
+                      disabled={!ds.enabled}
+                      onChange={(e) => patchSound({ quietEnd: e.target.value })}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="setting">
+                <span>Sentez önizleme</span>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!ds.enabled || ds.volume <= 0}
+                  onClick={() => playDogSoundPreview(ds.volume, "done")}
+                >
+                  Sesi dene
+                </button>
+              </div>
+            </section>
+          );
+        })()}
         <section>
           <h4>Editör</h4>
           <label className="setting">

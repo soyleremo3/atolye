@@ -508,12 +508,15 @@ function buildSkinnedEyelidsGeo(spec: DogVariantSpec): THREE.BufferGeometry {
   return merged;
 }
 
-function buildEyesMesh(spec: DogVariantSpec): {
+function buildEyesMesh(
+  spec: DogVariantSpec,
+  sharedMat?: THREE.Material,
+): {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
-  mat: THREE.MeshPhysicalMaterial;
+  mat: THREE.Material;
+  ownsMat: boolean;
 } {
-  const eyeTex = acquireEyeTexture(spec.irisHex);
   const parts: THREE.BufferGeometry[] = [];
   const headOrigin = new THREE.Vector3(0, 0.568, 0.268);
 
@@ -533,28 +536,34 @@ function buildEyesMesh(spec: DogVariantSpec): {
 
   const geo = mergeGeometries(parts, false)!;
   for (const p of parts) p.dispose();
-  const mat = new THREE.MeshPhysicalMaterial({
-    map: eyeTex,
-    roughness: 0.08,
-    metalness: 0.02,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.06,
-  });
+  const mat =
+    sharedMat ??
+    new THREE.MeshPhysicalMaterial({
+      map: acquireEyeTexture(spec.irisHex),
+      roughness: 0.08,
+      metalness: 0.02,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.06,
+    });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "dog-eyes";
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  return { mesh, geo, mat };
+  return { mesh, geo, mat, ownsMat: !sharedMat };
 }
 
 /**
  * Builds a sleek, slightly wet sculpted canine nose (~1/3 of muzzle width) with subtle nostril contour.
  * Parented to `head` bone (1 draw call).
  */
-function buildWetNoseMesh(spec: DogVariantSpec): {
+function buildWetNoseMesh(
+  spec: DogVariantSpec,
+  sharedMat?: THREE.Material,
+): {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
-  mat: THREE.MeshPhysicalMaterial;
+  mat: THREE.Material;
+  ownsMat: boolean;
 } {
   const snoutDelta = (spec.snoutScale - 1.0) * 0.032;
   const headOrigin = new THREE.Vector3(0, 0.568, 0.268);
@@ -589,28 +598,34 @@ function buildWetNoseMesh(spec: DogVariantSpec): {
   }
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshPhysicalMaterial({
-    color: spec.noseHex,
-    roughness: 0.2,
-    metalness: 0.04,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.18,
-  });
+  const mat =
+    sharedMat ??
+    new THREE.MeshPhysicalMaterial({
+      color: spec.noseHex,
+      roughness: 0.2,
+      metalness: 0.04,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+    });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "dog-nose";
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  return { mesh, geo, mat };
+  return { mesh, geo, mat, ownsMat: !sharedMat };
 }
 
 /**
  * Builds the snug contoured Collar + Metallic Clasp Ring + Hanging Provider Tag as ONE merged mesh
  * (1 draw call!) aligned directly around the puppy neck axis (parented to `neck` bone).
  */
-function buildCollarMesh(spec: DogVariantSpec): {
+function buildCollarMesh(
+  spec: DogVariantSpec,
+  sharedMat?: THREE.Material,
+): {
   mesh: THREE.Mesh;
   geo: THREE.BufferGeometry;
-  mat: THREE.MeshStandardMaterial;
+  mat: THREE.Material;
+  ownsMat: boolean;
 } {
   // Local to `neck` bone at (0, 0.468, 0.215); neck cross-section center at (0, 0.460, 0.205)
   const collarCenter = new THREE.Vector3(0, -0.008, -0.006);
@@ -691,16 +706,18 @@ function buildCollarMesh(spec: DogVariantSpec): {
   tagDisk.dispose();
   tagRim.dispose();
 
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.42,
-    metalness: 0.16,
-  });
+  const mat =
+    sharedMat ??
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.16,
+    });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "dog-collar";
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  return { mesh, geo, mat };
+  return { mesh, geo, mat, ownsMat: !sharedMat };
 }
 
 export type BuiltDogV2 = {
@@ -761,6 +778,7 @@ export function createHeadlessDogRig(spec: DogVariantSpec): BuiltDogV2 {
     spec,
     triangles: 0,
     dispose: () => {
+      skeleton.dispose();
       geo.dispose();
       mat.dispose();
       root.clear();
@@ -768,11 +786,87 @@ export function createHeadlessDogRig(spec: DogVariantSpec): BuiltDogV2 {
   };
 }
 
+// Ref-counted shared materials for Office v4 (21 dogs share lightweight Standard materials, zero GPU leaks!)
+let officeBodyMat: THREE.MeshStandardMaterial | null = null;
+let officeCollarMat: THREE.MeshStandardMaterial | null = null;
+let officeNoseMat: THREE.MeshStandardMaterial | null = null;
+let officeSharedRefCount = 0;
+const officeEyeMats = new Map<number, { mat: THREE.MeshStandardMaterial; refs: number }>();
+
+function acquireOfficeSharedMats(irisHex: number): {
+  body: THREE.MeshStandardMaterial;
+  collar: THREE.MeshStandardMaterial;
+  nose: THREE.MeshStandardMaterial;
+  eye: THREE.MeshStandardMaterial;
+} {
+  if (!officeBodyMat) {
+    officeBodyMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.82,
+      metalness: 0.0,
+    });
+  }
+  if (!officeCollarMat) {
+    officeCollarMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.16,
+    });
+  }
+  if (!officeNoseMat) {
+    officeNoseMat = new THREE.MeshStandardMaterial({
+      color: 0x261d18,
+      roughness: 0.18,
+      metalness: 0.05,
+    });
+  }
+  officeSharedRefCount++;
+
+  let eyeEntry = officeEyeMats.get(irisHex);
+  if (!eyeEntry) {
+    const tex = acquireEyeTexture(irisHex);
+    eyeEntry = {
+      mat: new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.12,
+        metalness: 0.02,
+      }),
+      refs: 0,
+    };
+    officeEyeMats.set(irisHex, eyeEntry);
+  }
+  eyeEntry.refs++;
+
+  return { body: officeBodyMat, collar: officeCollarMat, nose: officeNoseMat, eye: eyeEntry.mat };
+}
+
+function releaseOfficeSharedMats(irisHex: number): void {
+  officeSharedRefCount = Math.max(0, officeSharedRefCount - 1);
+  if (officeSharedRefCount === 0) {
+    officeBodyMat?.dispose();
+    officeBodyMat = null;
+    officeCollarMat?.dispose();
+    officeCollarMat = null;
+    officeNoseMat?.dispose();
+    officeNoseMat = null;
+  }
+  const eyeEntry = officeEyeMats.get(irisHex);
+  if (eyeEntry) {
+    eyeEntry.refs--;
+    if (eyeEntry.refs <= 0) {
+      eyeEntry.mat.dispose();
+      officeEyeMats.delete(irisHex);
+      releaseEyeTexture(irisHex);
+    }
+  }
+}
+
 /**
  * Builds a complete, articulated stylized-realistic Dog v2 SkinnedMesh from the cached SDF archetypes.
  * Requires `await preloadDogArchetypes()` to have completed first.
+ * Pass `{ officeMode: true }` in Office v4 to share lightweight PBR materials across all 21 dogs.
  */
-export function createDogV2(spec: DogVariantSpec): BuiltDogV2 {
+export function createDogV2(spec: DogVariantSpec, opts?: { officeMode?: boolean }): BuiltDogV2 {
   if (!archetypeCache) {
     throw new Error("Dog v2 archetypes not loaded — call preloadDogArchetypes() first.");
   }
@@ -826,36 +920,40 @@ export function createDogV2(spec: DogVariantSpec): BuiltDogV2 {
   paintedBody.dispose();
   eyelidsGeo.dispose();
 
-  // Soft velvety fur MeshPhysicalMaterial with coat-tinted sheen!
-  const sheenColor = new THREE.Color(spec.coatHex).lerp(new THREE.Color(0xfffaf2), 0.58);
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
-    roughness: 0.82,
-    metalness: 0.0,
-    sheen: 0.44,
-    sheenRoughness: 0.65,
-    sheenColor,
-  });
+  const officeMode = Boolean(opts?.officeMode);
+  const sharedOffice = officeMode ? acquireOfficeSharedMats(spec.irisHex) : null;
+
+  // Soft velvety fur material (Studio: Physical+sheen; Office: shared Standard for <=6ms 21-dog budget!)
+  const bodyMat: THREE.Material = sharedOffice
+    ? sharedOffice.body
+    : new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        roughness: 0.82,
+        metalness: 0.0,
+        sheen: 0.44,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color(spec.coatHex).lerp(new THREE.Color(0xfffaf2), 0.58),
+      });
 
   const skinnedMesh = new THREE.SkinnedMesh(bodyGeo, bodyMat);
   skinnedMesh.name = "dog-body";
   skinnedMesh.castShadow = false;
-  skinnedMesh.receiveShadow = true;
+  skinnedMesh.receiveShadow = !officeMode;
   skinnedMesh.frustumCulled = false;
   skinnedMesh.add(bones.root);
   skinnedMesh.bind(skeleton);
   root.add(skinnedMesh);
 
   // 3. Attach glossy Eyes mesh to `head` bone (1 draw call)
-  const eyes = buildEyesMesh(spec);
+  const eyes = buildEyesMesh(spec, sharedOffice?.eye);
   bones.head.add(eyes.mesh);
 
   // 4. Attach wet sculpted Nose mesh to `head` bone (1 draw call)
-  const nose = buildWetNoseMesh(spec);
+  const nose = buildWetNoseMesh(spec, sharedOffice?.nose);
   bones.head.add(nose.mesh);
 
   // 5. Attach snug Collar + Provider Tag mesh to `neck` bone (1 draw call)
-  const collar = buildCollarMesh(spec);
+  const collar = buildCollarMesh(spec, sharedOffice?.collar);
   bones.neck.add(collar.mesh);
 
   root.scale.setScalar(spec.scale);
@@ -868,15 +966,19 @@ export function createDogV2(spec: DogVariantSpec): BuiltDogV2 {
   );
 
   const dispose = () => {
+    skeleton.dispose();
     bodyGeo.dispose();
-    bodyMat.dispose();
+    if (!sharedOffice) bodyMat.dispose();
     eyes.geo.dispose();
-    eyes.mat.dispose();
-    releaseEyeTexture(spec.irisHex);
+    if (eyes.ownsMat) {
+      eyes.mat.dispose();
+      releaseEyeTexture(spec.irisHex);
+    }
     nose.geo.dispose();
-    nose.mat.dispose();
+    if (nose.ownsMat) nose.mat.dispose();
     collar.geo.dispose();
-    collar.mat.dispose();
+    if (collar.ownsMat) collar.mat.dispose();
+    if (sharedOffice) releaseOfficeSharedMats(spec.irisHex);
     root.clear();
   };
 

@@ -5,10 +5,12 @@
  * altta departman + Yan Ekip kamera odak cubugu. Tum veriler mevcut snapshot ve olaylardan gelir.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, CircleAlert, Clock, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, X, ZoomIn } from "lucide-react";
+import { Building2, CircleAlert, Clock, FileText, GitBranch, Info, Maximize2, Moon, PanelRightClose, PanelRightOpen, Play, Sun, Tags, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
 import { api, type AgentRole, type AgentRunEvent, type AgentsSnapshot } from "../api";
 import { DogOffice } from "../lib/dogOffice";
 import { Office } from "../lib/office/Office";
+import { renderDogSoundWav, type DogSoundKind } from "../lib/office/actor/dogAudio";
+import { DEFAULT_DOG_SOUND_SETTINGS, sanitizeDogSoundSettings } from "../lib/office/soundSettings";
 import type { SavedCameraState } from "../lib/office/camera";
 import {
   buildOfficeFeed,
@@ -60,6 +62,10 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
   const host = useRef<HTMLDivElement>(null);
   const office = useRef<Office | DogOffice | null>(null);
   const useV4 = useStore((s) => s.settings?.officeV4 !== false);
+  const dogSounds = useStore((s) => s.settings?.dogSounds);
+  const [soundMuted, setSoundMuted] = useState(false);
+  const soundEnabled = sanitizeDogSoundSettings(dogSounds, DEFAULT_DOG_SOUND_SETTINGS).enabled;
+  const effectiveMuted = soundMuted || !soundEnabled;
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedDept, setFocusedDept] = useState<DeptId | null>(null);
   const [filter, setFilter] = useState<OfficeFilter>("all");
@@ -271,7 +277,18 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
         skipNextFilterFlyRef.current = true;
       }
       office.current = inst;
-      (window as unknown as { __office?: Office | DogOffice }).__office = office.current;
+      (window as unknown as {
+        __office?: Office | DogOffice;
+        __renderDogSoundWav?: (kind: DogSoundKind, volume?: number) => Promise<{ base64: string; peak: number; durationSec: number }>;
+      }).__office = office.current;
+      (window as unknown as {
+        __renderDogSoundWav?: (kind: DogSoundKind, volume?: number) => Promise<{ base64: string; peak: number; durationSec: number }>;
+      }).__renderDogSoundWav = async (kind: DogSoundKind, volume = 0.85) => {
+        const res = await renderDogSoundWav(kind, volume);
+        let bin = "";
+        for (let i = 0; i < res.wav.length; i++) bin += String.fromCharCode(res.wav[i]);
+        return { base64: btoa(bin), peak: res.peak, durationSec: res.durationSec };
+      };
     } catch (e) {
       setError(`3B ofis açılamadı (${String((e as Error).message || e)}). Kart görünümünü kullan.`);
     }
@@ -299,6 +316,16 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
     office.current?.setInsets(leftInset, rightInset);
   }, [showSide, narrow, compact, alive, useV4]);
   useEffect(() => office.current?.setShowAllLabels(allLabels), [allLabels, alive, useV4]);
+  useEffect(() => {
+    if (office.current instanceof Office) {
+      office.current.setSoundSettings(dogSounds);
+    }
+  }, [dogSounds, alive, useV4]);
+  useEffect(() => {
+    if (office.current instanceof Office) {
+      office.current.setSoundMuted(soundMuted);
+    }
+  }, [soundMuted, alive, useV4]);
   useEffect(() => {
     if (office.current instanceof Office) {
       if (skipNextFilterFlyRef.current) {
@@ -386,6 +413,16 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
       {error && <div className="ag-error office-error" role="alert"><CircleAlert size={14} /> {error}</div>}
 
       <div className="office-tools" role="toolbar" aria-label="Ofis araçları">
+        <button
+          type="button"
+          className={`office-tool glass${!effectiveMuted ? " on" : ""}`}
+          title={effectiveMuted ? "Köpek seslerini aç" : "Köpek seslerini sessize al"}
+          aria-label={effectiveMuted ? "Köpek seslerini aç" : "Köpek seslerini sessize al"}
+          aria-pressed={effectiveMuted}
+          onClick={() => setSoundMuted((m) => !m)}
+        >
+          {effectiveMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+        </button>
         <button
           type="button"
           className="office-tool glass"

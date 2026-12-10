@@ -87,6 +87,49 @@ export type DogClipMeta = {
   allowBlink: boolean;
 };
 
+/**
+ * Support surface heights in dog-local space (meters divided by dog.scale) so every Office v4 room
+ * (main room, manager atrium, side hall) and the Studio get exact <= 3 mm IK contact on their REAL
+ * bed, chair, and desk heights!
+ */
+export type DogClipProfile = {
+  key: string;
+  bedTopLocal: number;
+  chairSeatLocal: number;
+  deskTopLocal: number;
+  deskReachLocal: number;
+};
+
+export const STUDIO_CLIP_PROFILE: DogClipProfile = {
+  key: "studio",
+  bedTopLocal: STUDIO_BED_TOP_Y,
+  chairSeatLocal: STUDIO_CHAIR_SEAT_Y,
+  deskTopLocal: STUDIO_DESK_TOP_Y,
+  deskReachLocal: 0.275,
+};
+
+/** Computes the exact room-calibrated DogClipProfile for any Office v4 slot and dog scale. */
+export function makeRoomClipProfile(
+  kind: "atrium" | "main-room" | "side-desk" | "furniture",
+  surfaces: { floorY: number; bedTopY: number; chairSeatY: number; deskTopY: number; deskFrontEdgeZ: number; chairPos: { z: number } },
+  dogScale: number,
+): DogClipProfile {
+  const s = Math.max(0.5, dogScale);
+  const bedTopLocal = (surfaces.bedTopY - surfaces.floorY) / s;
+  const chairSeatLocal = (surfaces.chairSeatY - surfaces.floorY) / s;
+  const deskTopLocal = (surfaces.deskTopY - surfaces.floorY) / s;
+  // Reach slightly past the desk front edge onto the laptop/desk pad!
+  const edgeDist = Math.max(0.18, surfaces.chairPos.z - surfaces.deskFrontEdgeZ);
+  const deskReachLocal = Math.max(0.24, Math.min(0.32, (edgeDist + 0.04) / s));
+  return {
+    key: `${kind}:${s.toFixed(2)}`,
+    bedTopLocal,
+    chairSeatLocal,
+    deskTopLocal,
+    deskReachLocal,
+  };
+}
+
 type EulerTuple = [number, number, number];
 
 function smooth(t: number): number {
@@ -185,43 +228,45 @@ function solveSitPose(
   frontIKOverride?: { FL: LegIKTarget; FR: LegIKTarget },
 ): SolvedBonePose {
   const baseRot: Partial<Record<DogBoneName, EulerTuple>> = {
-    spine0: [-0.74, 0, 0],
-    spine1: [-0.24, 0, 0],
-    spine2: [0.54, 0, 0],
-    neck: [0.38, 0, 0],
-    head: [0.06, 0, 0],
-    tail0: [-0.08, 0.22, 0],
+    // Natural upright canine sit: smooth straight-up spine (no belly kink, no backward lean!), proud chest
+    spine0: [-0.62, 0, 0],
+    spine1: [-0.16, 0, 0],
+    spine2: [0.52, 0, 0],
+    neck: [0.24, 0, 0],
+    head: [0.02, 0, 0],
+    tail0: [-0.1, 0.22, 0],
     tail1: [0.18, 0.22, 0],
     tail2: [0.14, 0.18, 0],
     ...extraRot,
   };
   return solveDogPose({
-    rootPos: [0, surfaceY - 0.2515, -0.02],
+    rootPos: [0, surfaceY - 0.2552, -0.02],
     rot: baseRot,
     ik: (bones) => {
       const pFL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFL.matrixWorld);
-      const pFR = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFR.matrixWorld);
+      // Place front paws straight under the elbows so lower front legs are strictly vertical (<= 10°)
+      const frontZ = pFL.z - 0.072;
+      // Hind paws tucked right under the chest beside the front paws (<= 4 cm), hocks flat on floor!
+      const hindZ = frontZ + 0.035;
       return {
-        // Front paws straight below shoulder/chest (vertical forearms ~11° <= 15° AND cleanly ahead of hind paws!)
         FL: frontIKOverride?.FL ?? {
-          pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, pFL.z - 0.025],
+          pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, frontZ],
           poleDir: [0, 0, -1],
           minMidY: surfaceY + ELBOW_SOLE,
         },
         FR: frontIKOverride?.FR ?? {
-          pawWorld: [-0.092, surfaceY + FRONT_PAW_SOLE, pFR.z - 0.025],
+          pawWorld: [-0.092, surfaceY + FRONT_PAW_SOLE, frontZ],
           poleDir: [0, 0, -1],
           minMidY: surfaceY + ELBOW_SOLE,
         },
-        // Hind paws folded neatly on ground/chair right beside the front paws!
         BL: {
-          pawWorld: [0.122, surfaceY + HIND_PAW_SOLE, 0.045],
-          poleDir: [0.35, -1, -0.35],
+          pawWorld: [0.118, surfaceY + HIND_PAW_SOLE, hindZ],
+          poleDir: [0.28, -1.0, -0.55],
           minMidY: surfaceY + HOCK_SOLE,
         },
         BR: {
-          pawWorld: [-0.122, surfaceY + HIND_PAW_SOLE, 0.045],
-          poleDir: [-0.35, -1, -0.35],
+          pawWorld: [-0.118, surfaceY + HIND_PAW_SOLE, hindZ],
+          poleDir: [-0.28, -1.0, -0.55],
           minMidY: surfaceY + HOCK_SOLE,
         },
       };
@@ -436,12 +481,12 @@ function buildIdleClip(reduced: boolean): DogClipMeta {
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
-function buildSleepClip(reduced: boolean): DogClipMeta {
+function buildSleepClip(reduced: boolean, profile: DogClipProfile): DogClipMeta {
   const clip = sampleIKClip("sleep", 3.6, reduced ? 2 : 20, (u) => {
     const breath = reduced ? 0 : Math.sin(u * Math.PI * 2);
     const twitchWin = !reduced && u > 0.65 && u < 0.8 ? Math.sin(((u - 0.65) / 0.15) * Math.PI) : 0;
     const twitch = twitchWin * Math.sin(u * 90);
-    return solveSleepPose(breath, twitch, STUDIO_BED_TOP_Y);
+    return solveSleepPose(breath, twitch, profile.bedTopLocal);
   });
   return { clip, loop: true, allowLookAt: false, allowBlink: false };
 }
@@ -586,7 +631,7 @@ function buildStandClip(reduced: boolean): DogClipMeta {
  * chest upright, front paws resting straight forward ON the desk edge / laptop (`y = 0.75`) typing alternately,
  * elbows tucked naturally beside the ribs (ZERO splay, ZERO chest clipping!), head looking slightly down at screen.
  */
-function buildWorkClip(reduced: boolean): DogClipMeta {
+function buildWorkClip(reduced: boolean, profile: DogClipProfile): DogClipMeta {
   const clip = sampleIKClip("work", 2.4, reduced ? 2 : 28, (u) => {
     const tapL = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12)) * 0.022;
     const tapR = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12 + Math.PI)) * 0.022;
@@ -594,25 +639,25 @@ function buildWorkClip(reduced: boolean): DogClipMeta {
     const wag = reduced ? 0 : Math.sin(u * Math.PI * 4) * 0.14;
 
     return solveSitPose(
-      STUDIO_CHAIR_SEAT_Y,
+      profile.chairSeatLocal,
       {
-        neck: [0.24, 0, 0],
-        head: [0.22 - thinkWin * 0.06, thinkWin * 0.08, thinkWin * 0.24],
+        neck: [0.08, 0, 0],
+        head: [0.16 - thinkWin * 0.06, thinkWin * 0.08, thinkWin * 0.24],
         earL: [0.06, 0, 0.12 + thinkWin * 0.12],
         earR: [0.06, 0, -0.12 - thinkWin * 0.06],
-        tail0: [-0.28, wag, 0],
-        tail1: [0.3, wag * 1.2, 0],
+        tail0: [-0.14, wag, 0],
+        tail1: [0.22, wag * 1.2, 0],
       },
       {
         FL: {
-          pawWorld: [0.095, STUDIO_DESK_TOP_Y + FRONT_PAW_SOLE + tapL, 0.275],
+          pawWorld: [0.095, profile.deskTopLocal + FRONT_PAW_SOLE + tapL, profile.deskReachLocal],
           poleDir: [0.15, -1, -0.65],
-          minMidY: STUDIO_CHAIR_SEAT_Y + 0.14,
+          minMidY: profile.chairSeatLocal + 0.14,
         },
         FR: {
-          pawWorld: [-0.095, STUDIO_DESK_TOP_Y + FRONT_PAW_SOLE + tapR, 0.275],
+          pawWorld: [-0.095, profile.deskTopLocal + FRONT_PAW_SOLE + tapR, profile.deskReachLocal],
           poleDir: [-0.15, -1, -0.65],
-          minMidY: STUDIO_CHAIR_SEAT_Y + 0.14,
+          minMidY: profile.chairSeatLocal + 0.14,
         },
       },
     );
@@ -721,14 +766,14 @@ function buildBlockedClip(reduced: boolean): DogClipMeta {
     const s = reduced ? 0 : Math.sin(u * Math.PI * 2);
     const whine = !reduced && u > 0.35 && u < 0.65 ? Math.sin(((u - 0.35) / 0.3) * Math.PI) : 0;
     return solveSitPose(STUDIO_GROUND_Y, {
-      neck: [0.28 + whine * 0.05, 0, 0.06],
+      neck: [0.04 + whine * 0.05, 0, 0.06],
       head: [0.06 + whine * 0.04, 0.08, 0.32 + s * 0.05],
       jaw: [whine * 0.14, 0, 0],
       browL: [-0.25, 0, 0.14],
       browR: [-0.25, 0, -0.14],
       earL: [0.08, 0, 0.22],
       earR: [-0.14, 0, 0.18],
-      tail0: [-0.1, s * 0.06, 0],
+      tail0: [-0.14, s * 0.06, 0],
       tail1: [0.18, s * 0.08, 0],
     });
   });
@@ -768,27 +813,35 @@ function buildIdleEarScratchClip(reduced: boolean): DogClipMeta {
     const enter = u < 0.24 ? smooth(u / 0.24) : u > 0.76 ? smooth((1 - u) / 0.24) : 1;
     const scr = u > 0.24 && u < 0.76 ? Math.sin(((u - 0.24) / 0.52) * Math.PI * 10) : 0;
     const scratchSit = solveDogPose({
-      rootPos: [0, -0.225, -0.02],
+      rootPos: [0, -0.2528, -0.02],
       rot: {
-        spine0: [-0.62, 0, 0],
-        spine1: [-0.22, 0, 0],
-        spine2: [0.46, 0, 0],
-        neck: [0.32, 0.22, 0.22],
-        head: [0.14, 0.16, 0.28],
+        spine0: [-0.72, 0, 0],
+        spine1: [-0.24, 0, 0],
+        spine2: [0.96, 0, 0],
+        neck: [0.08, 0.22, 0.22],
+        head: [0.1, 0.16, 0.28],
         earL: [-0.1, 0, -0.26 - scr * 0.12],
-        tail0: [-0.32, -0.18, 0],
-        tail1: [0.34, -0.22, 0],
+        tail0: [-0.1, -0.18, 0],
+        tail1: [0.18, -0.22, 0],
       },
-      ik: {
-        FL: { pawWorld: [0.092, FRONT_PAW_SOLE, 0.135], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
-        FR: { pawWorld: [-0.092, FRONT_PAW_SOLE, 0.135], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
-        // Left hind paw reaches cleanly up beside the left ear to scratch (prominently visible from side & 3/4!)
-        BL: {
-          pawWorld: [0.145, 0.31 + scr * 0.032, 0.06 + scr * 0.018],
-          poleDir: [0.35, -0.5, -1],
-          minMidY: HOCK_SOLE,
-        },
-        BR: { pawWorld: [-0.115, HIND_PAW_SOLE, 0.085], poleDir: [0, -1, -0.35], minMidY: HOCK_SOLE },
+      ik: (bones) => {
+        const pFL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFL.matrixWorld);
+        const frontZ = pFL.z - 0.032;
+        return {
+          FL: { pawWorld: [0.092, FRONT_PAW_SOLE, frontZ], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
+          FR: { pawWorld: [-0.092, FRONT_PAW_SOLE, frontZ], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
+          // Left hind paw reaches cleanly up beside the left ear to scratch!
+          BL: {
+            pawWorld: [0.145, 0.3 + scr * 0.028, 0.01 + scr * 0.016],
+            poleDir: [0.35, -0.85, -1],
+            minMidY: HOCK_SOLE,
+          },
+          BR: {
+            pawWorld: [-0.122, HIND_PAW_SOLE, frontZ + 0.022],
+            poleDir: [-0.28, -1, -0.55],
+            minMidY: HOCK_SOLE,
+          },
+        };
       },
     });
     return slerpPose(standPose, scratchSit, enter);
@@ -907,35 +960,50 @@ function buildClickClip(reduced: boolean): DogClipMeta {
   return { clip, loop: false, allowLookAt: true, allowBlink: true };
 }
 
-const fullLibraryCache = new Map<boolean, Record<DogClipName, DogClipMeta>>();
+const fullLibraryCache = new Map<string, Record<DogClipName, DogClipMeta>>();
 
 /**
- * Returns the cached complete Dog v2 IK-solved AnimationClip library (shared across all dogs!).
+ * Returns the cached complete Dog v2 IK-solved AnimationClip library (shared across all dogs
+ * sharing the same room furniture profile!).
  */
-export function getDogClipLibrary(reducedMotion = false): Record<DogClipName, DogClipMeta> {
-  const cached = fullLibraryCache.get(reducedMotion);
+export function getDogClipLibrary(
+  reducedMotion = false,
+  profile: DogClipProfile = STUDIO_CLIP_PROFILE,
+): Record<DogClipName, DogClipMeta> {
+  const cacheKey = `${reducedMotion ? "rm" : "full"}|${profile.key}`;
+  const cached = fullLibraryCache.get(cacheKey);
   if (cached) return cached;
 
-  const lib: Record<DogClipName, DogClipMeta> = {
-    idle: buildIdleClip(reducedMotion),
-    sleep: buildSleepClip(reducedMotion),
-    wake: buildWakeClip(reducedMotion),
-    walk: buildWalkClip(reducedMotion),
-    sit: buildSitClip(reducedMotion),
-    stand: buildStandClip(reducedMotion),
-    work: buildWorkClip(reducedMotion),
-    done: buildDoneClip(reducedMotion),
-    blocked: buildBlockedClip(reducedMotion),
-    failed: buildFailedClip(reducedMotion),
-    idle_lookAround: buildIdleLookAroundClip(reducedMotion),
-    idle_earScratch: buildIdleEarScratchClip(reducedMotion),
-    idle_sniff: buildIdleSniffClip(reducedMotion),
-    idle_yawn: buildIdleYawnClip(reducedMotion),
-    idle_shift: buildIdleShiftClip(reducedMotion),
-    hover: buildHoverClip(reducedMotion),
-    click: buildClickClip(reducedMotion),
-  };
+  // Reuse ground-only clips from studio library so room profiles only regenerate sleep & work!
+  const baseKey = `${reducedMotion ? "rm" : "full"}|${STUDIO_CLIP_PROFILE.key}`;
+  const base = profile.key !== STUDIO_CLIP_PROFILE.key ? (fullLibraryCache.get(baseKey) ?? getDogClipLibrary(reducedMotion, STUDIO_CLIP_PROFILE)) : null;
 
-  fullLibraryCache.set(reducedMotion, lib);
+  const lib: Record<DogClipName, DogClipMeta> = base
+    ? {
+        ...base,
+        sleep: buildSleepClip(reducedMotion, profile),
+        work: buildWorkClip(reducedMotion, profile),
+      }
+    : {
+        idle: buildIdleClip(reducedMotion),
+        sleep: buildSleepClip(reducedMotion, profile),
+        wake: buildWakeClip(reducedMotion),
+        walk: buildWalkClip(reducedMotion),
+        sit: buildSitClip(reducedMotion),
+        stand: buildStandClip(reducedMotion),
+        work: buildWorkClip(reducedMotion, profile),
+        done: buildDoneClip(reducedMotion),
+        blocked: buildBlockedClip(reducedMotion),
+        failed: buildFailedClip(reducedMotion),
+        idle_lookAround: buildIdleLookAroundClip(reducedMotion),
+        idle_earScratch: buildIdleEarScratchClip(reducedMotion),
+        idle_sniff: buildIdleSniffClip(reducedMotion),
+        idle_yawn: buildIdleYawnClip(reducedMotion),
+        idle_shift: buildIdleShiftClip(reducedMotion),
+        hover: buildHoverClip(reducedMotion),
+        click: buildClickClip(reducedMotion),
+      };
+
+  fullLibraryCache.set(cacheKey, lib);
   return lib;
 }

@@ -78,10 +78,15 @@ export class OfficeCamera {
     const { ux, uy } = this.usableRect(w, h);
     const worldPerPx = BASE_WORLD_H / h;
 
-    this.camera.left = -ux * worldPerPx;
-    this.camera.right = (w - ux) * worldPerPx;
-    this.camera.top = uy * worldPerPx;
-    this.camera.bottom = -(h - uy) * worldPerPx;
+    // Keep frustum symmetric around 0 and apply pixel-space view offset so `controls.target`
+    // stays dead-center at (ux, uy) at EVERY zoom level (Three.js scales asymmetric cx by zoom!).
+    const halfW = (w * 0.5) * worldPerPx;
+    const halfH = (h * 0.5) * worldPerPx;
+    this.camera.left = -halfW;
+    this.camera.right = halfW;
+    this.camera.top = halfH;
+    this.camera.bottom = -halfH;
+    this.camera.setViewOffset(w, h, w * 0.5 - ux, h * 0.5 - uy, w, h);
     this.camera.updateProjectionMatrix();
   }
 

@@ -1,3 +1,5 @@
+import type { DogSoundSettings } from "./lib/office/soundSettings";
+export type { DogSoundSettings };
 export type FileEntry = { path: string; name: string; ext: string; dir: boolean; mtime: number; size: number };
 export type ViewMode = "edit" | "split" | "read" | "board";
 export type AgentLive = { role: string; number: string; model: string; state: "idle" | "working" | "done" | "failed" | "blocked"; lastRun: string | null; did: string; next: string; blockedOn: string; source?: "antigravity" };
@@ -141,6 +143,8 @@ export type Settings = {
   openAtLogin?: boolean;
   /** Experimental 3D Office v4 diorama toggle (falls back to legacy v3 DogOffice when off). */
   officeV4?: boolean;
+  /** Office v4 synthesized dog sound settings (strictly type-validated in main process). */
+  dogSounds?: DogSoundSettings;
 };
 
 type AtolyeApi = {

@@ -59,7 +59,7 @@ export class BubbleSystem {
   }
 
   sync(
-    frames: ReadonlyMap<string, DogFrame>,
+    frames: ReadonlyMap<string, Pick<DogFrame, "x" | "z" | "bubble" | "hopY">>,
     slots: ReadonlyMap<string, AgentSlot>,
     roomLiftY: ReadonlyMap<string, number>,
     t: number,

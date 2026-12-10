@@ -31,6 +31,12 @@ const {
   templateHeadline,
   selectDogVariant,
   listStudioDogVariants,
+  getRoomFurnitureSurfaces,
+  DEFAULT_DOG_SOUND_SETTINGS,
+  sanitizeDogSoundSettings,
+  isInQuietHours,
+  isMinuteInQuietRange,
+  DogSoundGate,
 } = mod;
 
 let failed = 0;
@@ -556,6 +562,7 @@ if (brainModPath) {
     DOG_WALK_SPEED,
     IdleVariationScheduler,
     selectClipForState,
+    makeRoomClipProfile,
   } = require(path.resolve(brainModPath));
 
   // 13a. Clip chosen per semantic state (normal + reduced-motion)
@@ -1021,17 +1028,39 @@ if (brainModPath) {
     `maxH=${(worstSphinxHRatio * 100).toFixed(1)}%(${worstSphinxHVar}), hindZ=${pawBLp.z.toFixed(3)} in [${pelvisZ.toFixed(2)},${chestZ.toFixed(2)}], frontZ=${pawFLp.z.toFixed(3)}, chinToPaws=${worstChinDistCm.toFixed(1)}cm(${worstChinVar})`,
   );
 
-  // 14g. Sit front lower-leg bones within 15 degrees of vertical!
+  // 14g. Sit / blocked / ear-scratch anatomy: vertical front lower-legs (<=15°), hind paws within 4 cm of front paws,
+  // and chest-to-pelvis line leans <= 10° backward from vertical!
   samplePoseAt("sit", 0.55);
   const downVec = new THREE.Vector3(0, -1, 0);
   const flDir = getBonePos("pawFL").sub(getBonePos("lowerLegFL")).normalize();
   const frDir = getBonePos("pawFR").sub(getBonePos("lowerLegFR")).normalize();
   const sitFlDeg = (Math.acos(Math.max(-1, Math.min(1, flDir.dot(downVec)))) * 180) / Math.PI;
   const sitFrDeg = (Math.acos(Math.max(-1, Math.min(1, frDir.dot(downVec)))) * 180) / Math.PI;
+  const sitPelvis = getBonePos("spine0");
+  const sitChest = getBonePos("spine2");
+  const sitLeanBackDeg = (Math.atan2(-(sitChest.z - sitPelvis.z), sitChest.y - sitPelvis.y) * 180) / Math.PI;
+  const sitHindFrontZCm =
+    Math.max(
+      Math.abs(getBonePos("pawBL").z - getBonePos("pawFL").z),
+      Math.abs(getBonePos("pawBR").z - getBonePos("pawFR").z),
+    ) * 100;
+  samplePoseAt("blocked", 0.8);
+  const blkHindFrontZCm =
+    Math.max(
+      Math.abs(getBonePos("pawBL").z - getBonePos("pawFL").z),
+      Math.abs(getBonePos("pawBR").z - getBonePos("pawFR").z),
+    ) * 100;
+  samplePoseAt("idle_earScratch", 0.95);
+  const earHindFrontZCm = Math.abs(getBonePos("pawBR").z - getBonePos("pawFR").z) * 100;
   check(
-    "dog-v2 sit: front lower-leg bones within 15° of vertical",
-    sitFlDeg <= 15.0 && sitFrDeg <= 15.0,
-    `FL=${sitFlDeg.toFixed(1)}°, FR=${sitFrDeg.toFixed(1)}°`,
+    "dog-v2 sit/blocked/earScratch: front legs vertical (<=15°), hind paws <=4cm of front paws, chest lean <=10° back",
+    sitFlDeg <= 15.0 &&
+      sitFrDeg <= 15.0 &&
+      sitLeanBackDeg <= 10.0 &&
+      sitHindFrontZCm <= 4.0 &&
+      blkHindFrontZCm <= 4.0 &&
+      earHindFrontZCm <= 4.0,
+    `FL=${sitFlDeg.toFixed(1)}°, leanBack=${sitLeanBackDeg.toFixed(1)}°, hindToFrontZ(sit=${sitHindFrontZCm.toFixed(1)}cm, blk=${blkHindFrontZCm.toFixed(1)}cm, ear=${earHindFrontZCm.toFixed(1)}cm)`,
   );
 
   // 14b. Planted contacts within 10 mm of support surfaces (floor 0, bed 0.06, chair 0.45, desk 0.75)
@@ -1153,4 +1182,217 @@ if (brainModPath) {
 
   poseBrain.dispose();
   poseRig.dispose();
+
+  // 15. Stage 3 Per-Room REAL Furniture Contact Test (every room/desk in real Office v4 layout!)
+  // Verifies sleep-on-real-bed and work-at-real-chair/desk stay within <= 10 mm contact error
+  // and ZERO vertices go more than 5 mm below the room's real bed or chair surface!
+  let worstRoomContactErrMm = 0;
+  let worstRoomContactLabel = "";
+  let worstRoomBelowMm = 0;
+  let worstRoomBelowLabel = "";
+  let roomsTested = 0;
+
+  const dogSlots = layout.slots.filter((s) => s.kind === "main-room" || s.kind === "atrium" || s.kind === "side-desk");
+  for (const slot of dogSlots) {
+    const a = roles.find((x) => x.id === slot.id);
+    if (!a || a.status === "planned") continue;
+    const surfaces = getRoomFurnitureSurfaces(slot);
+    const spec = selectDogVariant({
+      id: a.id,
+      tier: slot.tier,
+      department: slot.department,
+      provider: a.model && /gemini|google/i.test(a.model) ? "google" : "claude",
+    });
+    const vm = variantMeshes.find((m) => m.archName === `dog_${spec.earStyle}_${spec.tailStyle}`) || variantMeshes[0];
+    const profile = makeRoomClipProfile(slot.kind, surfaces, spec.scale);
+    const rRig = createHeadlessDogRig(spec);
+    const rBrain = new DogAnimationBrain(rRig, { seed: 3, profile });
+    const rInv = rRig.skeleton.boneInverses;
+
+    const evalRoomPose = (clip, tSec) => {
+      rRig.root.position.set(0, surfaces.floorY, 0);
+      rBrain.playClip("idle", 0);
+      rBrain.playClip(clip, 0);
+      const steps = Math.max(1, Math.ceil(tSec / (1 / 60)));
+      for (let i = 0; i < steps; i++) rBrain.update(tSec / steps);
+      rRig.root.updateMatrixWorld(true);
+      rRig.skeleton.update();
+      const mats = rRig.skeleton.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rInv[i]));
+      let minY = Infinity;
+      for (let i = 0; i < vm.vCount; i++) {
+        const vx = vm.restPos[i * 3];
+        const vy = vm.restPos[i * 3 + 1];
+        const vz = vm.restPos[i * 3 + 2];
+        let py = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = vm.skinW[i * 4 + k];
+          if (w <= 0) continue;
+          const e = mats[vm.skinJ[i * 4 + k]].elements;
+          py += w * (e[1] * vx + e[5] * vy + e[9] * vz + e[13]);
+        }
+        if (py < minY) minY = py;
+      }
+      const boneY = (n) => new THREE.Vector3().setFromMatrixPosition(rRig.bones[n].matrixWorld).y;
+      return { minY, boneY };
+    };
+
+    // Check 1: Sleep on room's REAL bed cushion
+    const sl = evalRoomPose("sleep", 0.5);
+    const bedBelowMm = (surfaces.bedTopY - sl.minY) * 1000;
+    const bedGapMm = Math.abs(sl.minY - surfaces.bedTopY) * 1000;
+    if (bedBelowMm > worstRoomBelowMm) {
+      worstRoomBelowMm = bedBelowMm;
+      worstRoomBelowLabel = `${slot.id}.sleep(bed)`;
+    }
+    if (bedGapMm > worstRoomContactErrMm) {
+      worstRoomContactErrMm = bedGapMm;
+      worstRoomContactLabel = `${slot.id}.sleep(bed)`;
+    }
+
+    // Check 2: Work on room's REAL chair seat + REAL desk top
+    const wk = evalRoomPose("work", 0.01);
+    const seatBelowMm = (surfaces.chairSeatY - wk.minY) * 1000;
+    const seatGapMm = Math.abs(wk.minY - surfaces.chairSeatY) * 1000;
+    const deskPawErrMm = Math.abs(wk.boneY("pawFL") - 0.05 * spec.scale - surfaces.deskTopY) * 1000;
+    if (seatBelowMm > worstRoomBelowMm) {
+      worstRoomBelowMm = seatBelowMm;
+      worstRoomBelowLabel = `${slot.id}.work(chair)`;
+    }
+    if (seatGapMm > worstRoomContactErrMm) {
+      worstRoomContactErrMm = seatGapMm;
+      worstRoomContactLabel = `${slot.id}.work(chair)`;
+    }
+    if (deskPawErrMm > worstRoomContactErrMm) {
+      worstRoomContactErrMm = deskPawErrMm;
+      worstRoomContactLabel = `${slot.id}.work(desk)`;
+    }
+
+    rBrain.dispose();
+    rRig.dispose();
+    roomsTested++;
+  }
+
+  check(
+    "dog-v2 office rooms: every room real bed/chair/desk contact <= 10 mm and no vertex > 5 mm below support",
+    roomsTested >= 20 && worstRoomContactErrMm <= 10.0 && worstRoomBelowMm <= 5.0,
+    `rooms=${roomsTested}, maxContactErr=${worstRoomContactErrMm.toFixed(1)}mm (${worstRoomContactLabel}), worstBelow=${worstRoomBelowMm.toFixed(1)}mm (${worstRoomBelowLabel || "none"})`,
+  );
+
+  // 16. Stage 3 DogSoundGate unit tests (all rules: focus, visibility, 5s startup, quiet hours incl. midnight, cooldowns, max 1, toggles, mute)
+  // Pick a clean daytime timestamp: 2026-12-10T11:00:00Z = 14:00 Europe/Istanbul
+  const dayStart = Date.parse("2026-12-10T11:00:00Z");
+  const gate = new DogSoundGate({ openedAtMs: dayStart, visible: true, focused: true, timeZone: "Europe/Istanbul" });
+
+  // Startup silence (first 5 s)
+  const rStartEarly = gate.tryAcquire("coach", "start", dayStart + 2000);
+  // Sleep & walk never make sound even after startup
+  const rSleep = gate.tryAcquire("coach", "sleep", dayStart + 6000);
+  const rWalk = gate.tryAcquire("coach", "walk", dayStart + 6000);
+  // Hidden / unfocused block
+  gate.setVisible(false);
+  const rHidden = gate.tryAcquire("coach", "start", dayStart + 6000);
+  gate.setVisible(true);
+  gate.setFocused(false);
+  const rBlur = gate.tryAcquire("coach", "start", dayStart + 6000);
+  gate.setFocused(true);
+  // First valid sound plays!
+  const rOk1 = gate.tryAcquire("coach", "done", dayStart + 6000);
+  // Max 1 at a time (busy within 440 ms)
+  const rBusy = gate.tryAcquire("shoot", "start", dayStart + 6100);
+  // Global 3 s cooldown blocks other dog at +1500 ms
+  const rGlobalCd = gate.tryAcquire("shoot", "start", dayStart + 7500);
+  // Other dog allowed after >= 3 s
+  const rOk2 = gate.tryAcquire("shoot", "start", dayStart + 9200);
+  // Same dog ("coach") still blocked by per-dog 10 s cooldown at +13000 ms (only 7 s since 6000)
+  const rDogCd = gate.tryAcquire("coach", "start", dayStart + 13000);
+  // Same dog ("coach") allowed after >= 10 s (at +16500 ms)
+  const rOk3 = gate.tryAcquire("coach", "start", dayStart + 16500);
+
+  // Per-event toggle off blocks that event only
+  gate.setSettings({ events: { start: true, done: false, problem: true, interact: true } });
+  const rEvOff = gate.tryAcquire("manager", "done", dayStart + 20000);
+  gate.setSettings({ events: { start: true, done: true, problem: true, interact: true } });
+
+  // Quick mute & disabled & volume 0 block
+  gate.setQuickMuted(true);
+  const rMuted = gate.tryAcquire("manager", "done", dayStart + 21000);
+  gate.setQuickMuted(false);
+  gate.setSettings({ enabled: false });
+  const rDisabled = gate.tryAcquire("manager", "done", dayStart + 22000);
+  gate.setSettings({ enabled: true, volume: 0 });
+  const rZeroVol = gate.tryAcquire("manager", "done", dayStart + 23000);
+  gate.setSettings({ volume: 0.4 });
+
+  // Quiet hours (midnight-crossing 23:00-08:00 Europe/Istanbul!)
+  // 2026-12-10T20:30:00Z = 23:30 Istanbul; 2026-12-10T23:15:00Z = 02:15 Istanbul; 2026-12-11T05:05:00Z = 08:05 Istanbul
+  const quietGate = new DogSoundGate({ openedAtMs: Date.parse("2026-12-10T10:00:00Z"), timeZone: "Europe/Istanbul" });
+  const rQuiet2330 = quietGate.tryAcquire("coach", "start", Date.parse("2026-12-10T20:30:00Z"));
+  const rQuiet0215 = quietGate.tryAcquire("coach", "start", Date.parse("2026-12-10T23:15:00Z"));
+  const rAfter0805 = quietGate.tryAcquire("coach", "start", Date.parse("2026-12-11T05:05:00Z"));
+  const daytimeQuietOk =
+    isMinuteInQuietRange(14 * 60, 13 * 60, 15 * 60) === true &&
+    isMinuteInQuietRange(16 * 60, 13 * 60, 15 * 60) === false &&
+    isInQuietHours(Date.parse("2026-12-10T20:30:00Z"), "23:00", "08:00", "Europe/Istanbul") === true;
+
+  check(
+    "dog-audio gate: startup 5s, hidden/blur, sleep/walk silent, 3s global & 10s dog cooldown, max 1, toggles, mute & midnight quiet hours",
+    rStartEarly.reason === "startup-silence" &&
+      rSleep.reason === "no-sound-event" &&
+      rWalk.reason === "no-sound-event" &&
+      rHidden.reason === "hidden" &&
+      rBlur.reason === "unfocused" &&
+      rOk1.allowed === true &&
+      rBusy.reason === "busy" &&
+      rGlobalCd.reason === "global-cooldown" &&
+      rOk2.allowed === true &&
+      rDogCd.reason === "dog-cooldown" &&
+      rOk3.allowed === true &&
+      rEvOff.reason === "event-off" &&
+      rMuted.reason === "muted" &&
+      rDisabled.reason === "disabled" &&
+      rZeroVol.reason === "muted" &&
+      rQuiet2330.reason === "quiet-hours" &&
+      rQuiet0215.reason === "quiet-hours" &&
+      rAfter0805.allowed === true &&
+      daytimeQuietOk,
+    `ok1=${rOk1.allowed}, busy=${rBusy.reason}, globalCd=${rGlobalCd.reason}, dogCd=${rDogCd.reason}, quiet2330=${rQuiet2330.reason}, quiet0215=${rQuiet0215.reason}, after0805=${rAfter0805.allowed}`,
+  );
+
+  // 17. Stage 3 Settings IPC validator tests (rejects bad types, clamps volume, rejects bad HH:MM, drops unknown keys!)
+  const badPatch = {
+    enabled: "yes",
+    volume: 4.7,
+    quietEnabled: 123,
+    quietStart: "25:99",
+    quietEnd: "8:00",
+    hackerKey: "drop-me",
+    events: { start: false, done: "nope", problem: 1, interact: false, injected: true },
+  };
+  const clean1 = sanitizeDogSoundSettings(badPatch, DEFAULT_DOG_SOUND_SETTINGS);
+  const cleanNegVol = sanitizeDogSoundSettings({ volume: -0.9, quietStart: "22:30", quietEnd: "07:15" }, DEFAULT_DOG_SOUND_SETTINGS);
+  const cleanNaNVol = sanitizeDogSoundSettings({ volume: NaN }, DEFAULT_DOG_SOUND_SETTINGS);
+  const hasUnknownKeys =
+    "hackerKey" in clean1 ||
+    "injected" in clean1.events ||
+    Object.keys(clean1).length !== 6 ||
+    Object.keys(clean1.events).length !== 4;
+
+  check(
+    "settings IPC validator: rejects wrong types & bad times, clamps volume 0..1, drops unknown keys",
+    clean1.enabled === true &&
+      clean1.volume === 1 &&
+      clean1.quietEnabled === true &&
+      clean1.quietStart === "23:00" &&
+      clean1.quietEnd === "08:00" &&
+      clean1.events.start === false &&
+      clean1.events.done === true &&
+      clean1.events.problem === true &&
+      clean1.events.interact === false &&
+      cleanNegVol.volume === 0 &&
+      cleanNegVol.quietStart === "22:30" &&
+      cleanNegVol.quietEnd === "07:15" &&
+      cleanNaNVol.volume === 0.3 &&
+      !hasUnknownKeys,
+    `volHi=${clean1.volume}, volLo=${cleanNegVol.volume}, qStart=${clean1.quietStart}->${cleanNegVol.quietStart}, unknownDropped=${!hasUnknownKeys}`,
+  );
 }

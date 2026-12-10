@@ -19,6 +19,11 @@ import * as manager from "./manager";
 import * as agyBridge from "./agyBridge";
 import * as daily from "./daily";
 import * as notify from "./notify";
+import {
+  DEFAULT_DOG_SOUND_SETTINGS,
+  sanitizeDogSoundSettings,
+  type DogSoundSettings,
+} from "../src/lib/office/soundSettings";
 
 /** Windows acilisinda baslatildiysa pencere simge durumunda acilir (arka planda esitleme yapar). */
 const STARTUP = process.argv.includes("--atolye-startup");
@@ -59,6 +64,7 @@ type Settings = {
   palette: "kum" | "okyanus" | "orman" | "lavanta" | "klasik";
   accent: string;
   officeV4?: boolean;
+  dogSounds?: DogSoundSettings;
 };
 
 const DEFAULTS: Settings = {
@@ -75,6 +81,7 @@ const DEFAULTS: Settings = {
   palette: "kum",
   accent: "",
   officeV4: true,
+  dogSounds: DEFAULT_DOG_SOUND_SETTINGS,
 };
 
 let settings: Settings = DEFAULTS;
@@ -117,6 +124,7 @@ async function loadSettings(): Promise<void> {
   }
   if (!["system", "dark", "light"].includes(settings.theme)) settings.theme = "system";
   settings.fontSize = Math.min(24, Math.max(12, Number(settings.fontSize) || 16));
+  settings.dogSounds = sanitizeDogSoundSettings(settings.dogSounds, DEFAULT_DOG_SOUND_SETTINGS);
 }
 
 function saveSettingsSoon(): void {
@@ -426,6 +434,12 @@ function registerIpc(): void {
     if (typeof patch.accent === "string") settings.accent = patch.accent.slice(0, 24);
     if (typeof patch.openAtLogin === "boolean") settings.openAtLogin = patch.openAtLogin;
     if (typeof patch.officeV4 === "boolean") settings.officeV4 = patch.officeV4;
+    if ("dogSounds" in patch) {
+      settings.dogSounds = sanitizeDogSoundSettings(
+        patch.dogSounds,
+        settings.dogSounds ?? DEFAULT_DOG_SOUND_SETTINGS,
+      );
+    }
     if (Array.isArray(patch.bookmarks) && patch.bookmarks.every((x) => typeof x === "string")) settings.bookmarks = patch.bookmarks.slice(0, 500);
     if (patch.session && typeof patch.session === "object" && !Array.isArray(patch.session)) {
       const s = patch.session as Record<string, unknown>;

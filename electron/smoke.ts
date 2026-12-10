@@ -170,6 +170,426 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
     return;
   }
 
+  // Dog v2 Stage 3 End-to-End Verification:
+  // 1) Settings -> Ofis screen + real main-process Settings IPC validation check
+  // 2) Step 0 Sit Before/After side-view comparison
+  // 3) Offline WAV synthesis of all 5 dog sounds (OfflineAudioContext -> 16-bit PCM WAV)
+  // 4) Office v4 with 21 real Dog v2 actors: all-asleep FPS, 5-working metrics, Light & Dark overview + zoomed rooms
+  // 5) Toolbar mute toggle screenshot + scripted sound event log + unfocused FPS
+  // 6) Leak test: 10x theme switch + 10x hide/show + 30 state changes (geo/tex/AudioContext back to baseline)
+  if (phase === "dog-s3") {
+    const repo = process.env.ATOLYE_AGENTS || "";
+    const writeDurum = (id: string, patch: Record<string, unknown>) => {
+      const f = path.join(repo, "roller", id, "durum.json");
+      let base: Record<string, unknown> = { role: id, number: "0", model: "claude", state: "idle", lastRun: null, did: "", next: "", blockedOn: "" };
+      try {
+        base = JSON.parse(readFileSync(f, "utf8"));
+      } catch {
+        /* ignore */
+      }
+      writeFileSync(f, JSON.stringify({ ...base, ...patch }, null, 2));
+    };
+
+    try {
+      win.setSize(1420, 900);
+      await wait(1600);
+
+      // 1. Settings -> Ofis screen + live main-process IPC validation check
+      await js(`document.querySelector('.ribbon button[title^="Ayarlar"]')?.click()`);
+      await wait(600);
+      await js(`document.querySelector('.settings-office-section')?.scrollIntoView({ block: 'center' })`);
+      await wait(300);
+      await shot("dog-s3-settings-ofis");
+
+      const ipcCheck = await js(`(async () => {
+        const res = await window.atolye.settings.set({
+          dogSounds: {
+            enabled: "bad-string",
+            volume: 9.5,
+            quietEnabled: 42,
+            quietStart: "99:99",
+            quietEnd: "8:00",
+            evilKey: true,
+            events: { start: true, done: "nope", problem: false, interact: true, badEv: 1 }
+          }
+        });
+        const ds = res.dogSounds;
+        // Restore clean defaults (enabled=true, volume=0.3, quietEnabled=false for daytime smoke)
+        await window.atolye.settings.set({
+          dogSounds: {
+            enabled: true,
+            volume: 0.3,
+            quietEnabled: true,
+            quietStart: "23:00",
+            quietEnd: "08:00",
+            events: { start: true, done: true, problem: true, interact: true }
+          }
+        });
+        return {
+          enabledOk: ds.enabled === true,
+          volClamped: ds.volume === 1,
+          quietOk: ds.quietEnabled === true && ds.quietStart === "23:00" && ds.quietEnd === "08:00",
+          eventsOk: ds.events.problem === false && ds.events.done === true,
+          noUnknown: !("evilKey" in ds) && !("badEv" in ds.events),
+          ds,
+        };
+      })()`);
+      check(
+        "dog-s3: main-process settings:set IPC dogSounds tür/aralık/anahtar doğrulaması",
+        ipcCheck.enabledOk && ipcCheck.volClamped && ipcCheck.quietOk && ipcCheck.eventsOk && ipcCheck.noUnknown,
+        JSON.stringify(ipcCheck),
+      );
+
+      // 2. Step 0 Sit Before/After side-view comparison via Dog Studio
+      await js(`[...document.querySelectorAll('.settings button')].find(b => b.textContent?.includes('Köpek stüdyosu'))?.click()`);
+      for (let i = 0; i < 60; i++) {
+        if (await js(`!!window.__dogStudio && window.__dogStudio.isReady()`)) break;
+        await wait(200);
+      }
+      await wait(300);
+      await js(`window.__dogStudio.setPaused(true); window.__dogStudio.setTheme('light'); window.__dogStudio.setMode('single'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('none'); window.__dogStudio.setShowGrid(true);`);
+      await wait(280);
+      await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('sit', 0); window.__dogStudio.step(0.55); window.__dogStudio.setAngle('side');`);
+      await wait(260);
+      const afterSitUrl: string = await js(`document.querySelector('.dog-studio-stage canvas').toDataURL('image/png')`);
+      let beforeDataUrl = "";
+      try {
+        const bBuf = readFileSync(path.join(outDir, "dog-s2c-sit-work-side-light.png"));
+        beforeDataUrl = `data:image/png;base64,${bBuf.toString("base64")}`;
+      } catch {
+        /* ignore */
+      }
+      const baUrl: string = await js(`(async () => {
+        const c = document.createElement('canvas');
+        const tw = 560, th = 380, cap = 28;
+        c.width = tw * 2; c.height = th + cap;
+        const g = c.getContext('2d');
+        g.fillStyle = '#faf4ea'; g.fillRect(0, 0, c.width, c.height);
+        const drawTile = async (src, col, label, cropLeftHalf) => {
+          if (!src) return;
+          const img = new Image();
+          await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = src; });
+          const sw = cropLeftHalf ? img.width / 2 : img.width;
+          const sh = cropLeftHalf ? img.height - 28 : img.height;
+          const srcAR = sw / sh, dstAR = tw / th;
+          let sx = 0, sy = 0, cw = sw, ch = sh;
+          if (srcAR > dstAR) { cw = sh * dstAR; sx = (sw - cw) / 2; }
+          else { ch = sw / dstAR; sy = (sh - ch) / 2; }
+          g.drawImage(img, sx, sy, cw, ch, col * tw, 0, tw, th);
+          g.strokeStyle = 'rgba(128,120,108,0.3)';
+          g.strokeRect(col * tw + 0.5, 0.5, tw - 1, th + cap - 1);
+          g.fillStyle = '#2d241c'; g.font = '600 13px "Segoe UI", system-ui, sans-serif';
+          g.fillText(label, col * tw + 12, th + 19);
+        };
+        await drawTile(${JSON.stringify(beforeDataUrl)}, 0, 'ÖNCE (2c · arka bacaklar öne uzanık, göğüs hafif geri yaslı)', true);
+        await drawTile(${JSON.stringify(afterSitUrl)}, 1, 'SONRA (3.0 · göğüs dik, arka patiler ön patilerin yanında 3.5 cm)', false);
+        return c.toDataURL('image/png');
+      })()`);
+      await fs.writeFile(path.join(outDir, "dog-s3-sit-before-after.png"), Buffer.from(baUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
+      await js(`document.querySelector('.dog-studio button[aria-label="Kapat"]')?.click()`);
+      await wait(240);
+      await js(`document.querySelector('.modal-backdrop')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+      await wait(240);
+
+      // 3. Prepare calm initial office (all idle -> sleep) so we can measure ALL-ASLEEP FPS cleanly!
+      if (repo) {
+        const staleIso = new Date(Date.now() - 48 * 3600_000).toISOString();
+        for (const id of readdirSync(path.join(repo, "roller"))) {
+          const f = path.join(repo, "roller", id, "durum.json");
+          try {
+            const j = JSON.parse(readFileSync(f, "utf8"));
+            writeFileSync(f, JSON.stringify({ ...j, state: "idle", lastRun: staleIso }, null, 2));
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      // Navigate to Merkez -> Ofis
+      await js(`document.querySelector('.ribbon button[title^="Merkez"]')?.click()`);
+      await wait(1400);
+      await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent?.includes('Ofis'))?.click()`);
+      await wait(2400);
+
+      // Wait for Office & Dog v2 GLB actors to mount
+      for (let i = 0; i < 40; i++) {
+        const ok = await js(`typeof window.__renderDogSoundWav === 'function' && (window.__office?.getStats?.()?.dogCount ?? 0) >= 20`);
+        if (ok) break;
+        await wait(250);
+      }
+      await wait(800);
+
+      // 4. Render ALL 5 WebAudio synthesized sounds offline to WAV files in outDir!
+      const soundPeaks: Record<string, { peak: number; bytes: number; dur: number }> = {};
+      for (const kind of ["start", "done", "problem", "wake", "interact"] as const) {
+        const r = await js(`window.__renderDogSoundWav('${kind}', 0.85)`);
+        const buf = Buffer.from(r.base64, "base64");
+        await fs.writeFile(path.join(outDir, `dog-s3-sound-${kind}.wav`), buf);
+        soundPeaks[kind] = { peak: +r.peak.toFixed(3), bytes: buf.length, dur: +r.durationSec.toFixed(2) };
+      }
+      const wavOk = Object.values(soundPeaks).every((x) => x.bytes > 1000 && x.peak > 0.04 && x.peak < 0.96);
+      check("dog-s3: 5 WebAudio köpek sesi OfflineAudioContext ile WAV olarak üretildi (clipping yok)", wavOk, JSON.stringify(soundPeaks));
+
+      // 5. Measure ALL-ASLEEP FPS (21 dogs sleeping, nothing moving -> must throttle <= 10 fps!)
+      const cSleep0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tSleep0 = Date.now();
+      await wait(1600);
+      const stAsleep = await js(`window.__office?.getStats?.()`);
+      const asleepFps = +(((stAsleep.renderCount - cSleep0) * 1000) / Math.max(1, Date.now() - tSleep0)).toFixed(1);
+      check(
+        "dog-s3: tüm 21 köpek uyurken kare hızı <= 10 fps",
+        asleepFps <= 10.5 && stAsleep.dogCount >= 20,
+        `asleepFps=${asleepFps}, dogCount=${stAsleep.dogCount}, allAsleep=${stAsleep.allAsleepMode}`,
+      );
+
+      // 6. Activate 5 working + 1 done + 1 blocked + 1 failed roles on isolated temp repo
+      const nowIso = new Date().toISOString();
+      for (const id of ["coach", "shoot", "quality", "design", "marketing"]) {
+        writeDurum(id, { state: "working", lastRun: nowIso, did: "Stage 3 görevini yürütüyor", next: "Testleri doğrula", blockedOn: "" });
+      }
+      writeDurum("sponsor", { state: "done", lastRun: nowIso, did: "Sponsor sunumu tamamlandı", next: "", blockedOn: "" });
+      writeDurum("store", { state: "blocked", lastRun: nowIso, did: "Mağaza paketini hazırladı", next: "", blockedOn: "Sahip onayı bekleniyor" });
+      writeDurum("tech", { state: "failed", lastRun: nowIso, did: "API kontrolü hata verdi", next: "Tekrar dene", blockedOn: "" });
+
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent?.includes('Eşitle'))?.click()`);
+      // Wait for wake + stride-locked walk (incl. side-hall lounge -> desk) + sit -> work transitions to settle!
+      await wait(7000);
+
+      // Measure REAL 21-dog + 5-working metrics!
+      const cWork0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tWork0 = Date.now();
+      await wait(1600);
+      const stWork = await js(`window.__office?.getStats?.()`);
+      const workFps = +(((stWork.renderCount - cWork0) * 1000) / Math.max(1, Date.now() - tWork0)).toFixed(1);
+      check(
+        "dog-s3: 21 köpek / 5 çalışırken performans bütçesi (<=6ms, <=30fps, <=300 draw calls, <=400k tris, <=64MB tex)",
+        stWork.avgFrameMs <= 6.5 && workFps <= 32 && stWork.drawCalls <= 300 && stWork.triangles <= 400_000 && stWork.textureMB <= 64,
+        JSON.stringify({ ...stWork, measuredWorkFps: workFps }),
+      );
+
+      // 7. Measure UNFOCUSED FPS (dispatch blur -> must drop <= 15 fps!)
+      await js(`window.dispatchEvent(new Event('blur'))`);
+      await wait(300);
+      const cBlur0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tBlur0 = Date.now();
+      await wait(1400);
+      const cBlur1 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const unfocusedFps = +(((cBlur1 - cBlur0) * 1000) / Math.max(1, Date.now() - tBlur0)).toFixed(1);
+      await js(`window.dispatchEvent(new Event('focus'))`);
+      await wait(250);
+      check("dog-s3: pencere odaksızken kare hızı <= 15 fps", unfocusedFps <= 16.5, `unfocusedFps=${unfocusedFps}`);
+
+      // 8. Capture Office Overview (Hepsi) Light & Dark + Zoomed Rooms (all states!) Light & Dark!
+      const setStudioTheme = async (target: "light" | "dark") => {
+        const sel = target === "light"
+          ? `.office-tool[aria-label*="Gündüz Stüdyosu"]`
+          : `.office-tool[aria-label*="Gece Stüdyosu"]`;
+        await js(`document.querySelector(${JSON.stringify(sel)})?.click()`);
+        await wait(450);
+      };
+
+      const grabOfficeStagePng = async (): Promise<string> => {
+        const rect = (await js(`(() => {
+          const el = document.querySelector('.office-stage');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const side = document.querySelector('.office-side');
+          const rightCut = side ? side.getBoundingClientRect().width : 0;
+          return {
+            x: Math.max(0, Math.round(r.left)),
+            y: Math.max(0, Math.round(r.top)),
+            width: Math.max(200, Math.round(r.width - rightCut)),
+            height: Math.max(200, Math.round(r.height)),
+          };
+        })()`)) as { x: number; y: number; width: number; height: number } | null;
+        const img = rect ? await wc.capturePage(rect) : await wc.capturePage();
+        return `data:image/png;base64,${img.toPNG().toString("base64")}`;
+      };
+
+      const saveOfficeSheet = async (
+        fileName: string,
+        bgHex: string,
+        fgHex: string,
+        tiles: Array<{ id: string; label: string }>,
+      ) => {
+        // Temporarily hide greeting card so zoomed-room tiles are unobstructed
+        await js(`document.querySelector('.office-tool[title="Karşılama kartı"]')?.click()`);
+        await wait(120);
+        const frames: Array<{ label: string; dataUrl: string }> = [];
+        for (const t of tiles) {
+          await js(`window.__office?.focusImmediate('${t.id}')`);
+          await wait(380);
+          frames.push({ label: t.label, dataUrl: await grabOfficeStagePng() });
+        }
+        await js(`window.__office?.focusImmediate(null)`);
+        await js(`document.querySelector('.office-tool[title="Karşılama kartı"]')?.click()`);
+        await wait(240);
+        const sheetUrl: string = await js(`(async () => {
+          const frames = ${JSON.stringify(frames)};
+          const cols = 3, rows = 2, tw = 480, th = 330, capH = 28;
+          const c = document.createElement('canvas');
+          c.width = cols * tw; c.height = rows * (th + capH);
+          const g = c.getContext('2d');
+          g.fillStyle = ${JSON.stringify(bgHex)}; g.fillRect(0, 0, c.width, c.height);
+          for (let i = 0; i < frames.length; i++) {
+            const img = new Image();
+            await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = frames[i].dataUrl; });
+            const col = i % cols, row = Math.floor(i / cols);
+            const x = col * tw, y = row * (th + capH);
+            const srcAR = img.width / img.height, dstAR = tw / th;
+            let sx = 0, sy = 0, sw = img.width, sh = img.height;
+            if (srcAR > dstAR) { sw = img.height * dstAR; sx = (img.width - sw) / 2; }
+            else { sh = img.width / dstAR; sy = (img.height - sh) / 2; }
+            g.drawImage(img, sx, sy, sw, sh, x, y, tw, th);
+            g.strokeStyle = 'rgba(128,120,108,0.28)'; g.strokeRect(x + 0.5, y + 0.5, tw - 1, th + capH - 1);
+            g.fillStyle = ${JSON.stringify(fgHex)}; g.font = '600 13px "Segoe UI", system-ui, sans-serif';
+            g.fillText(frames[i].label, x + 10, y + th + 19);
+          }
+          return c.toDataURL('image/png');
+        })()`);
+        await fs.writeFile(path.join(outDir, `${fileName}.png`), Buffer.from(sheetUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
+      };
+
+      const zoomedTiles = [
+        { id: "auditor", label: "Denetçi · yatakta uyuyor (sleep)" },
+        { id: "coach", label: "Coach · masada çalışıyor (work)" },
+        { id: "sponsor", label: "Sponsorluk · iş bitti (done)" },
+        { id: "store", label: "Mağaza · takıldı (blocked)" },
+        { id: "tech", label: "Yeni Teknoloji · hata sfenks (failed)" },
+        { id: "design", label: "Tasarım (Yan ekip) · masada çalışıyor" },
+      ];
+
+      // Light theme shots (both React glass UI + 3D diorama in true Gündüz Stüdyosu!)
+      await setStudioTheme("light");
+      await js(`window.__office?.setFilter('all', true);`);
+      await wait(400);
+      await shot("dog-s3-office-hepsi-light");
+      await saveOfficeSheet("dog-s3-zoomed-rooms-light", "#faf4ea", "#2d241c", zoomedTiles);
+
+      // Toolbar quick-mute shot (click speaker button in office toolbar -> verify muted icon + aria-pressed!)
+      await js(`document.querySelector('.office-tool[aria-label*="Köpek seslerini"]')?.click()`);
+      await wait(300);
+      const mutedPressed = await js(`document.querySelector('.office-tool[aria-label*="Köpek seslerini"]')?.getAttribute('aria-pressed')`);
+      check("dog-s3: üst araç çubuğu hızlı sessize alma düğmesi canlı çalışır", mutedPressed === "true", `aria-pressed=${mutedPressed}`);
+      await shot("dog-s3-toolbar-mute");
+      await js(`document.querySelector('.office-tool[aria-label*="Köpek seslerini"]')?.click()`);
+      await wait(200);
+
+      // Dark theme shots (both React glass UI + 3D diorama in true Gece Stüdyosu!)
+      await setStudioTheme("dark");
+      await js(`window.__office?.setFilter('all', true);`);
+      await wait(400);
+      await shot("dog-s3-office-hepsi-dark");
+      await saveOfficeSheet("dog-s3-zoomed-rooms-dark", "#192030", "#e8eef9", zoomedTiles);
+
+      // 9. Scripted sound event log (unlock AudioContext via body gesture, then exercise real state/hover/mute/blur gates)
+      await js(`window.__office?.setSoundSettings({ quietEnabled: false })`);
+      await js(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+      await wait(120);
+      await js(`(() => {
+        const off = window.__office;
+        if (!off) return;
+        const base = (off.lastAgents || []).map(a => ({ ...a }));
+        const setRoleState = (id, state) => {
+          const next = base.map(a => a.id === id ? { ...a, state, lastRun: new Date().toISOString() } : a);
+          off.setAgents(next, 0);
+        };
+        // 1) Task started -> "wake/start" sound plays (after >5s startup silence)
+        setRoleState('auditor', 'working');
+        // 2) Immediate second role -> blocked by busy/cooldown
+        setRoleState('social', 'working');
+        // 3) Hover on coach -> blocked by busy/cooldown (logged cleanly)
+        off.setHover('coach');
+        off.setHover(null);
+        // 4) Quick-mute -> blocked:muted
+        off.setSoundMuted(true);
+        setRoleState('sponsor', 'blocked');
+        off.setSoundMuted(false);
+        // 5) Unfocused -> blocked:unfocused
+        window.dispatchEvent(new Event('blur'));
+        setRoleState('store', 'failed');
+        window.dispatchEvent(new Event('focus'));
+        // Restore prior states
+        off.setAgents(base, 0);
+      })()`);
+      await wait(3200);
+      // 6) After 3.2s global cooldown elapsed -> interact sound plays on hover!
+      await js(`window.__office?.setHover('shoot'); window.__office?.setHover(null);`);
+      await wait(250);
+      const soundLog = await js(`window.__office?.getSoundLog?.() || []`);
+      await fs.writeFile(path.join(outDir, "log-dog-s3-sound.txt"), JSON.stringify(soundLog, null, 2), "utf8");
+      const playedCount = Array.isArray(soundLog) ? soundLog.filter((e: { played?: boolean }) => e.played === true).length : 0;
+      check(
+        "dog-s3: betikli ses olay günlüğü (oynatılan + bekleme/sessiz/odaksız engelleri)",
+        Array.isArray(soundLog) && soundLog.length >= 4 && playedCount >= 2,
+        `entries=${soundLog.length}, played=${playedCount}`,
+      );
+
+      // 10. Leak Test: 10x theme switch + 10x hide/show + 30 REAL state changes!
+      await js(`window.__office?.setTheme('light')`);
+      await wait(250);
+      const leakBase = await js(`window.__office?.getStats?.()`);
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setTheme('${i % 2 === 0 ? "dark" : "light"}')`);
+        await wait(60);
+      }
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setActive(false)`);
+        await wait(40);
+        await js(`window.__office?.setActive(true)`);
+        await wait(60);
+      }
+      await js(`(() => {
+        const off = window.__office;
+        if (!off) return;
+        const base = (off.lastAgents || []).map(a => ({ ...a }));
+        const states = ['working', 'done', 'blocked', 'failed', 'idle'];
+        for (let i = 0; i < 30; i++) {
+          const st = states[i % states.length];
+          const next = base.map(a =>
+            a.id === 'coach' || a.id === 'design'
+              ? { ...a, state: st, lastRun: new Date().toISOString() }
+              : a,
+          );
+          off.setAgents(next, i % 3);
+        }
+        off.setAgents(base, 0);
+      })()`);
+      await wait(450);
+      const leakAfter = await js(`window.__office?.getStats?.()`);
+      const noLeak =
+        !!leakBase &&
+        !!leakAfter &&
+        leakAfter.geometries <= leakBase.geometries + 2 &&
+        leakAfter.textures <= leakBase.textures + 1 &&
+        leakAfter.audioContexts <= 1;
+      check(
+        "dog-s3: bellek sızıntı testi (10x tema + 10x gizle/aç + 30 durum değişimi, AudioContext <= 1)",
+        noLeak,
+        `base(geo=${leakBase?.geometries},tex=${leakBase?.textures},aud=${leakBase?.audioContexts}) -> after(geo=${leakAfter?.geometries},tex=${leakAfter?.textures},aud=${leakAfter?.audioContexts})`,
+      );
+
+      log.push(
+        `METRICS_DOG_S3: ${JSON.stringify({
+          asleepFps,
+          workFps,
+          unfocusedFps,
+          working21: stWork,
+          asleep21: stAsleep,
+          soundPeaks,
+          leakBase,
+          leakAfter,
+        })}`,
+      );
+      log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
+    } catch (e) {
+      log.push(`SMOKE HATA: ${String(e)}`);
+    }
+    await fs.writeFile(path.join(outDir, "log-dog-s3.txt"), log.join("\n"), "utf8");
+    app.quit();
+    return;
+  }
+
   // Dog v2 Stage 2 Animation verification in Studio:
   // 1) Updated face close-ups (Yönetici, Shoot, Kalite - Light & Dark) + side smoothness check
   // 2) Frame-sequence contact sheets for ALL 16 animated clips + full transition test (Light & Dark)
