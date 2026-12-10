@@ -28,9 +28,16 @@ import {
 } from "../lib/office/actor/dogClips";
 import { DogAnimationBrain, TRANSITION_TEST_STEPS } from "../lib/office/actor/dogBrain";
 
+import {
+  STUDIO_BED_TOP_Y,
+  STUDIO_CHAIR_SEAT_Y,
+  STUDIO_DESK_TOP_Y,
+} from "../lib/office/actor/dogIK";
+
 type StudioMode = "single" | "lineup" | "officeScale";
 type StudioAngle = "threeQuarter" | "front" | "side" | "face" | "back";
 type StudioTheme = "light" | "dark";
+type StudioProp = "auto" | "none" | "desk" | "bed";
 
 type CameraPreset = {
   pos: [number, number, number];
@@ -62,6 +69,7 @@ export type DogStudioHandle = {
   setVariant: (id: string) => void;
   setShowSkeleton: (v: boolean) => void;
   setShowGrid: (v: boolean) => void;
+  setPropMode: (p: StudioProp) => void;
   setClip: (clip: DogClipName, fadeSec?: number) => void;
   setSpeed: (s: number) => void;
   setPaused: (p: boolean) => void;
@@ -104,6 +112,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
   const [variantId, setVariantId] = useState<string>(variants[0]?.id ?? "manager");
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [propMode, setPropMode] = useState<StudioProp>("auto");
 
   // Stage 2 animation state
   const [clip, setClipState] = useState<DogClipName>("idle");
@@ -152,6 +161,8 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     dogs: BuiltDogV2[];
     brains: DogAnimationBrain[];
     extras: { dispose: () => void }[];
+    propExtras: { dispose: () => void }[];
+    propRoot: THREE.Group;
     shadowMesh: THREE.Mesh | null;
     walkZ: number;
     lastAnimMs: number;
@@ -239,6 +250,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       setVariant: setVariantId,
       setShowSkeleton,
       setShowGrid,
+      setPropMode,
       setClip: applyClip,
       setSpeed: (sp) => {
         setSpeed(sp);
@@ -436,7 +448,8 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
 
     const plinthMat = new THREE.MeshStandardMaterial({ color: 0xf0e4d2, roughness: 0.9, metalness: 0.02 });
     const world = new THREE.Group();
-    scene.add(world);
+    const propRoot = new THREE.Group();
+    scene.add(world, propRoot);
 
     let rendering = false;
     let hudTick = 0;
@@ -541,6 +554,8 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       dogs: [],
       brains: [],
       extras: [],
+      propExtras: [],
+      propRoot,
       shadowMesh: null,
       walkZ: 0,
       lastAnimMs: 0,
@@ -573,6 +588,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
         for (const b of s.brains) b.dispose();
         for (const d of s.dogs) d.dispose();
         for (const ex of s.extras) ex.dispose();
+        for (const ex of s.propExtras) ex.dispose();
       }
       plinthMat.dispose();
       renderer.dispose();
@@ -789,23 +805,142 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
     s.renderNow();
   }, [ready, mode, variantId, showSkeleton, showGrid, variants]);
 
-  // Update camera preset when mode or angle changes
+  // Swap stand-in studio furniture independently (never interrupts running animations or transition test!)
+  const activeProp: "none" | "desk" | "bed" =
+    mode !== "single"
+      ? "none"
+      : propMode === "auto"
+        ? clip === "work"
+          ? "desk"
+          : clip === "sleep"
+            ? "bed"
+            : "none"
+        : propMode;
+
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s || !ready) return;
+    for (const ex of s.propExtras) ex.dispose();
+    s.propExtras = [];
+    s.propRoot.clear();
+
+    if (activeProp === "desk") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0xd9b991, roughness: 0.75 });
+      const legMat = new THREE.MeshStandardMaterial({ color: 0x5c6270, roughness: 0.5, metalness: 0.3 });
+      const chairMat = new THREE.MeshStandardMaterial({ color: 0x6f84a3, roughness: 0.8 });
+      const lapMat = new THREE.MeshStandardMaterial({ color: 0x383e4a, roughness: 0.35, metalness: 0.4 });
+      const scrMat = new THREE.MeshStandardMaterial({
+        color: 0x93c5fd,
+        emissive: 0x3b82f6,
+        emissiveIntensity: 0.35,
+        roughness: 0.25,
+      });
+
+      const geos: THREE.BufferGeometry[] = [];
+      const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        geos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, y, z);
+        m.receiveShadow = true;
+        s.propRoot.add(m);
+        return m;
+      };
+
+      // Office chair: seat top at EXACT STUDIO_CHAIR_SEAT_Y (0.45)
+      const seatThick = 0.05;
+      addBox(0.44, seatThick, 0.44, 0, STUDIO_CHAIR_SEAT_Y - seatThick / 2, -0.08, chairMat);
+      addBox(0.4, 0.3, 0.04, 0, STUDIO_CHAIR_SEAT_Y + 0.15, -0.32, chairMat);
+      const stemGeo = new THREE.CylinderGeometry(0.03, 0.03, STUDIO_CHAIR_SEAT_Y - seatThick, 12);
+      const baseGeo = new THREE.CylinderGeometry(0.2, 0.22, 0.03, 18);
+      geos.push(stemGeo, baseGeo);
+      const stem = new THREE.Mesh(stemGeo, legMat);
+      stem.position.set(0, (STUDIO_CHAIR_SEAT_Y - seatThick) / 2, -0.08);
+      const base = new THREE.Mesh(baseGeo, legMat);
+      base.position.set(0, 0.015, -0.08);
+      s.propRoot.add(stem, base);
+
+      // Office desk: top at EXACT STUDIO_DESK_TOP_Y (0.75), front edge at z = +0.20
+      const topThick = 0.045;
+      addBox(0.96, topThick, 0.56, 0, STUDIO_DESK_TOP_Y - topThick / 2, 0.48, woodMat);
+      for (const lx of [-0.42, 0.42]) {
+        for (const lz of [0.24, 0.72]) {
+          addBox(0.04, STUDIO_DESK_TOP_Y - topThick, 0.04, lx, (STUDIO_DESK_TOP_Y - topThick) / 2, lz, legMat);
+        }
+      }
+
+      // Laptop right under dog's typing front paws (z = 0.275)
+      addBox(0.32, 0.016, 0.2, 0, STUDIO_DESK_TOP_Y + 0.008, 0.34, lapMat);
+      const lid = addBox(0.32, 0.21, 0.014, 0, STUDIO_DESK_TOP_Y + 0.11, 0.455, lapMat);
+      lid.rotation.x = 0.22;
+      const scr = addBox(0.28, 0.17, 0.005, 0, STUDIO_DESK_TOP_Y + 0.11, 0.446, scrMat);
+      scr.rotation.x = 0.22;
+      if (s.shadowMesh) s.shadowMesh.position.set(0, STUDIO_CHAIR_SEAT_Y + 0.002, -0.06);
+
+      s.propExtras.push({
+        dispose: () => {
+          for (const g of geos) g.dispose();
+          woodMat.dispose();
+          legMat.dispose();
+          chairMat.dispose();
+          lapMat.dispose();
+          scrMat.dispose();
+        },
+      });
+    } else if (activeProp === "bed") {
+      // Cozy dog bed: spacious cushion top at EXACT STUDIO_BED_TOP_Y (0.06) so curled dog + tail fit inside bolster!
+      const padGeo = new THREE.CylinderGeometry(0.5, 0.52, STUDIO_BED_TOP_Y, 36);
+      const rimGeo = new THREE.TorusGeometry(0.49, 0.058, 12, 36);
+      rimGeo.rotateX(Math.PI / 2);
+      const padMat = new THREE.MeshStandardMaterial({ color: 0xe6d4be, roughness: 0.92 });
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0xc29e7a, roughness: 0.88 });
+      const pad = new THREE.Mesh(padGeo, padMat);
+      pad.position.set(0.08, STUDIO_BED_TOP_Y / 2, 0.02);
+      pad.receiveShadow = true;
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.set(0.08, STUDIO_BED_TOP_Y + 0.014, 0.02);
+      s.propRoot.add(pad, rim);
+      if (s.shadowMesh) s.shadowMesh.position.set(0.06, STUDIO_BED_TOP_Y + 0.002, -0.02);
+      s.propExtras.push({
+        dispose: () => {
+          padGeo.dispose();
+          rimGeo.dispose();
+          padMat.dispose();
+          rimMat.dispose();
+        },
+      });
+    } else if (s.shadowMesh) {
+      s.shadowMesh.position.set(0, mode === "officeScale" ? 0.016 : 0.003, s.walkZ + 0.01);
+    }
+
+    s.renderNow();
+  }, [ready, mode, activeProp]);
+
+  // Update camera preset when mode, angle, or active furniture height changes
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    const preset =
+    const isDeskView = activeProp === "desk";
+    let preset: CameraPreset =
       mode === "lineup"
         ? LINEUP_CAM
         : mode === "officeScale"
           ? ANGLE_PRESETS.threeQuarter.cam
           : ANGLE_PRESETS[angle].cam;
+
+    if (isDeskView && angle === "threeQuarter") {
+      preset = { pos: [1.58, 1.24, 1.56], target: [0, 0.68, 0.14], fov: 33 };
+    } else if (isDeskView && angle === "side") {
+      preset = { pos: [2.15, 0.78, 0.14], target: [0, 0.62, 0.14], fov: 32 };
+    }
+
     s.camera.fov = preset.fov;
     s.camera.position.set(...preset.pos);
     s.controls.target.set(...preset.target);
     s.camera.updateProjectionMatrix();
     s.controls.update();
     s.renderNow();
-  }, [mode, angle, ready]);
+  }, [mode, angle, activeProp, ready]);
 
   const activeVariant = variants.find((v) => v.id === variantId) ?? variants[0];
 
@@ -819,7 +954,7 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
       >
         <header className="dog-studio-head">
           <div className="dog-studio-title">
-            <b>Köpek Stüdyosu (v2 · Aşama 2 · Animasyon)</b>
+            <b>Köpek Stüdyosu (v2 · Aşama 2b · IK + Mobilya)</b>
             <span className="dog-studio-meta">
               Köpek: {hud.dogTriangles.toLocaleString("tr")} üçgen · {hud.dogDrawCalls} draw call · {hud.bones} kemik
               {" · "}Güncelleme: {hud.animMs.toFixed(2)} ms
@@ -945,6 +1080,22 @@ export default function DogStudioModal({ onClose }: { onClose: () => void }) {
             >
               Azaltılmış hareket
             </button>
+
+            {mode === "single" && (
+              <label className="dog-studio-field">
+                <span>Mobilya:</span>
+                <select
+                  value={propMode}
+                  onChange={(e) => setPropMode(e.target.value as StudioProp)}
+                  aria-label="Stüdyo mobilyası"
+                >
+                  <option value="auto">Otomatik</option>
+                  <option value="desk">Masa + Sandalye</option>
+                  <option value="bed">Yatak</option>
+                  <option value="none">Yok</option>
+                </select>
+              </label>
+            )}
           </div>
         )}
 

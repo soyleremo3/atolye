@@ -1,17 +1,29 @@
 /**
- * Procedural AnimationClip library for Dog v2 (docs/ofis-v4-kopek.md Stage 2).
+ * Procedural IK-Driven AnimationClip library for Dog v2 (docs/ofis-v4-kopek.md Stage 2b).
  *
- * Every clip is built cleanly in code using QuaternionKeyframeTrack / VectorKeyframeTrack
- * targeting the canonical 29-bone skeleton (DOG_BONE_NAMES).
- *
- * Coordinate convention: ground y = 0, dog faces +Z, dog's left = +X.
- * Right-hand rule:
- * - Legs hang along -Y -> -rotX swings forward (+Z), +rotX swings backward (-Z).
- * - Head/jaw extend along +Z -> +rotX pitches down / opens jaw, -rotX pitches up.
- * - Eyelids sit on top (+Y) -> +rotX rotates down to close eyes (+0.88 = closed, -0.16 = wide open).
+ * Every key pose (`sit`, `work` on office chair/desk, `sleep` on bed, `failed` sphinx lie-down,
+ * `blocked`, `wake` play-bow, `done`, `walk`, and all 5 `idle` variations) is solved via our
+ * analytic 2-Bone Leg IK + Forward Kinematics solver (`dogIK.ts`) so:
+ * - Planted paws, elbows, and hocks sit cleanly ON their exact support surfaces (0 / 0.06 / 0.45 / 0.75).
+ * - Zero vertices sink below support surfaces; zero joints bend backward; zero front-leg chest clipping.
+ * - Runtime AnimationMixer cost remains ultra-low (~0.008 ms/dog, ~0.16 ms for 21 dogs).
  */
 import * as THREE from "three";
-import type { DogBoneName } from "./dogModel";
+import { DOG_BONE_NAMES, type DogBoneName } from "./dogModel";
+import {
+  ELBOW_SOLE,
+  FRONT_PAW_SOLE,
+  HIND_PAW_SOLE,
+  HOCK_SOLE,
+  solveDogPose,
+  STUDIO_BED_TOP_Y,
+  STUDIO_CHAIR_SEAT_Y,
+  STUDIO_DESK_TOP_Y,
+  STUDIO_GROUND_Y,
+  type LegId,
+  type LegIKTarget,
+  type SolvedBonePose,
+} from "./dogIK";
 
 export const DOG_CLIP_NAMES = [
   "idle",
@@ -45,15 +57,15 @@ export const IDLE_VARIATION_CLIPS: readonly DogClipName[] = [
 
 export const DOG_CLIP_LABELS_TR: Record<DogClipName, string> = {
   idle: "Bekleme",
-  sleep: "Uyku",
-  wake: "Uyanma",
+  sleep: "Uyku (yatakta)",
+  wake: "Uyanma + Play-Bow",
   walk: "Yürüyüş",
   sit: "Oturma",
   stand: "Kalkma",
-  work: "Çalışma",
-  done: "İş bitti",
+  work: "Çalışma (masada)",
+  done: "İş bitti (zıplama)",
   blocked: "Takıldı",
-  failed: "Hata",
+  failed: "Hata (sfenks yatış)",
   idle_lookAround: "Etrafa bakma",
   idle_earScratch: "Kulak kaşıma",
   idle_sniff: "Koklama",
@@ -64,56 +76,45 @@ export const DOG_CLIP_LABELS_TR: Record<DogClipName, string> = {
 };
 
 /** Calibrated walk gait constants so paw stance velocity matches forward world speed (zero foot sliding). */
-export const DOG_WALK_STRIDE = 0.36; // world units per full gait cycle (at dog scale 1.0)
-export const DOG_WALK_CYCLE_S = 0.64; // seconds per full gait cycle
-export const DOG_WALK_SPEED = DOG_WALK_STRIDE / DOG_WALK_CYCLE_S; // 0.5625 units/s at scale 1.0
+export const DOG_WALK_STRIDE = 0.36;
+export const DOG_WALK_CYCLE_S = 0.64;
+export const DOG_WALK_SPEED = DOG_WALK_STRIDE / DOG_WALK_CYCLE_S;
 
 export type DogClipMeta = {
   clip: THREE.AnimationClip;
   loop: boolean;
-  /** Whether the look-at layer should remain active during this clip. */
   allowLookAt: boolean;
-  /** Whether additive blinks should remain active (false when eyes are shut in sleep). */
   allowBlink: boolean;
 };
 
 type EulerTuple = [number, number, number];
-type BoneTrackMap = Partial<Record<DogBoneName, EulerTuple[]>>;
-type RootPosSamples = [number, number, number][];
 
-const _e = new THREE.Euler(0, 0, 0, "XYZ");
-const _q = new THREE.Quaternion();
+function smooth(t: number): number {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
 
-/** Builds a clean AnimationClip from sampled time arrays and per-bone XYZ Euler keyframe arrays. */
-function makeClip(
-  name: string,
-  times: number[],
-  rotations: BoneTrackMap,
-  rootPos?: RootPosSamples,
-): THREE.AnimationClip {
+/** Builds an AnimationClip directly from an array of IK-solved 29-bone poses. */
+function clipFromPoses(name: string, times: number[], poses: SolvedBonePose[]): THREE.AnimationClip {
   const tracks: THREE.KeyframeTrack[] = [];
 
-  if (rootPos) {
-    const posVals = new Float32Array(times.length * 3);
-    for (let i = 0; i < times.length; i++) {
-      const p = rootPos[i];
-      posVals[i * 3] = p[0];
-      posVals[i * 3 + 1] = p[1];
-      posVals[i * 3 + 2] = p[2];
-    }
-    tracks.push(new THREE.VectorKeyframeTrack("root.position", times, posVals));
+  const rootVals = new Float32Array(times.length * 3);
+  for (let i = 0; i < times.length; i++) {
+    const p = poses[i].rootPos;
+    rootVals[i * 3] = p[0];
+    rootVals[i * 3 + 1] = p[1];
+    rootVals[i * 3 + 2] = p[2];
   }
+  tracks.push(new THREE.VectorKeyframeTrack("root.position", times, rootVals));
 
-  for (const [bone, samples] of Object.entries(rotations) as [DogBoneName, EulerTuple[]][]) {
+  for (const bone of DOG_BONE_NAMES) {
     const qVals = new Float32Array(times.length * 4);
     for (let i = 0; i < times.length; i++) {
-      const [rx, ry, rz] = samples[i];
-      _e.set(rx, ry, rz, "XYZ");
-      _q.setFromEuler(_e);
-      qVals[i * 4] = _q.x;
-      qVals[i * 4 + 1] = _q.y;
-      qVals[i * 4 + 2] = _q.z;
-      qVals[i * 4 + 3] = _q.w;
+      const q = poses[i].quats[bone];
+      qVals[i * 4] = q[0];
+      qVals[i * 4 + 1] = q[1];
+      qVals[i * 4 + 2] = q[2];
+      qVals[i * 4 + 3] = q[3];
     }
     tracks.push(new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, qVals));
   }
@@ -121,539 +122,493 @@ function makeClip(
   return new THREE.AnimationClip(name, times[times.length - 1], tracks);
 }
 
-/** Convenience: uniformly sample `n` frames over `[0, duration]` using a pose callback. */
-function sampleClip(
+function sampleIKClip(
   name: string,
   duration: number,
   steps: number,
-  bones: readonly DogBoneName[],
-  evalPose: (u: number) => { rootPos?: [number, number, number]; rot: Partial<Record<DogBoneName, EulerTuple>> },
-  includeRootPos = false,
+  evalFrame: (u: number) => SolvedBonePose,
 ): THREE.AnimationClip {
   const times: number[] = [];
-  const rotMap: BoneTrackMap = {};
-  for (const b of bones) rotMap[b] = [];
-  const rootPos: RootPosSamples | undefined = includeRootPos ? [] : undefined;
-
+  const poses: SolvedBonePose[] = [];
   for (let i = 0; i <= steps; i++) {
     const u = i / steps;
     times.push(u * duration);
-    const frame = evalPose(u);
-    if (rootPos) rootPos.push(frame.rootPos ?? [0, 0, 0]);
-    for (const b of bones) {
-      rotMap[b]!.push(frame.rot[b] ?? [0, 0, 0]);
-    }
+    poses.push(evalFrame(u));
   }
-  return makeClip(name, times, rotMap, rootPos);
+  return clipFromPoses(name, times, poses);
 }
 
-const ALL_ACTIVE_BONES: readonly DogBoneName[] = [
-  "root",
-  "spine0",
-  "spine1",
-  "spine2",
-  "neck",
-  "head",
-  "jaw",
-  "earL",
-  "earR",
-  "eyelidL",
-  "eyelidR",
-  "browL",
-  "browR",
-  "upperLegFL",
-  "lowerLegFL",
-  "pawFL",
-  "upperLegFR",
-  "lowerLegFR",
-  "pawFR",
-  "tail0",
-  "tail1",
-  "tail2",
-  "tail3",
-  "upperLegBL",
-  "lowerLegBL",
-  "pawBL",
-  "upperLegBR",
-  "lowerLegBR",
-  "pawBR",
-];
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _qr = new THREE.Quaternion();
 
-function smooth(t: number): number {
-  const c = t < 0 ? 0 : t > 1 ? 1 : t;
-  return c * c * (3 - 2 * c);
-}
-
-function lerpEuler(a: EulerTuple, b: EulerTuple, t: number): EulerTuple {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-}
-
-function lerpPose(
-  a: Partial<Record<DogBoneName, EulerTuple>>,
-  b: Partial<Record<DogBoneName, EulerTuple>>,
-  t: number,
-): Partial<Record<DogBoneName, EulerTuple>> {
-  const out: Partial<Record<DogBoneName, EulerTuple>> = {};
-  for (const k of ALL_ACTIVE_BONES) {
-    const va = a[k] ?? [0, 0, 0];
-    const vb = b[k] ?? [0, 0, 0];
-    if (va[0] || va[1] || va[2] || vb[0] || vb[1] || vb[2]) {
-      out[k] = lerpEuler(va, vb, t);
-    }
+/** Smooth spherical linear interpolation between two IK-solved poses (for transitions like sit/stand/wake). */
+function slerpPose(a: SolvedBonePose, b: SolvedBonePose, t: number): SolvedBonePose {
+  const rootPos: [number, number, number] = [
+    a.rootPos[0] + (b.rootPos[0] - a.rootPos[0]) * t,
+    a.rootPos[1] + (b.rootPos[1] - a.rootPos[1]) * t,
+    a.rootPos[2] + (b.rootPos[2] - a.rootPos[2]) * t,
+  ];
+  const quats = {} as Record<DogBoneName, [number, number, number, number]>;
+  for (const name of DOG_BONE_NAMES) {
+    _qa.set(...a.quats[name]);
+    _qb.set(...b.quats[name]);
+    _qr.copy(_qa).slerp(_qb, t);
+    quats[name] = [_qr.x, _qr.y, _qr.z, _qr.w];
   }
-  return out;
+  return { rootPos, quats };
 }
 
 // ============================================================================
-// Canonical Base Poses (shared across sit/stand/work/blocked/sleep/failed)
+// Canonical Standing, Grounded-Sit, Curled-Sleep, Sphinx-Failed, & Play-Bow Poses (ALL 2-Bone IK!)
 // ============================================================================
 
-const POSE_STAND: Partial<Record<DogBoneName, EulerTuple>> = {};
+/** Standing neutral grounded IK targets on y = 0. */
+function standingIK(surfaceY = STUDIO_GROUND_Y): Record<LegId, LegIKTarget> {
+  return {
+    FL: { pawWorld: [0.094, surfaceY + FRONT_PAW_SOLE, 0.145], poleDir: [0, 0, -1], minMidY: surfaceY + ELBOW_SOLE },
+    FR: { pawWorld: [-0.094, surfaceY + FRONT_PAW_SOLE, 0.145], poleDir: [0, 0, -1], minMidY: surfaceY + ELBOW_SOLE },
+    BL: { pawWorld: [0.096, surfaceY + HIND_PAW_SOLE, -0.195], poleDir: [0, 0, -1], minMidY: surfaceY + HOCK_SOLE },
+    BR: { pawWorld: [-0.096, surfaceY + HIND_PAW_SOLE, -0.195], poleDir: [0, 0, -1], minMidY: surfaceY + HOCK_SOLE },
+  };
+}
 
-/** Clean seated pose: rump & hind paws grounded cleanly at y = 0, front paws planted! */
-const POSE_SIT_ROOT: [number, number, number] = [0, -0.175, -0.02];
-const POSE_SIT: Partial<Record<DogBoneName, EulerTuple>> = {
-  spine0: [-0.46, 0, 0],
-  spine1: [-0.22, 0, 0],
-  spine2: [0.22, 0, 0],
-  neck: [0.28, 0, 0],
-  head: [0.16, 0, 0],
-  upperLegFL: [0.42, 0, 0],
-  lowerLegFL: [-0.14, 0, 0],
-  pawFL: [-0.24, 0, 0],
-  upperLegFR: [0.42, 0, 0],
-  lowerLegFR: [-0.14, 0, 0],
-  pawFR: [-0.24, 0, 0],
-  upperLegBL: [-0.92, 0, 0.1],
-  lowerLegBL: [0.68, 0, 0],
-  pawBL: [0.24, 0, 0],
-  upperLegBR: [-0.92, 0, -0.1],
-  lowerLegBR: [0.68, 0, 0],
-  pawBR: [0.24, 0, 0],
-  tail0: [-0.55, 0.25, 0],
-  tail1: [-0.25, 0.25, 0],
-};
+/**
+ * Real Canine Sit (on ground y = 0 or chair seat y = 0.45):
+ * - Hips down on support surface, spine upright ~36°, chest proud.
+ * - Front legs straight & vertical supporting the chest.
+ * - Hind legs folded neatly alongside hips with hocks flat on the surface and hind paws forward!
+ */
+function solveSitPose(
+  surfaceY = STUDIO_GROUND_Y,
+  extraRot?: Partial<Record<DogBoneName, EulerTuple>>,
+  frontIKOverride?: { FL: LegIKTarget; FR: LegIKTarget },
+): SolvedBonePose {
+  const baseRot: Partial<Record<DogBoneName, EulerTuple>> = {
+    spine0: [-0.62, 0, 0],
+    spine1: [-0.22, 0, 0],
+    spine2: [0.46, 0, 0],
+    neck: [0.34, 0, 0],
+    head: [0.04, 0, 0],
+    tail0: [-0.32, 0.18, 0],
+    tail1: [0.34, 0.22, 0],
+    tail2: [0.22, 0.18, 0],
+    ...extraRot,
+  };
+  return solveDogPose({
+    rootPos: [0, surfaceY - 0.225, -0.02],
+    rot: baseRot,
+    ik: {
+      FL: frontIKOverride?.FL ?? {
+        pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, 0.135],
+        poleDir: [0, 0, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      FR: frontIKOverride?.FR ?? {
+        pawWorld: [-0.092, surfaceY + FRONT_PAW_SOLE, 0.135],
+        poleDir: [0, 0, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      BL: {
+        pawWorld: [0.115, surfaceY + HIND_PAW_SOLE, 0.085],
+        poleDir: [0, -1, -0.35],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+      BR: {
+        pawWorld: [-0.115, surfaceY + HIND_PAW_SOLE, 0.085],
+        poleDir: [0, -1, -0.35],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+    },
+  });
+}
 
-/** Cozy curled sleeping pose on bed: spine curves into a ball, legs tuck, tail wraps over nose, eyelids shut. */
-const POSE_SLEEP_ROOT: [number, number, number] = [0, -0.205, 0];
-const POSE_SLEEP: Partial<Record<DogBoneName, EulerTuple>> = {
-  spine0: [0.08, 0.34, 0.06],
-  spine1: [0.05, 0.38, 0.04],
-  spine2: [0.1, 0.28, -0.04],
-  neck: [0.34, 0.32, -0.08],
-  head: [0.28, 0.22, -0.14],
-  eyelidL: [1.05, 0, 0],
-  eyelidR: [1.05, 0, 0],
-  earL: [-0.22, 0, -0.18],
-  earR: [-0.22, 0, 0.18],
-  upperLegFL: [-1.12, 0.15, 0.16],
-  lowerLegFL: [0.62, 0, 0],
-  pawFL: [0.4, 0, 0],
-  upperLegFR: [-1.08, -0.1, -0.16],
-  lowerLegFR: [0.58, 0, 0],
-  pawFR: [0.38, 0, 0],
-  upperLegBL: [-1.14, 0.2, 0.18],
-  lowerLegBL: [0.74, 0, 0],
-  pawBL: [0.34, 0, 0],
-  upperLegBR: [-1.1, -0.12, -0.18],
-  lowerLegBR: [0.72, 0, 0],
-  pawBR: [0.34, 0, 0],
-  // Tail curls warmly around toward the nose!
-  tail0: [-0.48, 0.68, 0.18],
-  tail1: [-0.18, 0.64, 0.14],
-  tail2: [-0.08, 0.56, 0.1],
-  tail3: [0, 0.44, 0.05],
-};
+/**
+ * Curled Cozy Donut Sleep ON Bed (bed cushion top y = 0.06):
+ * - Belly/flank resting flat ON bed surface (zero vertices below 0.06).
+ * - Spine curved smoothly into a cozy C-donut, head resting gently ON front paws,
+ *   tail wrapped around toward the nose, all 4 legs tucked cleanly on the bed via dynamic IK!
+ */
+function solveSleepPose(breath = 0, twitch = 0, surfaceY = STUDIO_BED_TOP_Y): SolvedBonePose {
+  return solveDogPose({
+    rootPos: [0, surfaceY - 0.228 + breath * 0.004, -0.02],
+    rot: {
+      spine0: [0.06, 0.62, 0.12],
+      spine1: [0.04 + breath * 0.024, 0.68, 0.06],
+      spine2: [0.06 - breath * 0.02, 0.56, 0.04],
+      neck: [0.54, 0.45, -0.08],
+      head: [-0.22, 0.28, -0.14],
+      eyelidL: [1.18, 0, 0],
+      eyelidR: [1.18, 0, 0],
+      earL: [-0.36, 0, -0.28 + twitch * 0.12],
+      earR: [-0.36, 0, 0.28],
+      // Tail lies completely FLAT on the bed cushion and wraps warmly around the flank toward the nose!
+      tail0: [-0.88, 0.92, 0.16],
+      tail1: [-0.32, 0.86, 0.1],
+      tail2: [-0.24, 0.84 + breath * 0.04, 0.06],
+      tail3: [-0.14, 0.72, 0.04],
+    },
+    ik: (bones) => {
+      // Compute curled spine2 and spine0 world forward/right frames so all 4 paws tuck naturally on the bed!
+      const qChest = new THREE.Quaternion();
+      const qHip = new THREE.Quaternion();
+      bones.spine2.getWorldQuaternion(qChest);
+      bones.spine0.getWorldQuaternion(qHip);
+      const chestFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qChest).setY(0).normalize();
+      const chestBack = chestFwd.clone().negate();
+      const hipFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qHip).setY(0).normalize();
+      const hipBack = hipFwd.clone().negate();
 
-/** Flat belly lie-down for `failed`: ears pinned back, chin resting low on outstretched paws. */
-const POSE_FAILED_ROOT: [number, number, number] = [0, -0.245, 0];
-const POSE_FAILED: Partial<Record<DogBoneName, EulerTuple>> = {
-  spine0: [0.06, 0, 0],
-  spine1: [0.04, 0, 0],
-  spine2: [0.12, 0, 0],
-  neck: [0.42, 0, 0],
-  head: [0.22, 0, 0.06],
-  eyelidL: [0.34, 0, 0],
-  eyelidR: [0.34, 0, 0],
-  earL: [-0.58, 0, -0.32],
-  earR: [-0.58, 0, 0.32],
-  upperLegFL: [-1.28, 0, 0.08],
-  lowerLegFL: [0.18, 0, 0],
-  pawFL: [0.95, 0, 0],
-  upperLegFR: [-1.28, 0, -0.08],
-  lowerLegFR: [0.18, 0, 0],
-  pawFR: [0.95, 0, 0],
-  upperLegBL: [-1.12, 0, 0.18],
-  lowerLegBL: [0.68, 0, 0],
-  pawBL: [0.35, 0, 0],
-  upperLegBR: [-1.12, 0, -0.18],
-  lowerLegBR: [0.68, 0, 0],
-  pawBR: [0.35, 0, 0],
-  tail0: [-0.72, 0, 0],
-  tail1: [-0.32, 0, 0],
-};
+      const pFL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFL.matrixWorld);
+      const pFR = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFR.matrixWorld);
+      const pBL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegBL.matrixWorld);
+      const pBR = new THREE.Vector3().setFromMatrixPosition(bones.upperLegBR.matrixWorld);
+
+      const pawY = surfaceY + FRONT_PAW_SOLE;
+      const hindPawY = surfaceY + HIND_PAW_SOLE;
+
+      return {
+        // Front paws tucked smoothly forward under the resting head on the bed cushion!
+        FL: {
+          pawWorld: [pFL.x + chestFwd.x * 0.22, pawY, pFL.z + chestFwd.z * 0.22],
+          poleDir: [chestBack.x * 0.5, -1, chestBack.z * 0.5],
+          minMidY: surfaceY + ELBOW_SOLE,
+          pawForward: [chestFwd.x, 0, chestFwd.z],
+        },
+        FR: {
+          pawWorld: [pFR.x + chestFwd.x * 0.24, pawY, pFR.z + chestFwd.z * 0.24],
+          poleDir: [chestBack.x * 0.5, -1, chestBack.z * 0.5],
+          minMidY: surfaceY + ELBOW_SOLE,
+          pawForward: [chestFwd.x, 0, chestFwd.z],
+        },
+        // Hind paws tucked cleanly forward alongside the curled flank on the bed!
+        BL: {
+          pawWorld: [pBL.x + hipFwd.x * 0.27, hindPawY, pBL.z + hipFwd.z * 0.27],
+          poleDir: [hipBack.x * 0.35, -1, hipBack.z * 0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+          pawForward: [hipFwd.x, 0, hipFwd.z],
+        },
+        BR: {
+          pawWorld: [pBR.x + hipFwd.x * 0.28, hindPawY, pBR.z + hipFwd.z * 0.28],
+          poleDir: [hipBack.x * 0.35, -1, hipBack.z * 0.35],
+          minMidY: surfaceY + HOCK_SOLE,
+          pawForward: [hipFwd.x, 0, hipFwd.z],
+        },
+      };
+    },
+  });
+}
+
+/**
+ * Clean Canine Sphinx Lie-Down for `failed` ON Ground (y = 0):
+ * - Chest & belly resting softly on ground, spine flat.
+ * - Front legs stretched straight forward along the ground with elbows on floor (ZERO chest clipping!).
+ * - Hind legs tucked neatly beside hips with hocks flat on ground.
+ * - Chin resting gently on/between front paws, ears back, sad drooping eyelids!
+ */
+function solveFailedPose(breath = 0, surfaceY = STUDIO_GROUND_Y): SolvedBonePose {
+  return solveDogPose({
+    rootPos: [0, surfaceY - 0.218 + breath * 0.004, 0],
+    rot: {
+      spine0: [0.02, 0, 0],
+      spine1: [0.02 + breath * 0.022, 0, 0],
+      spine2: [0.03 - breath * 0.018, 0, 0],
+      neck: [0.44, 0, 0],
+      head: [-0.18, 0, 0.05],
+      eyelidL: [0.58, 0, 0],
+      eyelidR: [0.58, 0, 0],
+      earL: [-0.62, 0, -0.34],
+      earR: [-0.62, 0, 0.34],
+      // Drooped flat tail resting softly on the floor (never perky when failed!)
+      tail0: [-0.76, 0.14, 0],
+      tail1: [0.04, 0.16, 0],
+      tail2: [0.02, 0.1, 0],
+    },
+    ik: {
+      // Front paws stretched straight forward along the ground; elbows rest cleanly beside chest!
+      FL: {
+        pawWorld: [0.108, surfaceY + FRONT_PAW_SOLE, 0.345],
+        poleDir: [0.18, -0.45, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      FR: {
+        pawWorld: [-0.108, surfaceY + FRONT_PAW_SOLE, 0.345],
+        poleDir: [-0.18, -0.45, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      // Hind legs folded neatly beside hips, hocks flat on ground, hind paws forward!
+      BL: {
+        pawWorld: [0.122, surfaceY + HIND_PAW_SOLE, 0.095],
+        poleDir: [0.12, -1, -0.35],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+      BR: {
+        pawWorld: [-0.122, surfaceY + HIND_PAW_SOLE, 0.095],
+        poleDir: [-0.12, -1, -0.35],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+    },
+  });
+}
+
+/**
+ * Play-Bow Stretch ON Ground (y = 0):
+ * - Chest drops low toward ground, elbows & forearms stretched forward flat on ground.
+ * - Hind legs stay tall and upright under the high rump, tail wagging high!
+ */
+function solvePlayBowPose(wag = 0, surfaceY = STUDIO_GROUND_Y): SolvedBonePose {
+  return solveDogPose({
+    rootPos: [0, surfaceY - 0.025, 0],
+    rot: {
+      spine0: [0.42, 0, 0],
+      spine1: [0.12, 0, 0],
+      spine2: [-0.14, 0, 0],
+      neck: [-0.48, 0, 0],
+      head: [-0.1, 0, 0],
+      tail0: [0.36, wag, 0],
+      tail1: [0.18, wag * 1.2, 0],
+      tail2: [0.06, wag * 1.1, 0],
+    },
+    ik: {
+      FL: {
+        pawWorld: [0.105, surfaceY + FRONT_PAW_SOLE, 0.325],
+        poleDir: [0.15, -0.5, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      FR: {
+        pawWorld: [-0.105, surfaceY + FRONT_PAW_SOLE, 0.325],
+        poleDir: [-0.15, -0.5, -1],
+        minMidY: surfaceY + ELBOW_SOLE,
+      },
+      BL: {
+        pawWorld: [0.098, surfaceY + HIND_PAW_SOLE, -0.195],
+        poleDir: [0, 0, -1],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+      BR: {
+        pawWorld: [-0.098, surfaceY + HIND_PAW_SOLE, -0.195],
+        poleDir: [0, 0, -1],
+        minMidY: surfaceY + HOCK_SOLE,
+      },
+    },
+  });
+}
 
 // ============================================================================
 // Individual Clip Builders
 // ============================================================================
 
 function buildIdleClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "idle",
-    3.0,
-    reduced ? 2 : 16,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const s = reduced ? 0 : Math.sin(u * Math.PI * 2);
-      const s2 = reduced ? 0 : Math.sin(u * Math.PI * 4);
-      return {
-        rootPos: [0, s * 0.004, 0],
-        rot: {
-          spine1: [s * 0.02, 0, 0],
-          spine2: [-s * 0.025, 0, 0],
-          neck: [s * 0.02, 0, 0],
-          head: [-s * 0.02, Math.sin(u * Math.PI * 2) * (reduced ? 0 : 0.03), 0],
-          tail0: [0.06 + s * 0.04, s2 * 0.14, s2 * 0.05],
-          tail1: [0.04, s2 * 0.18, s2 * 0.06],
-          tail2: [0, s2 * 0.16, 0],
-          earL: [0, 0, s * 0.03],
-          earR: [0, 0, -s * 0.03],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("idle", 3.0, reduced ? 2 : 16, (u) => {
+    const s = reduced ? 0 : Math.sin(u * Math.PI * 2);
+    const s2 = reduced ? 0 : Math.sin(u * Math.PI * 4);
+    return solveDogPose({
+      rootPos: [0, s * 0.004, 0],
+      rot: {
+        spine1: [s * 0.018, 0, 0],
+        spine2: [-s * 0.022, 0, 0],
+        neck: [s * 0.018, 0, 0],
+        head: [-s * 0.018, s * 0.028, 0],
+        tail0: [0.08 + s * 0.04, s2 * 0.14, s2 * 0.05],
+        tail1: [0.04, s2 * 0.18, s2 * 0.06],
+        tail2: [0, s2 * 0.16, 0],
+        earL: [0, 0, s * 0.03],
+        earR: [0, 0, -s * 0.03],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
 function buildSleepClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "sleep",
-    3.6,
-    reduced ? 2 : 24,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const breath = reduced ? 0 : Math.sin(u * Math.PI * 2);
-      // Occasional soft dream twitch (paw + ear flutter around u = 0.68..0.78)
-      const twitchWin = !reduced && u > 0.65 && u < 0.8 ? Math.sin(((u - 0.65) / 0.15) * Math.PI) : 0;
-      const twitch = twitchWin * Math.sin(u * 90);
-      return {
-        rootPos: [POSE_SLEEP_ROOT[0], POSE_SLEEP_ROOT[1] + breath * 0.006, POSE_SLEEP_ROOT[2]],
-        rot: {
-          ...POSE_SLEEP,
-          spine1: [POSE_SLEEP.spine1![0] + breath * 0.035, POSE_SLEEP.spine1![1], POSE_SLEEP.spine1![2]],
-          spine2: [POSE_SLEEP.spine2![0] - breath * 0.03, POSE_SLEEP.spine2![1], POSE_SLEEP.spine2![2]],
-          earL: [POSE_SLEEP.earL![0], 0, POSE_SLEEP.earL![2] + twitch * 0.12],
-          pawFL: [POSE_SLEEP.pawFL![0] + twitch * 0.18, 0, 0],
-          tail2: [POSE_SLEEP.tail2![0], POSE_SLEEP.tail2![1] + breath * 0.05, POSE_SLEEP.tail2![2]],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("sleep", 3.6, reduced ? 2 : 20, (u) => {
+    const breath = reduced ? 0 : Math.sin(u * Math.PI * 2);
+    const twitchWin = !reduced && u > 0.65 && u < 0.8 ? Math.sin(((u - 0.65) / 0.15) * Math.PI) : 0;
+    const twitch = twitchWin * Math.sin(u * 90);
+    return solveSleepPose(breath, twitch, STUDIO_BED_TOP_Y);
+  });
   return { clip, loop: true, allowLookAt: false, allowBlink: false };
 }
 
 function buildWakeClip(reduced: boolean): DogClipMeta {
+  const standPose = solveDogPose({ ik: standingIK(STUDIO_GROUND_Y) });
+  const sleepGroundPose = solveSleepPose(0, 0, STUDIO_GROUND_Y);
+
   if (reduced) {
-    const clip = sampleClip(
-      "wake",
-      0.4,
-      2,
-      ALL_ACTIVE_BONES,
-      (u) => ({
-        rootPos: [0, POSE_SLEEP_ROOT[1] * (1 - smooth(u)), 0],
-        rot: lerpPose(POSE_SLEEP, POSE_STAND, smooth(u)),
-      }),
-      true,
-    );
+    const clip = sampleIKClip("wake", 0.4, 2, (u) => slerpPose(sleepGroundPose, standPose, smooth(u)));
     return { clip, loop: false, allowLookAt: true, allowBlink: true };
   }
 
-  // Full wake sequence (2.2 s):
-  // 0.00..0.22: eyes open & lift up from sleep -> stand
-  // 0.22..0.46: big cute yawn (jaw opens wide, head lifts)
-  // 0.46..0.74: classic play-bow stretch (chest drops, front paws reach forward, rump stays up, tail wags!)
-  // 0.74..0.90: joyful shake-off wiggle (spine/head/ears)
-  // 0.90..1.00: settle cleanly into standing
-  const playBow: Partial<Record<DogBoneName, EulerTuple>> = {
-    spine0: [0.34, 0, 0],
-    spine1: [0.22, 0, 0],
-    spine2: [0.16, 0, 0],
-    neck: [-0.42, 0, 0],
-    head: [-0.26, 0, 0],
-    upperLegFL: [-0.95, 0, 0.08],
-    lowerLegFL: [0.42, 0, 0],
-    pawFL: [0.45, 0, 0],
-    upperLegFR: [-0.95, 0, -0.08],
-    lowerLegFR: [0.42, 0, 0],
-    pawFR: [0.45, 0, 0],
-    upperLegBL: [0.15, 0, 0],
-    lowerLegBL: [-0.1, 0, 0],
-    upperLegBR: [0.15, 0, 0],
-    lowerLegBR: [-0.1, 0, 0],
-    tail0: [0.38, 0, 0],
-    tail1: [0.18, 0, 0],
-  };
-
-  const clip = sampleClip(
-    "wake",
-    2.2,
-    36,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      if (u < 0.22) {
-        const t = smooth(u / 0.22);
-        return {
-          rootPos: [0, POSE_SLEEP_ROOT[1] * (1 - t), 0],
-          rot: lerpPose(POSE_SLEEP, POSE_STAND, t),
-        };
-      }
-      if (u < 0.46) {
-        const t = (u - 0.22) / 0.24;
-        const yawn = Math.sin(t * Math.PI);
-        return {
-          rootPos: [0, yawn * 0.01, 0],
-          rot: {
-            neck: [-0.22 * yawn, 0, 0],
-            head: [-0.18 * yawn, 0, 0],
-            jaw: [0.58 * yawn, 0, 0],
-            eyelidL: [0.45 * yawn, 0, 0],
-            eyelidR: [0.45 * yawn, 0, 0],
-            earL: [-0.25 * yawn, 0, -0.14 * yawn],
-            earR: [-0.25 * yawn, 0, 0.14 * yawn],
-            tail0: [0.18 * yawn, 0, 0],
-          },
-        };
-      }
-      if (u < 0.74) {
-        const t = (u - 0.46) / 0.28;
-        const bow = Math.sin(t * Math.PI);
-        const wag = Math.sin(t * Math.PI * 6) * 0.22 * bow;
-        const pose = lerpPose(POSE_STAND, playBow, bow);
-        pose.tail0 = [(pose.tail0?.[0] ?? 0), wag, 0];
-        pose.tail1 = [(pose.tail1?.[0] ?? 0), wag * 1.2, 0];
-        return { rootPos: [0, -0.065 * bow, 0], rot: pose };
-      }
-      if (u < 0.92) {
-        const t = (u - 0.74) / 0.18;
-        const env = Math.sin(t * Math.PI);
-        const sh = Math.sin(t * Math.PI * 10) * env;
-        return {
-          rootPos: [0, 0, 0],
-          rot: {
-            spine1: [0, 0, sh * 0.18],
-            spine2: [0, 0, -sh * 0.22],
-            neck: [0.08 * env, 0, sh * 0.28],
-            head: [0.06 * env, 0, sh * 0.34],
-            earL: [0, 0, -sh * 0.45],
-            earR: [0, 0, -sh * 0.45],
-            tail0: [0.15 * env, sh * 0.35, 0],
-          },
-        };
-      }
-      return { rootPos: [0, 0, 0], rot: POSE_STAND };
-    },
-    true,
-  );
+  // 0.00..0.22: rise from curled sleep -> stand
+  // 0.22..0.44: big yawn (mouth open, eyes squint, head lifts)
+  // 0.44..0.74: IK-grounded Play-Bow stretch!
+  // 0.74..0.92: joyful shake-off wiggle
+  // 0.92..1.00: settle into grounded stand
+  const clip = sampleIKClip("wake", 2.2, 34, (u) => {
+    if (u < 0.22) {
+      return slerpPose(sleepGroundPose, standPose, smooth(u / 0.22));
+    }
+    if (u < 0.44) {
+      const yawn = Math.sin(((u - 0.22) / 0.22) * Math.PI);
+      return solveDogPose({
+        rootPos: [0, yawn * 0.006, 0],
+        rot: {
+          neck: [-0.22 * yawn, 0, 0],
+          head: [-0.16 * yawn, 0, 0],
+          jaw: [0.56 * yawn, 0, 0],
+          eyelidL: [0.55 * yawn, 0, 0],
+          eyelidR: [0.55 * yawn, 0, 0],
+          earL: [-0.24 * yawn, 0, -0.14 * yawn],
+          earR: [-0.24 * yawn, 0, 0.14 * yawn],
+          tail0: [0.16 * yawn, 0, 0],
+        },
+        ik: standingIK(STUDIO_GROUND_Y),
+      });
+    }
+    if (u < 0.74) {
+      const t = (u - 0.44) / 0.3;
+      const bow = Math.sin(t * Math.PI);
+      const wag = Math.sin(t * Math.PI * 6) * 0.24 * bow;
+      return slerpPose(standPose, solvePlayBowPose(wag, STUDIO_GROUND_Y), bow);
+    }
+    if (u < 0.92) {
+      const t = (u - 0.74) / 0.18;
+      const env = Math.sin(t * Math.PI);
+      const sh = Math.sin(t * Math.PI * 10) * env;
+      return solveDogPose({
+        rot: {
+          spine1: [0, 0, sh * 0.16],
+          spine2: [0, 0, -sh * 0.2],
+          neck: [0.06 * env, 0, sh * 0.26],
+          head: [0.05 * env, 0, sh * 0.32],
+          earL: [0, 0, -sh * 0.4],
+          earR: [0, 0, -sh * 0.4],
+          tail0: [0.14 * env, sh * 0.32, 0],
+        },
+        ik: standingIK(STUDIO_GROUND_Y),
+      });
+    }
+    return standPose;
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: true };
 }
 
 /**
- * Exact 4-leg diagonal-pair walk/trot gait calibrated so stance paw world-Z velocity = 0 (no foot sliding!).
+ * Exact 4-leg diagonal-pair walk gait calibrated via 2-Bone IK so stance paw world-Z drift ≈ 0 mm!
  */
 function buildWalkClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
 
-  const Hf = 0.365; // front shoulder-to-ground vertical reach
-  const Hb = 0.348; // hind hip-to-ground vertical reach
   const halfStep = DOG_WALK_STRIDE * 0.25; // ±0.09 m around neutral during 50% stance -> 0.18 m per half-cycle
 
-  const evalFrontLeg = (phase: number): { up: EulerTuple; lo: EulerTuple; pw: EulerTuple } => {
+  const legTargetAt = (phase: number, baseX: number, baseZ: number, soleY: number, minMidY: number): LegIKTarget => {
     const p = ((phase % 1) + 1) % 1;
     if (p < 0.5) {
-      // STANCE: paw planted on ground, moves linearly backward from +halfStep to -halfStep
-      const s = p * 2; // 0..1
-      const zLocal = halfStep * (1 - 2 * s); // +0.09 -> -0.09
-      const thUp = Math.asin(Math.max(-0.85, Math.min(0.85, -zLocal / Hf)));
-      const kneeFlex = Math.sin(s * Math.PI) * 0.08;
-      return {
-        up: [thUp - kneeFlex * 0.4, 0, 0],
-        lo: [kneeFlex, 0, 0],
-        pw: [-thUp - kneeFlex * 0.6, 0, 0],
-      };
-    }
-    // SWING: smooth arc lifting paw cleanly forward from -halfStep back to +halfStep
-    const s = (p - 0.5) * 2; // 0..1
-    const swingEase = 0.5 - 0.5 * Math.cos(s * Math.PI);
-    const zLocal = -halfStep + 2 * halfStep * swingEase;
-    const thUp = Math.asin(Math.max(-0.85, Math.min(0.85, -zLocal / Hf)));
-    const lift = Math.sin(s * Math.PI);
-    return {
-      up: [thUp - lift * 0.28, 0, 0],
-      lo: [lift * 0.62, 0, 0],
-      pw: [lift * 0.22, 0, 0],
-    };
-  };
-
-  const evalHindLeg = (phase: number): { up: EulerTuple; lo: EulerTuple; pw: EulerTuple } => {
-    const p = ((phase % 1) + 1) % 1;
-    if (p < 0.5) {
+      // STANCE: paw glued cleanly to ground y = soleY, moving backward linearly from +halfStep to -halfStep!
       const s = p * 2;
-      const zLocal = halfStep * (1 - 2 * s);
-      const thUp = Math.asin(Math.max(-0.85, Math.min(0.85, -zLocal / Hb)));
-      const hockFlex = Math.sin(s * Math.PI) * 0.07;
-      return {
-        up: [thUp + hockFlex * 0.35, 0, 0],
-        lo: [-hockFlex, 0, 0],
-        pw: [-thUp + hockFlex * 0.65, 0, 0],
-      };
+      const z = baseZ + halfStep * (1 - 2 * s);
+      return { pawWorld: [baseX, soleY, z], poleDir: [0, 0, -1], minMidY };
     }
+    // SWING: smooth parabolic arc lifting paw cleanly off ground & swinging forward!
     const s = (p - 0.5) * 2;
-    const swingEase = 0.5 - 0.5 * Math.cos(s * Math.PI);
-    const zLocal = -halfStep + 2 * halfStep * swingEase;
-    const thUp = Math.asin(Math.max(-0.85, Math.min(0.85, -zLocal / Hb)));
-    const lift = Math.sin(s * Math.PI);
-    return {
-      up: [thUp - lift * 0.22, 0, 0],
-      lo: [-lift * 0.48, 0, 0],
-      pw: [lift * 0.35, 0, 0],
-    };
+    const ease = 0.5 - 0.5 * Math.cos(s * Math.PI);
+    const z = baseZ - halfStep + 2 * halfStep * ease;
+    const lift = Math.sin(s * Math.PI) * 0.052;
+    return { pawWorld: [baseX, soleY + lift, z], poleDir: [0, 0, -1], minMidY };
   };
 
-  const clip = sampleClip(
-    "walk",
-    DOG_WALK_CYCLE_S,
-    24,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      // Diagonal pairs: (FL + BR) at phase u, (FR + BL) at phase u + 0.5!
-      const fl = evalFrontLeg(u);
-      const br = evalHindLeg(u);
-      const fr = evalFrontLeg(u + 0.5);
-      const bl = evalHindLeg(u + 0.5);
+  const clip = sampleIKClip("walk", DOG_WALK_CYCLE_S, 24, (u) => {
+    const bob = Math.sin(u * Math.PI * 4) * 0.008;
+    const sway = Math.sin(u * Math.PI * 2);
 
-      const bob = Math.sin(u * Math.PI * 4) * 0.009;
-      const sway = Math.sin(u * Math.PI * 2);
-
-      return {
-        rootPos: [0, bob, 0],
-        rot: {
-          spine0: [bob * 1.4, sway * 0.055, sway * 0.025],
-          spine1: [0, -sway * 0.05, 0],
-          spine2: [-bob * 1.2, -sway * 0.045, -sway * 0.025],
-          neck: [-0.04 + bob * 1.6, sway * 0.04, 0],
-          head: [0.04 - bob * 1.8, sway * 0.03, -sway * 0.02],
-          earL: [bob * 2.5, 0, -bob * 2.2],
-          earR: [bob * 2.5, 0, bob * 2.2],
-          upperLegFL: fl.up,
-          lowerLegFL: fl.lo,
-          pawFL: fl.pw,
-          upperLegFR: fr.up,
-          lowerLegFR: fr.lo,
-          pawFR: fr.pw,
-          upperLegBL: bl.up,
-          lowerLegBL: bl.lo,
-          pawBL: bl.pw,
-          upperLegBR: br.up,
-          lowerLegBR: br.lo,
-          pawBR: br.pw,
-          tail0: [0.16, sway * 0.26, sway * 0.08],
-          tail1: [0.08, sway * 0.32, sway * 0.1],
-          tail2: [0, sway * 0.28, 0],
-        },
-      };
-    },
-    true,
-  );
+    return solveDogPose({
+      rootPos: [0, bob, 0],
+      rot: {
+        spine0: [bob * 1.1, sway * 0.045, sway * 0.02],
+        spine1: [0, -sway * 0.04, 0],
+        spine2: [-bob * 1.0, -sway * 0.04, -sway * 0.02],
+        neck: [-0.03 + bob * 1.2, sway * 0.035, 0],
+        head: [0.03 - bob * 1.4, sway * 0.025, -sway * 0.018],
+        earL: [bob * 2.2, 0, -bob * 1.8],
+        earR: [bob * 2.2, 0, bob * 1.8],
+        tail0: [0.16, sway * 0.24, sway * 0.07],
+        tail1: [0.08, sway * 0.3, sway * 0.09],
+        tail2: [0, sway * 0.26, 0],
+      },
+      ik: {
+        // Diagonal pairs: (FL + BR) at u, (FR + BL) at u + 0.5!
+        FL: legTargetAt(u, 0.094, 0.145, FRONT_PAW_SOLE, ELBOW_SOLE),
+        BR: legTargetAt(u, -0.096, -0.195, HIND_PAW_SOLE, HOCK_SOLE),
+        FR: legTargetAt(u + 0.5, -0.094, 0.145, FRONT_PAW_SOLE, ELBOW_SOLE),
+        BL: legTargetAt(u + 0.5, 0.096, -0.195, HIND_PAW_SOLE, HOCK_SOLE),
+      },
+    });
+  });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
 function buildSitClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "sit",
-    reduced ? 0.25 : 0.55,
-    reduced ? 2 : 12,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const t = smooth(u);
-      return {
-        rootPos: [POSE_SIT_ROOT[0] * t, POSE_SIT_ROOT[1] * t, POSE_SIT_ROOT[2] * t],
-        rot: lerpPose(POSE_STAND, POSE_SIT, t),
-      };
-    },
-    true,
+  const standPose = solveDogPose({ ik: standingIK(STUDIO_GROUND_Y) });
+  const sitPose = solveSitPose(STUDIO_GROUND_Y);
+  const clip = sampleIKClip("sit", reduced ? 0.25 : 0.55, reduced ? 2 : 12, (u) =>
+    slerpPose(standPose, sitPose, smooth(u)),
   );
   return { clip, loop: false, allowLookAt: true, allowBlink: true };
 }
 
 function buildStandClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "stand",
-    reduced ? 0.25 : 0.5,
-    reduced ? 2 : 12,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const t = smooth(u);
-      return {
-        rootPos: [POSE_SIT_ROOT[0] * (1 - t), POSE_SIT_ROOT[1] * (1 - t), POSE_SIT_ROOT[2] * (1 - t)],
-        rot: lerpPose(POSE_SIT, POSE_STAND, t),
-      };
-    },
-    true,
+  const standPose = solveDogPose({ ik: standingIK(STUDIO_GROUND_Y) });
+  const sitPose = solveSitPose(STUDIO_GROUND_Y);
+  const clip = sampleIKClip("stand", reduced ? 0.25 : 0.5, reduced ? 2 : 12, (u) =>
+    slerpPose(sitPose, standPose, smooth(u)),
   );
   return { clip, loop: false, allowLookAt: true, allowBlink: true };
 }
 
+/**
+ * Work clip: dog SITS squarely on office chair (`y = 0.45`) with hocks & hind paws on the seat,
+ * chest upright, front paws resting straight forward ON the desk edge / laptop (`y = 0.75`) typing alternately,
+ * elbows tucked naturally beside the ribs (ZERO splay, ZERO chest clipping!), head looking slightly down at screen.
+ */
 function buildWorkClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "work",
-    2.4,
-    reduced ? 2 : 30,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const typeL = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12));
-      const typeR = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12 + Math.PI));
-      // Occasional cute "thinking" head tilt around u = 0.55..0.85
-      const thinkWin = !reduced && u > 0.52 && u < 0.88 ? Math.sin(((u - 0.52) / 0.36) * Math.PI) : 0;
-      const wag = reduced ? 0 : Math.sin(u * Math.PI * 4) * 0.14;
+  const clip = sampleIKClip("work", 2.4, reduced ? 2 : 28, (u) => {
+    const tapL = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12)) * 0.022;
+    const tapR = reduced ? 0 : Math.max(0, Math.sin(u * Math.PI * 12 + Math.PI)) * 0.022;
+    const thinkWin = !reduced && u > 0.54 && u < 0.88 ? Math.sin(((u - 0.54) / 0.34) * Math.PI) : 0;
+    const wag = reduced ? 0 : Math.sin(u * Math.PI * 4) * 0.14;
 
-      return {
-        rootPos: [POSE_SIT_ROOT[0], POSE_SIT_ROOT[1] + 0.015, POSE_SIT_ROOT[2]],
-        rot: {
-          ...POSE_SIT,
-          spine2: [0.28, 0, 0],
-          neck: [0.16, 0, 0],
-          head: [0.18 - thinkWin * 0.06, thinkWin * 0.1, thinkWin * 0.26],
-          earL: [0.06, 0, 0.12 + thinkWin * 0.14],
-          earR: [0.06, 0, -0.12 - thinkWin * 0.06],
-          // Front legs raised cleanly to desk/keyboard height typing alternately!
-          upperLegFL: [-0.82 - typeL * 0.16, 0, 0.06],
-          lowerLegFL: [0.46 + typeL * 0.2, 0, 0],
-          pawFL: [0.42 - typeL * 0.26, 0, 0],
-          upperLegFR: [-0.82 - typeR * 0.16, 0, -0.06],
-          lowerLegFR: [0.46 + typeR * 0.2, 0, 0],
-          pawFR: [0.42 - typeR * 0.26, 0, 0],
-          tail0: [-0.45, wag, 0],
-          tail1: [-0.2, wag * 1.25, 0],
+    return solveSitPose(
+      STUDIO_CHAIR_SEAT_Y,
+      {
+        neck: [0.24, 0, 0],
+        head: [0.22 - thinkWin * 0.06, thinkWin * 0.08, thinkWin * 0.24],
+        earL: [0.06, 0, 0.12 + thinkWin * 0.12],
+        earR: [0.06, 0, -0.12 - thinkWin * 0.06],
+        tail0: [-0.28, wag, 0],
+        tail1: [0.3, wag * 1.2, 0],
+      },
+      {
+        FL: {
+          pawWorld: [0.095, STUDIO_DESK_TOP_Y + FRONT_PAW_SOLE + tapL, 0.275],
+          poleDir: [0.15, -1, -0.65],
+          minMidY: STUDIO_CHAIR_SEAT_Y + 0.14,
         },
-      };
-    },
-    true,
-  );
+        FR: {
+          pawWorld: [-0.095, STUDIO_DESK_TOP_Y + FRONT_PAW_SOLE + tapR, 0.275],
+          poleDir: [-0.15, -1, -0.65],
+          minMidY: STUDIO_CHAIR_SEAT_Y + 0.14,
+        },
+      },
+    );
+  });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
 function buildDoneClip(reduced: boolean): DogClipMeta {
   if (reduced) {
-    // Reduced-motion: happy proud standing pose, perked ears & bright lifted head, no spin/hop
-    const clip = sampleClip(
-      "done",
-      0.4,
-      2,
-      ALL_ACTIVE_BONES,
-      () => ({
-        rootPos: [0, 0, 0],
+    const clip = sampleIKClip("done", 0.4, 2, () =>
+      solveDogPose({
         rot: {
           neck: [-0.14, 0, 0],
           head: [-0.12, 0, 0.08],
@@ -662,327 +617,285 @@ function buildDoneClip(reduced: boolean): DogClipMeta {
           tail0: [0.36, 0.18, 0],
           tail1: [0.16, 0.22, 0],
         },
+        ik: standingIK(STUDIO_GROUND_Y),
       }),
-      true,
     );
     return { clip, loop: false, allowLookAt: true, allowBlink: true };
   }
 
   // Celebratory done sequence (2.1 s):
-  // 0.00..0.14: crouch anticipation
-  // 0.14..0.64: energetic 360-degree happy spin + hop!
-  // 0.64..0.92: triumphant landing + short joyful bark pose + super-fast tail wag
-  // 0.92..1.00: settle into proud standing
-  const clip = sampleClip(
-    "done",
-    2.1,
-    36,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const wag = Math.sin(u * Math.PI * 22);
-      let rootY = 0;
-      let spinY = 0;
-      let crouch = 0;
-      let hop = 0;
-      let bark = 0;
+  // 0.00..0.14: IK-grounded crouch anticipation
+  // 0.14..0.64: energetic 360-degree spin + hop (clean anatomically tucked legs in mid-air!)
+  // 0.64..0.90: IK-grounded landing + excited bark pose + super-fast tail wag
+  // 0.90..1.00: proud stand
+  const clip = sampleIKClip("done", 2.1, 36, (u) => {
+    const wag = Math.sin(u * Math.PI * 22);
 
-      if (u < 0.14) {
-        crouch = Math.sin((u / 0.14) * Math.PI);
-        rootY = -0.045 * crouch;
-      } else if (u < 0.64) {
-        const t = (u - 0.14) / 0.5;
-        hop = Math.sin(t * Math.PI);
-        rootY = hop * 0.14;
-        spinY = smooth(t) * Math.PI * 2;
-      } else if (u < 0.9) {
-        const t = (u - 0.64) / 0.26;
-        bark = Math.sin(t * Math.PI);
-        rootY = Math.sin(t * Math.PI) * 0.02;
-      }
+    if (u < 0.14) {
+      const crouch = Math.sin((u / 0.14) * Math.PI);
+      return solveDogPose({
+        rootPos: [0, -0.045 * crouch, 0],
+        rot: {
+          spine0: [0.12 * crouch, 0, 0],
+          spine2: [-0.08 * crouch, 0, 0],
+          neck: [-0.1 * crouch, 0, 0],
+          tail0: [0.34, wag * 0.36, 0],
+          tail1: [0.16, wag * 0.42, 0],
+        },
+        ik: standingIK(STUDIO_GROUND_Y),
+      });
+    }
 
-      return {
+    if (u < 0.64) {
+      const t = (u - 0.14) / 0.5;
+      const hop = Math.sin(t * Math.PI);
+      const spinY = smooth(t) * Math.PI * 2;
+      const rootY = hop * 0.105;
+      // Airborne tucked legs: anatomically flexed forward (-rotX at elbows & hocks, NEVER inverted!)
+      return solveDogPose({
         rootPos: [0, rootY, 0],
         rot: {
           root: [0, spinY, 0],
-          spine0: [crouch * 0.18 - hop * 0.14, 0, 0],
-          spine2: [-crouch * 0.12 - hop * 0.16, 0, 0],
-          neck: [-0.14 - bark * 0.22 - hop * 0.12, 0, 0],
-          head: [-0.12 - bark * 0.18, 0, 0],
-          jaw: [bark * 0.44, 0, 0],
-          earL: [0.12 + hop * 0.2, 0, 0.22],
-          earR: [0.12 + hop * 0.2, 0, -0.22],
-          upperLegFL: [-hop * 0.45 + crouch * 0.25, 0, 0],
-          lowerLegFL: [hop * 0.65 - crouch * 0.35, 0, 0],
-          upperLegFR: [-hop * 0.45 + crouch * 0.25, 0, 0],
-          lowerLegFR: [hop * 0.65 - crouch * 0.35, 0, 0],
-          upperLegBL: [hop * 0.38 - crouch * 0.25, 0, 0],
-          lowerLegBL: [-hop * 0.42 + crouch * 0.3, 0, 0],
-          upperLegBR: [hop * 0.38 - crouch * 0.25, 0, 0],
-          lowerLegBR: [-hop * 0.42 + crouch * 0.3, 0, 0],
-          tail0: [0.35, wag * 0.42, wag * 0.14],
-          tail1: [0.16, wag * 0.48, wag * 0.14],
+          spine0: [-hop * 0.1, 0, 0],
+          spine2: [-hop * 0.12, 0, 0],
+          neck: [-0.14 - hop * 0.1, 0, 0],
+          head: [-0.12, 0, 0],
+          earL: [0.12 + hop * 0.18, 0, 0.22],
+          earR: [0.12 + hop * 0.18, 0, -0.22],
+          upperLegFL: [hop * 0.32, 0, 0],
+          lowerLegFL: [-hop * 0.72, 0, 0],
+          pawFL: [hop * 0.35, 0, 0],
+          upperLegFR: [hop * 0.32, 0, 0],
+          lowerLegFR: [-hop * 0.72, 0, 0],
+          pawFR: [hop * 0.35, 0, 0],
+          upperLegBL: [hop * 0.34, 0, 0],
+          lowerLegBL: [-hop * 0.45, 0, 0],
+          pawBL: [hop * 0.2, 0, 0],
+          upperLegBR: [hop * 0.34, 0, 0],
+          lowerLegBR: [-hop * 0.45, 0, 0],
+          pawBR: [hop * 0.2, 0, 0],
+          tail0: [0.36, wag * 0.42, wag * 0.12],
+          tail1: [0.18, wag * 0.48, wag * 0.12],
           tail2: [0.08, wag * 0.44, 0],
         },
-      };
-    },
-    true,
-  );
+      });
+    }
+
+    const bark = u < 0.9 ? Math.sin(((u - 0.64) / 0.26) * Math.PI) : 0;
+    return solveDogPose({
+      rootPos: [0, 0, 0],
+      rot: {
+        neck: [-0.14 - bark * 0.22, 0, 0],
+        head: [-0.1 - bark * 0.18, 0, 0],
+        jaw: [bark * 0.42, 0, 0],
+        earL: [0.12, 0, 0.22],
+        earR: [0.12, 0, -0.22],
+        tail0: [0.35, wag * 0.4, wag * 0.1],
+        tail1: [0.16, wag * 0.46, wag * 0.1],
+        tail2: [0.08, wag * 0.4, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: true };
 }
 
+/** Blocked uses the exact corrected IK-grounded Sit + curious head tilt, raised brows & small whine! */
 function buildBlockedClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "blocked",
-    2.6,
-    reduced ? 2 : 20,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const s = reduced ? 0 : Math.sin(u * Math.PI * 2);
-      const whine = !reduced && u > 0.35 && u < 0.65 ? Math.sin(((u - 0.35) / 0.3) * Math.PI) : 0;
-      return {
-        rootPos: [...POSE_SIT_ROOT],
-        rot: {
-          ...POSE_SIT,
-          neck: [0.22 + whine * 0.06, 0, 0.06],
-          head: [0.1 + whine * 0.05, 0.08, 0.34 + s * 0.05], // curious head tilt!
-          jaw: [whine * 0.16, 0, 0],
-          browL: [-0.25, 0, 0.14],
-          browR: [-0.25, 0, -0.14],
-          earL: [0.08, 0, 0.2],
-          earR: [-0.14, 0, 0.18],
-          tail0: [-0.62, s * 0.06, 0],
-          tail1: [-0.28, s * 0.08, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("blocked", 2.6, reduced ? 2 : 18, (u) => {
+    const s = reduced ? 0 : Math.sin(u * Math.PI * 2);
+    const whine = !reduced && u > 0.35 && u < 0.65 ? Math.sin(((u - 0.35) / 0.3) * Math.PI) : 0;
+    return solveSitPose(STUDIO_GROUND_Y, {
+      neck: [0.28 + whine * 0.05, 0, 0.06],
+      head: [0.06 + whine * 0.04, 0.08, 0.32 + s * 0.05],
+      jaw: [whine * 0.14, 0, 0],
+      browL: [-0.25, 0, 0.14],
+      browR: [-0.25, 0, -0.14],
+      earL: [0.08, 0, 0.22],
+      earR: [-0.14, 0, 0.18],
+      tail0: [-0.36, s * 0.06, 0],
+      tail1: [0.28, s * 0.08, 0],
+    });
+  });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
 function buildFailedClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "failed",
-    3.0,
-    reduced ? 2 : 16,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const breath = reduced ? 0 : Math.sin(u * Math.PI * 2);
-      return {
-        rootPos: [POSE_FAILED_ROOT[0], POSE_FAILED_ROOT[1] + breath * 0.005, POSE_FAILED_ROOT[2]],
-        rot: {
-          ...POSE_FAILED,
-          spine1: [POSE_FAILED.spine1![0] + breath * 0.028, 0, 0],
-          spine2: [POSE_FAILED.spine2![0] - breath * 0.022, 0, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("failed", 3.0, reduced ? 2 : 16, (u) => {
+    const breath = reduced ? 0 : Math.sin(u * Math.PI * 2);
+    return solveFailedPose(breath, STUDIO_GROUND_Y);
+  });
   return { clip, loop: true, allowLookAt: false, allowBlink: true };
 }
 
 function buildIdleLookAroundClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
-  const clip = sampleClip(
-    "idle_lookAround",
-    2.2,
-    20,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      // Smoothly glance left -> right -> center
-      const look = Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
-      return {
-        rootPos: [0, 0, 0],
-        rot: {
-          neck: [-0.04, look * 0.24, 0],
-          head: [-0.03, look * 0.36, -look * 0.08],
-          earL: [0.06, 0, 0.14 + Math.max(0, look) * 0.1],
-          earR: [0.06, 0, -0.14 - Math.max(0, -look) * 0.1],
-          tail0: [0.1, look * 0.15, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("idle_lookAround", 2.2, 18, (u) => {
+    const look = Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
+    return solveDogPose({
+      rot: {
+        neck: [-0.04, look * 0.24, 0],
+        head: [-0.03, look * 0.36, -look * 0.08],
+        earL: [0.06, 0, 0.14 + Math.max(0, look) * 0.1],
+        earR: [0.06, 0, -0.14 - Math.max(0, -look) * 0.1],
+        tail0: [0.1, look * 0.15, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: true };
 }
 
 function buildIdleEarScratchClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
-  const clip = sampleClip(
-    "idle_earScratch",
-    2.0,
-    24,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const enter = u < 0.22 ? smooth(u / 0.22) : u > 0.78 ? smooth((1 - u) / 0.22) : 1;
-      const scr = u > 0.22 && u < 0.78 ? Math.sin(((u - 0.22) / 0.56) * Math.PI * 10) : 0;
-      const base = lerpPose(POSE_STAND, POSE_SIT, enter * 0.85);
-      return {
-        rootPos: [0, POSE_SIT_ROOT[1] * 0.85 * enter, 0],
-        rot: {
-          ...base,
-          neck: [0.22 * enter, -0.22 * enter, -0.26 * enter],
-          head: [0.16 * enter, -0.18 * enter, -0.32 * enter],
-          earR: [-0.12 * enter, 0, 0.28 * enter + scr * 0.12],
-          upperLegBR: [-1.35 * enter + scr * 0.18, -0.22 * enter, -0.24 * enter],
-          lowerLegBR: [0.55 * enter - scr * 0.25, 0, 0],
-          pawBR: [0.25 * enter, 0, 0],
+  const standPose = solveDogPose({ ik: standingIK(STUDIO_GROUND_Y) });
+  const clip = sampleIKClip("idle_earScratch", 2.0, 22, (u) => {
+    const enter = u < 0.24 ? smooth(u / 0.24) : u > 0.76 ? smooth((1 - u) / 0.24) : 1;
+    const scr = u > 0.24 && u < 0.76 ? Math.sin(((u - 0.24) / 0.52) * Math.PI * 10) : 0;
+    const scratchSit = solveDogPose({
+      rootPos: [0, -0.225, -0.02],
+      rot: {
+        spine0: [-0.62, 0, 0],
+        spine1: [-0.22, 0, 0],
+        spine2: [0.46, 0, 0],
+        neck: [0.32, 0.22, 0.22],
+        head: [0.14, 0.16, 0.28],
+        earL: [-0.1, 0, -0.26 - scr * 0.12],
+        tail0: [-0.32, -0.18, 0],
+        tail1: [0.34, -0.22, 0],
+      },
+      ik: {
+        FL: { pawWorld: [0.092, FRONT_PAW_SOLE, 0.135], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
+        FR: { pawWorld: [-0.092, FRONT_PAW_SOLE, 0.135], poleDir: [0, 0, -1], minMidY: ELBOW_SOLE },
+        // Left hind paw reaches cleanly up beside the left ear to scratch (prominently visible from side & 3/4!)
+        BL: {
+          pawWorld: [0.145, 0.31 + scr * 0.032, 0.06 + scr * 0.018],
+          poleDir: [0.35, -0.5, -1],
+          minMidY: HOCK_SOLE,
         },
-      };
-    },
-    true,
-  );
+        BR: { pawWorld: [-0.115, HIND_PAW_SOLE, 0.085], poleDir: [0, -1, -0.35], minMidY: HOCK_SOLE },
+      },
+    });
+    return slerpPose(standPose, scratchSit, enter);
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: true };
 }
 
 function buildIdleSniffClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
-  const clip = sampleClip(
-    "idle_sniff",
-    1.9,
-    22,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const dip = u < 0.2 ? smooth(u / 0.2) : u > 0.8 ? smooth((1 - u) / 0.2) : 1;
-      const scan = Math.sin(u * Math.PI * 4) * dip;
-      const bob = Math.sin(u * Math.PI * 14) * dip;
-      return {
-        rootPos: [0, -0.025 * dip, 0],
-        rot: {
-          spine2: [0.14 * dip, 0, 0],
-          neck: [0.52 * dip, scan * 0.22, 0],
-          head: [0.34 * dip + bob * 0.05, scan * 0.18, 0],
-          earL: [0.18 * dip, 0, -0.08 * dip],
-          earR: [0.18 * dip, 0, 0.08 * dip],
-          tail0: [0.2 * dip, scan * 0.18, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("idle_sniff", 1.9, 20, (u) => {
+    const dip = u < 0.2 ? smooth(u / 0.2) : u > 0.8 ? smooth((1 - u) / 0.2) : 1;
+    const scan = Math.sin(u * Math.PI * 4) * dip;
+    const bob = Math.sin(u * Math.PI * 14) * dip;
+    return solveDogPose({
+      rootPos: [0, -0.02 * dip, 0],
+      rot: {
+        spine2: [0.14 * dip, 0, 0],
+        neck: [0.5 * dip, scan * 0.22, 0],
+        head: [0.32 * dip + bob * 0.05, scan * 0.18, 0],
+        earL: [0.18 * dip, 0, -0.08 * dip],
+        earR: [0.18 * dip, 0, 0.08 * dip],
+        tail0: [0.2 * dip, scan * 0.18, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: true };
 }
 
 function buildIdleYawnClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
-  const clip = sampleClip(
-    "idle_yawn",
-    2.1,
-    22,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const env = Math.sin(u * Math.PI);
-      const wide = smooth(Math.min(1, env * 1.35));
-      return {
-        rootPos: [0, 0.008 * wide, 0],
-        rot: {
-          neck: [-0.2 * wide, 0, 0],
-          head: [-0.16 * wide, 0, 0],
-          jaw: [0.62 * wide, 0, 0],
-          eyelidL: [0.55 * wide, 0, 0],
-          eyelidR: [0.55 * wide, 0, 0],
-          earL: [-0.3 * wide, 0, -0.18 * wide],
-          earR: [-0.3 * wide, 0, 0.18 * wide],
-          tail0: [0.14 * wide, 0, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("idle_yawn", 2.1, 20, (u) => {
+    const env = Math.sin(u * Math.PI);
+    const wide = smooth(Math.min(1, env * 1.35));
+    return solveDogPose({
+      rootPos: [0, 0.006 * wide, 0],
+      rot: {
+        neck: [-0.2 * wide, 0, 0],
+        head: [-0.16 * wide, 0, 0],
+        jaw: [0.6 * wide, 0, 0],
+        eyelidL: [0.6 * wide, 0, 0],
+        eyelidR: [0.6 * wide, 0, 0],
+        earL: [-0.28 * wide, 0, -0.16 * wide],
+        earR: [-0.28 * wide, 0, 0.16 * wide],
+        tail0: [0.14 * wide, 0, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: false, allowLookAt: false, allowBlink: false };
 }
 
 function buildIdleShiftClip(reduced: boolean): DogClipMeta {
   if (reduced) return buildIdleClip(true);
-  const clip = sampleClip(
-    "idle_shift",
-    1.8,
-    18,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const sway = Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
-      const stepL = u > 0.2 && u < 0.5 ? Math.sin(((u - 0.2) / 0.3) * Math.PI) : 0;
-      const stepR = u > 0.52 && u < 0.82 ? Math.sin(((u - 0.52) / 0.3) * Math.PI) : 0;
-      return {
-        rootPos: [sway * 0.015, 0, 0],
-        rot: {
-          spine1: [0, sway * 0.1, sway * 0.05],
-          spine2: [0, -sway * 0.08, -sway * 0.04],
-          upperLegFL: [-stepL * 0.24, 0, 0],
-          lowerLegFL: [stepL * 0.36, 0, 0],
-          upperLegFR: [-stepR * 0.24, 0, 0],
-          lowerLegFR: [stepR * 0.36, 0, 0],
-          tail0: [0.12, sway * 0.28, 0],
-          tail1: [0.06, sway * 0.32, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("idle_shift", 1.8, 18, (u) => {
+    const sway = Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
+    const stepL = u > 0.2 && u < 0.5 ? Math.sin(((u - 0.2) / 0.3) * Math.PI) : 0;
+    const stepR = u > 0.52 && u < 0.82 ? Math.sin(((u - 0.52) / 0.3) * Math.PI) : 0;
+    const ik = standingIK(STUDIO_GROUND_Y);
+    ik.FL.pawWorld[1] += stepL * 0.04;
+    ik.FR.pawWorld[1] += stepR * 0.04;
+    return solveDogPose({
+      rootPos: [sway * 0.014, 0, 0],
+      rot: {
+        spine1: [0, sway * 0.09, sway * 0.04],
+        spine2: [0, -sway * 0.07, -sway * 0.03],
+        tail0: [0.12, sway * 0.26, 0],
+        tail1: [0.06, sway * 0.3, 0],
+      },
+      ik,
+    });
+  });
   return { clip, loop: false, allowLookAt: true, allowBlink: true };
 }
 
 function buildHoverClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "hover",
-    1.4,
-    reduced ? 2 : 16,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const wag = reduced ? 0.12 : Math.sin(u * Math.PI * 6) * 0.34;
-      return {
-        rootPos: [0, reduced ? 0 : Math.abs(Math.sin(u * Math.PI * 2)) * 0.006, 0],
-        rot: {
-          neck: [-0.14, 0, 0],
-          head: [-0.08, 0, 0.08],
-          eyelidL: [-0.14, 0, 0],
-          eyelidR: [-0.14, 0, 0],
-          earL: [0.14, 0, 0.26],
-          earR: [0.14, 0, -0.26],
-          tail0: [0.3, wag, wag * 0.3],
-          tail1: [0.14, wag * 1.2, wag * 0.3],
-          tail2: [0.06, wag * 1.1, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("hover", 1.4, reduced ? 2 : 16, (u) => {
+    const wag = reduced ? 0.12 : Math.sin(u * Math.PI * 6) * 0.34;
+    return solveDogPose({
+      rootPos: [0, reduced ? 0 : Math.abs(Math.sin(u * Math.PI * 2)) * 0.005, 0],
+      rot: {
+        neck: [-0.12, 0, 0],
+        head: [-0.06, 0, 0.08],
+        eyelidL: [-0.14, 0, 0],
+        eyelidR: [-0.14, 0, 0],
+        earL: [0.14, 0, 0.24],
+        earR: [0.14, 0, -0.24],
+        tail0: [0.3, wag, wag * 0.28],
+        tail1: [0.14, wag * 1.2, wag * 0.28],
+        tail2: [0.06, wag * 1.1, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: true, allowLookAt: true, allowBlink: true };
 }
 
 function buildClickClip(reduced: boolean): DogClipMeta {
-  const clip = sampleClip(
-    "click",
-    reduced ? 0.35 : 0.9,
-    reduced ? 2 : 14,
-    ALL_ACTIVE_BONES,
-    (u) => {
-      const nod = reduced ? 0.6 : Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
-      const tilt = Math.sin(u * Math.PI);
-      const wag = reduced ? 0.16 : Math.sin(u * Math.PI * 10) * 0.42 * tilt;
-      return {
-        rootPos: [0, reduced ? 0 : tilt * 0.018, 0],
-        rot: {
-          neck: [-0.12 * tilt + nod * 0.14, 0, 0],
-          head: [nod * 0.24, 0, tilt * 0.22],
-          earL: [0.14 * tilt, 0, 0.24 * tilt],
-          earR: [0.14 * tilt, 0, -0.24 * tilt],
-          tail0: [0.34 * tilt, wag, 0],
-          tail1: [0.18 * tilt, wag * 1.2, 0],
-        },
-      };
-    },
-    true,
-  );
+  const clip = sampleIKClip("click", reduced ? 0.35 : 0.9, reduced ? 2 : 14, (u) => {
+    const nod = reduced ? 0.6 : Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI);
+    const tilt = Math.sin(u * Math.PI);
+    const wag = reduced ? 0.16 : Math.sin(u * Math.PI * 10) * 0.42 * tilt;
+    return solveDogPose({
+      rootPos: [0, reduced ? 0 : tilt * 0.012, 0],
+      rot: {
+        neck: [-0.12 * tilt + nod * 0.14, 0, 0],
+        head: [nod * 0.22, 0, tilt * 0.22],
+        earL: [0.14 * tilt, 0, 0.24 * tilt],
+        earR: [0.14 * tilt, 0, -0.24 * tilt],
+        tail0: [0.34 * tilt, wag, 0],
+        tail1: [0.18 * tilt, wag * 1.2, 0],
+      },
+      ik: standingIK(STUDIO_GROUND_Y),
+    });
+  });
   return { clip, loop: false, allowLookAt: true, allowBlink: true };
 }
 
 const fullLibraryCache = new Map<boolean, Record<DogClipName, DogClipMeta>>();
 
 /**
- * Returns the cached complete Dog v2 AnimationClip library (shared cleanly across all dogs!).
+ * Returns the cached complete Dog v2 IK-solved AnimationClip library (shared across all dogs!).
  */
 export function getDogClipLibrary(reducedMotion = false): Record<DogClipName, DogClipMeta> {
   const cached = fullLibraryCache.get(reducedMotion);

@@ -247,32 +247,79 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       const grabCanvas = (): Promise<string> =>
         js(`document.querySelector('.dog-studio-stage canvas').toDataURL('image/png')`);
 
-      // 1. Face & surface polish verification (Yönetici / Shoot / Kalite face close-ups + Yönetici side)
+      // 1. Face & chin smoothness verification (Yönetici / Shoot / Kalite face close-ups Light + Yönetici Dark)
+      await js(`window.__dogStudio.setPropMode('none');`);
       for (const vid of ["manager", "shoot", "quality"] as const) {
         await js(`window.__dogStudio.setTheme('light'); window.__dogStudio.setShowGrid(false); window.__dogStudio.setVariant('${vid}'); window.__dogStudio.setClip('idle', 0); window.__dogStudio.step(0.05); window.__dogStudio.setAngle('face');`);
         await wait(240);
-        await shot(`dog-s2-face-${vid}-light`);
+        await shot(`dog-s2b-face-${vid}-light`);
       }
-      await js(`window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('side'); window.__dogStudio.step(0.02);`);
+      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setAngle('face'); window.__dogStudio.step(0.02);`);
       await wait(220);
-      await shot("dog-s2-manager-side-smooth-light");
-      await js(`window.__dogStudio.setTheme('dark'); window.__dogStudio.setAngle('face'); window.__dogStudio.step(0.02);`);
-      await wait(220);
-      await shot("dog-s2-face-manager-dark");
+      await shot("dog-s2b-face-manager-dark");
 
-      // 2. Walk foot-sliding check over calibrated 0.18 m stationary ground grid (Light + Dark)
+      // 2. Key poses — SIDE view & 3/4 view with stand-in furniture (Light & Dark)!
+      await js(`window.__dogStudio.setPropMode('auto');`);
+      const keyPoseGroups: Array<{
+        suffix: string;
+        poses: Array<{ clip: string; t: number; title: string }>;
+      }> = [
+        {
+          suffix: "keyposes-a",
+          poses: [
+            { clip: "sit", t: 0.54, title: "sit · oturma (kalça+arka diz yerde)" },
+            { clip: "work", t: 0.62, title: "work · sandalye (0.45) + masa (0.75)" },
+            { clip: "sleep", t: 0.9, title: "sleep · yatak üstünde (0.06) kıvrık" },
+            { clip: "failed", t: 0.8, title: "failed · sfenks yatış (dirsek+diz yerde)" },
+          ],
+        },
+        {
+          suffix: "keyposes-b",
+          poses: [
+            { clip: "wake", t: 1.3, title: "play-bow · gerinme tepe noktası" },
+            { clip: "done", t: 0.82, title: "done · zıplama tepe noktası (apex)" },
+            { clip: "blocked", t: 0.9, title: "blocked · düzeltilmiş oturuş + kafa eğme" },
+            { clip: "idle_earScratch", t: 0.95, title: "idle · kulak kaşıma (oturuş)" },
+          ],
+        },
+      ];
+
+      for (const theme of ["light", "dark"] as const) {
+        const bg = theme === "dark" ? "#192030" : "#faf4ea";
+        const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
+        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setPropMode('auto');`);
+        await wait(240);
+        for (const grp of keyPoseGroups) {
+          await saveSheet(`dog-s2b-${grp.suffix}-${theme}`, 2, grp.poses.length, 540, 340, bg, fg, async () => {
+            const out: Array<{ label: string; dataUrl: string }> = [];
+            for (const p of grp.poses) {
+              await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('${p.clip}', 0); window.__dogStudio.step(${p.t});`);
+              await wait(160);
+              await js(`window.__dogStudio.setAngle('side');`);
+              await wait(140);
+              out.push({ label: `${p.title} · YAN`, dataUrl: await grabCanvas() });
+              await js(`window.__dogStudio.setAngle('threeQuarter');`);
+              await wait(140);
+              out.push({ label: `${p.title} · 3/4`, dataUrl: await grabCanvas() });
+            }
+            return out;
+          });
+        }
+      }
+
+      // 3. Walk foot-sliding check over calibrated 0.18 m stationary ground grid (Light + Dark)
       let maxObservedDriftMm = 0;
       for (const theme of ["light", "dark"] as const) {
         const bg = theme === "dark" ? "#192030" : "#faf4ea";
         const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('side');`);
+        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('none'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('side');`);
         await wait(240);
         await js(`window.__dogStudio.setClip('idle', 0); window.__dogStudio.setClip('walk', 0); window.__dogStudio.resetWalkPosition(-0.24);`);
         await wait(120);
         const stancePawZ: number[] = [];
-        await saveSheet(`dog-s2-walk-footslide-${theme}`, 5, 1, 320, 230, bg, fg, async () => {
+        await saveSheet(`dog-s2b-walk-footslide-${theme}`, 5, 1, 320, 230, bg, fg, async () => {
           const out: Array<{ label: string; dataUrl: string }> = [];
-          const dtStep = 0.064; // 5 frames spanning u = 0.05..0.45 (FL stance phase!)
+          const dtStep = 0.064;
           for (let i = 0; i < 5; i++) {
             const st = await js(`window.__dogStudio.step(${i === 0 ? 0.032 : dtStep})`);
             stancePawZ.push(st.paws.FL[2]);
@@ -287,21 +334,21 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         maxObservedDriftMm = Math.max(maxObservedDriftMm, driftMm);
       }
 
-      // 3. Full Transition Test sequence (idle -> wake -> walk -> sit -> work -> done -> walk -> sleep) Light & Dark
+      // 4. Full Transition Test sequence (idle -> wake -> walk -> sit -> work -> done -> walk -> sleep) Light & Dark
       for (const theme of ["light", "dark"] as const) {
         const bg = theme === "dark" ? "#192030" : "#faf4ea";
         const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('threeQuarter');`);
+        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setPropMode('auto'); window.__dogStudio.setShowGrid(true); window.__dogStudio.setAngle('threeQuarter');`);
         await wait(240);
         await js(`window.__dogStudio.startTransitionTest();`);
         await wait(100);
-        // Sample one crisp key moment from each of the 8 sequential steps
-        const stepOffsets = [0.4, 1.8, 1.5, 1.9, 1.6, 2.3, 1.7, 2.8];
-        await saveSheet(`dog-s2-transition-${theme}`, 4, 2, 340, 240, bg, fg, async () => {
+        const stepOffsets = [0.5, 2.0, 1.7, 1.8, 1.6, 2.05, 2.05, 2.1];
+        await saveSheet(`dog-s2b-transition-${theme}`, 4, 2, 360, 250, bg, fg, async () => {
           const out: Array<{ label: string; dataUrl: string }> = [];
           for (let i = 0; i < stepOffsets.length; i++) {
             if (i === 2 || i === 6) await js(`window.__dogStudio.resetWalkPosition(-0.22);`);
             const st = await js(`window.__dogStudio.step(${stepOffsets[i]})`);
+            await wait(100);
             out.push({
               label: `${i + 1}/8 · ${st.clip} (gövde z=${st.rootZ.toFixed(2)})`,
               dataUrl: await grabCanvas(),
@@ -311,106 +358,7 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         });
       }
 
-      // 4. All core & idle-variation clip sequences (4 crisp frames per clip grouped in clean contact sheets!)
-      const clipGroups: Array<{
-        file: string;
-        theme: "light" | "dark";
-        variant: string;
-        clips: Array<{ name: string; label: string; times: number[] }>;
-      }> = [
-        {
-          file: "dog-s2-clips-core-1-light",
-          theme: "light",
-          variant: "manager",
-          clips: [
-            { name: "sleep", label: "sleep (uyku)", times: [0.2, 1.0, 2.55, 3.2] },
-            { name: "wake", label: "wake (uyanma/esneme/gerinme)", times: [0.35, 0.75, 1.32, 1.85] },
-            { name: "sit", label: "sit (oturma)", times: [0.05, 0.2, 0.38, 0.54] },
-            { name: "stand", label: "stand (kalkma)", times: [0.05, 0.18, 0.34, 0.49] },
-          ],
-        },
-        {
-          file: "dog-s2-clips-core-2-light",
-          theme: "light",
-          variant: "shoot",
-          clips: [
-            { name: "work", label: "work (yazma/düşünme)", times: [0.2, 0.7, 1.5, 2.1] },
-            { name: "done", label: "done (dönme+zıplama+hav)", times: [0.2, 0.65, 1.05, 1.62] },
-            { name: "blocked", label: "blocked (kafa eğik/sızlanma)", times: [0.2, 0.85, 1.3, 2.1] },
-            { name: "failed", label: "failed (yatar/kulak geride)", times: [0.2, 0.9, 1.7, 2.5] },
-          ],
-        },
-        {
-          file: "dog-s2-clips-idle-vars-light",
-          theme: "light",
-          variant: "quality",
-          clips: [
-            { name: "idle_lookAround", label: "idle: etrafa bakma", times: [0.2, 0.6, 1.5, 2.0] },
-            { name: "idle_earScratch", label: "idle: kulak kaşıma", times: [0.25, 0.75, 1.2, 1.85] },
-            { name: "idle_sniff", label: "idle: koklama", times: [0.2, 0.65, 1.15, 1.75] },
-            { name: "idle_yawn", label: "idle: esneme", times: [0.2, 0.7, 1.15, 1.9] },
-          ],
-        },
-        {
-          file: "dog-s2-clips-interact-dark",
-          theme: "dark",
-          variant: "manager",
-          clips: [
-            { name: "idle_shift", label: "idle: pozisyon değiştirme", times: [0.2, 0.65, 1.2, 1.65] },
-            { name: "hover", label: "hover (kameraya bakış+kuyruk)", times: [0.15, 0.5, 0.9, 1.25] },
-            { name: "click", label: "click (selam+kafa eğme)", times: [0.12, 0.35, 0.6, 0.85] },
-            { name: "done", label: "done (gece · zıplama+dönüş)", times: [0.2, 0.65, 1.05, 1.62] },
-          ],
-        },
-      ];
-
-      for (const grp of clipGroups) {
-        const bg = grp.theme === "dark" ? "#192030" : "#faf4ea";
-        const fg = grp.theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${grp.theme}'); window.__dogStudio.setVariant('${grp.variant}'); window.__dogStudio.setShowGrid(false); window.__dogStudio.setAngle('threeQuarter');`);
-        await wait(240);
-        await saveSheet(grp.file, 4, grp.clips.length, 320, 220, bg, fg, async () => {
-          const out: Array<{ label: string; dataUrl: string }> = [];
-          for (const c of grp.clips) {
-            await js(`window.__dogStudio.setClip('${c.name}', 0);`);
-            let prevT = 0;
-            for (const t of c.times) {
-              const dt = Math.max(0.01, t - prevT);
-              prevT = t;
-              await js(`window.__dogStudio.step(${dt})`);
-              out.push({ label: `${c.label} · ${t.toFixed(2)}s`, dataUrl: await grabCanvas() });
-            }
-          }
-          return out;
-        });
-      }
-
-      // 5. Extreme-pose deformation inspection sheet (Light & Dark): curled sleep, play-bow, sitting hips, typing, hop, flat failed
-      for (const theme of ["light", "dark"] as const) {
-        const bg = theme === "dark" ? "#192030" : "#faf4ea";
-        const fg = theme === "dark" ? "#e8eef9" : "#2d241c";
-        await js(`window.__dogStudio.setTheme('${theme}'); window.__dogStudio.setVariant('manager'); window.__dogStudio.setShowGrid(false); window.__dogStudio.setAngle('threeQuarter');`);
-        await wait(220);
-        const extremes: Array<{ clip: string; t: number; angle: string; title: string }> = [
-          { clip: "sleep", t: 0.5, angle: "threeQuarter", title: "Kıvrık uyku (omurga+kuyruk+tasma)" },
-          { clip: "wake", t: 1.32, angle: "side", title: "Play-bow gerinme (omuz+boyun)" },
-          { clip: "sit", t: 0.54, angle: "side", title: "Oturma (kalça+arka diz)" },
-          { clip: "work", t: 1.55, angle: "threeQuarter", title: "Çalışma (ön patiler+kafa eğme)" },
-          { clip: "done", t: 0.85, angle: "threeQuarter", title: "Zıplama + dönüş (tüm eklemler)" },
-          { clip: "failed", t: 0.5, angle: "side", title: "Yatma (kulak geride+çene patide)" },
-        ];
-        await saveSheet(`dog-s2-deform-${theme}`, 3, 2, 420, 280, bg, fg, async () => {
-          const out: Array<{ label: string; dataUrl: string }> = [];
-          for (const ex of extremes) {
-            await js(`window.__dogStudio.setAngle('${ex.angle}'); window.__dogStudio.setClip('${ex.clip}', 0); window.__dogStudio.step(${ex.t});`);
-            await wait(120);
-            out.push({ label: ex.title, dataUrl: await grabCanvas() });
-          }
-          return out;
-        });
-      }
-
-      // 6. Real CPU animation update benchmark (1 dog & 21 dogs simultaneously over 120 frames)
+      // 5. Real CPU animation update benchmark (1 dog & 21 dogs simultaneously over 120 frames)
       const bench = await js(`window.__dogStudio.benchmark21Dogs(120)`);
       const finalStats = await js(`window.__dogStudio.getStats()`);
 
@@ -420,13 +368,13 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats }),
       );
       log.push(
-        `METRICS_DOG_S2: ${JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats })}`,
+        `METRICS_DOG_S2B: ${JSON.stringify({ bench, maxObservedDriftMm: +maxObservedDriftMm.toFixed(1), stats: finalStats })}`,
       );
       log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
     } catch (e) {
       log.push(`SMOKE HATA: ${String(e)}`);
     }
-    await fs.writeFile(path.join(outDir, "log-dog-s2.txt"), log.join("\n"), "utf8");
+    await fs.writeFile(path.join(outDir, "log-dog-s2b.txt"), log.join("\n"), "utf8");
     app.quit();
     return;
   }

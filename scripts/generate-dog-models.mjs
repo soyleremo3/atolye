@@ -248,25 +248,24 @@ function evalDogComponents(px, py, pz, earStyle, tailStyle) {
   dHead = smin(dHead, sdEllipsoid(ax, py, pz, 0.054, 0.635, 0.336, 0.032, 0.022, 0.032), 0.042);
 
   // Tapered canine muzzle (~1/3 of head length: stop at z=0.355 -> tip at z=0.452)
-  const dMuzzleBridge = sdOvalCapsule(px, py, pz, 0, 0.558, 0.338, 0, 0.554, 0.428, 0.052, 0.034, 1.12, 0.86, 1.0);
-  dHead = smin(dHead, dMuzzleBridge, 0.034);
-  // Cute soft plump whisker pads flanking the philtrum
-  const dWhisker = sdEllipsoid(ax, py, pz, 0.025, 0.54, 0.415, 0.03, 0.025, 0.034);
-  dHead = smin(dHead, dWhisker, 0.024);
+  const dMuzzleBridge = sdOvalCapsule(px, py, pz, 0, 0.558, 0.338, 0, 0.554, 0.428, 0.052, 0.035, 1.12, 0.88, 1.0);
+  dHead = smin(dHead, dMuzzleBridge, 0.036);
+  // Cute soft plump whisker pads flanking the philtrum (smooth grid-safe blend -> zero chin faceting!)
+  const dWhisker = sdEllipsoid(ax, py, pz, 0.024, 0.542, 0.416, 0.031, 0.026, 0.035);
+  dHead = smin(dHead, dWhisker, 0.028);
 
-  // Lower jaw & soft chin (tucked neatly beneath muzzle!)
-  const dJaw = sdOvalCapsule(px, py, pz, 0, 0.518, 0.328, 0, 0.517, 0.408, 0.038, 0.024, 1.06, 0.7, 1.0);
-  dHead = smin(dHead, dJaw, 0.022);
+  // Smooth rounded lower jaw & chin tucked neatly beneath muzzle (plush thick blend -> zero chin faceting!)
+  const dJaw = sdOvalCapsule(px, py, pz, 0, 0.527, 0.335, 0, 0.525, 0.414, 0.045, 0.031, 1.08, 0.88, 1.0);
+  dHead = smin(dHead, dJaw, 0.036);
 
   // Deeper smooth orbital eye sockets so ~13% smaller eyes sit snugly & never bulge!
   const dSocket = sdEllipsoid(ax, py, pz, 0.05, 0.594, 0.351, 0.028, 0.026, 0.029);
   dHead = ssub(dHead, dSocket, 0.016);
 
-  // Sculpted 3D mouth groove (soft philtrum + smiling lip seam — ZERO floating wire!)
-  const dPhiltrum = sdTaperedCapsule(px, py, pz, 0, 0.553, 0.449, 0, 0.531, 0.44, 0.0042, 0.0048);
-  const dSmileSide = sdTaperedCapsule(ax, py, pz, 0, 0.53, 0.439, 0.038, 0.536, 0.398, 0.0052, 0.0048);
+  // Analytic distance to the gentle puppy smile arc (rendered via smooth vertex shading — NO sub-voxel mesh cut!)
+  const dPhiltrum = sdTaperedCapsule(px, py, pz, 0, 0.553, 0.453, 0, 0.534, 0.445, 0.008, 0.008);
+  const dSmileSide = sdTaperedCapsule(ax, py, pz, 0, 0.533, 0.443, 0.038, 0.541, 0.398, 0.009, 0.008);
   const dMouthGroove = Math.min(dPhiltrum, dSmileSide);
-  dHead = ssub(dHead, dMouthGroove, 0.009);
 
   // ---- 2. TORSO + NECK + CHEST FLUFF + WAIST TUCK + HIPS (extra-smooth blends!) ----
   // Graceful neck connecting skull to shoulders
@@ -532,10 +531,10 @@ function polygonizeSurfaceNets(earStyle, tailStyle, h = 0.0148) {
     pos.set(tmp);
   };
 
-  // 7 passes of shrink-free Taubin smoothing eliminates chest & hind-leg lumps completely!
-  for (let pass = 0; pass < 7; pass++) {
-    smoothStep(0.45);
-    smoothStep(-0.475);
+  // 8 passes of shrink-free Taubin smoothing eliminates all chin/chest/hind-leg lumps completely!
+  for (let pass = 0; pass < 8; pass++) {
+    smoothStep(0.44);
+    smoothStep(-0.465);
   }
   // Gentle final re-projection onto exact SDF zero-level
   for (let i = 0; i < vCount; i++) {

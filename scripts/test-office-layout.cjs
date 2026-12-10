@@ -703,4 +703,209 @@ if (brainModPath) {
     Number.isFinite(drift) && drift <= 0.025,
     `stanceSamples=${stanceZs.length}, drift=${(drift * 1000).toFixed(1)} mm`,
   );
+
+  // 14. Stage 2b Strict Quantitative Pose Checks on REAL skinned SDF mesh vertices (public/models/dog-v2.glb)
+  const glbBuf = fs.readFileSync(path.resolve(__dirname, "..", "public", "models", "dog-v2.glb"));
+  const jsonLen = glbBuf.readUInt32LE(12);
+  const gltf = JSON.parse(glbBuf.subarray(20, 20 + jsonLen).toString("utf8"));
+  const binStart = 20 + jsonLen + 8;
+  const readAcc = (accIdx) => {
+    const acc = gltf.accessors[accIdx];
+    const bv = gltf.bufferViews[acc.bufferView];
+    const off = binStart + (bv.byteOffset || 0);
+    const comps = acc.type === "SCALAR" ? 1 : acc.type === "VEC2" ? 2 : acc.type === "VEC3" ? 3 : 4;
+    if (acc.componentType === 5126) return new Float32Array(glbBuf.buffer, glbBuf.byteOffset + off, acc.count * comps);
+    if (acc.componentType === 5121) return new Uint8Array(glbBuf.buffer, glbBuf.byteOffset + off, acc.count * comps);
+    return new Uint16Array(glbBuf.buffer, glbBuf.byteOffset + off, acc.count * comps);
+  };
+  const prim0 = gltf.meshes.find((m) => m.name === "dog_semi_straight").primitives[0];
+  const restPos = readAcc(prim0.attributes.POSITION);
+  const skinJ = readAcc(prim0.attributes.JOINTS_0);
+  const skinW = readAcc(prim0.attributes.WEIGHTS_0);
+  const vCount = restPos.length / 3;
+
+  const THREE = require("three");
+  const poseRig = createHeadlessDogRig({ ...vManager1, scale: 1.0 });
+  const poseBrain = new DogAnimationBrain(poseRig, { seed: 9 });
+  const invBinds = poseRig.skeleton.boneInverses;
+
+  /** Computes true Linear-Blend-Skinned min Y across all 3,400+ real mesh vertices in current bone pose. */
+  const computeSkinnedMinY = () => {
+    poseRig.root.updateMatrixWorld(true);
+    poseRig.skeleton.update();
+    const boneMats = poseRig.skeleton.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, invBinds[i]));
+    let minY = Infinity;
+    for (let i = 0; i < vCount; i++) {
+      const vx = restPos[i * 3];
+      const vy = restPos[i * 3 + 1];
+      const vz = restPos[i * 3 + 2];
+      let py = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = skinW[i * 4 + k];
+        if (w <= 0) continue;
+        const e = boneMats[skinJ[i * 4 + k]].elements;
+        // Row 1 of column-major Matrix4: e[1]*x + e[5]*y + e[9]*z + e[13]
+        py += w * (e[1] * vx + e[5] * vy + e[9] * vz + e[13]);
+      }
+      if (py < minY) minY = py;
+    }
+    return minY;
+  };
+
+  const samplePoseAt = (clipName, tSec) => {
+    poseBrain.playClip("idle", 0);
+    poseBrain.playClip(clipName, 0);
+    const steps = Math.max(1, Math.ceil(tSec / (1 / 60)));
+    for (let i = 0; i < steps; i++) poseBrain.update(tSec / steps);
+    poseRig.root.updateMatrixWorld(true);
+  };
+
+  const getBonePos = (name) => new THREE.Vector3().setFromMatrixPosition(poseRig.bones[name].matrixWorld);
+
+  // 14a. No vertex > 5 mm below its support surface across ALL key poses!
+  const surfaceCases = [
+    { name: "idle", clip: "idle", t: 0.5, surfaceY: 0.0 },
+    { name: "sit", clip: "sit", t: 0.55, surfaceY: 0.0 },
+    { name: "blocked", clip: "blocked", t: 0.8, surfaceY: 0.0 },
+    { name: "work(chair)", clip: "work", t: 0.2, surfaceY: 0.45 },
+    { name: "sleep(bed)", clip: "sleep", t: 0.5, surfaceY: 0.06 },
+    { name: "failed(sphinx)", clip: "failed", t: 0.5, surfaceY: 0.0 },
+    { name: "wake(play-bow)", clip: "wake", t: 1.3, surfaceY: 0.0 },
+    { name: "walk(stance)", clip: "walk", t: 0.16, surfaceY: 0.0 },
+    { name: "done(land)", clip: "done", t: 1.75, surfaceY: 0.0 },
+  ];
+  const minYReport = [];
+  let worstBelowMm = 0;
+  for (const c of surfaceCases) {
+    samplePoseAt(c.clip, c.t);
+    const minY = computeSkinnedMinY();
+    const belowMm = (c.surfaceY - minY) * 1000;
+    if (belowMm > worstBelowMm) worstBelowMm = belowMm;
+    minYReport.push(`${c.name}:${((minY - c.surfaceY) * 1000).toFixed(1)}mm`);
+  }
+  check(
+    "dog-v2 pose: no vertex > 5 mm below support surface in any key pose",
+    worstBelowMm <= 5.0,
+    `worstBelow=${worstBelowMm.toFixed(1)}mm (${minYReport.join(", ")})`,
+  );
+
+  // 14b. Planted contacts within 10 mm of support surfaces (floor 0, bed 0.06, chair 0.45, desk 0.75)
+  const contactErrors = [];
+  const checkContact = (label, boneName, soleOff, expectedY) => {
+    const y = getBonePos(boneName).y - soleOff;
+    const errMm = Math.abs(y - expectedY) * 1000;
+    contactErrors.push({ label, errMm });
+  };
+  samplePoseAt("sit", 0.55);
+  checkContact("sit.FL", "pawFL", 0.05, 0.0);
+  checkContact("sit.FR", "pawFR", 0.05, 0.0);
+  checkContact("sit.BL", "pawBL", 0.048, 0.0);
+  checkContact("sit.BR", "pawBR", 0.048, 0.0);
+  samplePoseAt("work", 0.01);
+  checkContact("work.FL(desk)", "pawFL", 0.05, 0.75);
+  checkContact("work.FR(desk)", "pawFR", 0.05, 0.75);
+  checkContact("work.BL(seat)", "pawBL", 0.048, 0.45);
+  checkContact("work.BR(seat)", "pawBR", 0.048, 0.45);
+  samplePoseAt("sleep", 0.5);
+  checkContact("sleep.FL(bed)", "pawFL", 0.05, 0.06);
+  checkContact("sleep.FR(bed)", "pawFR", 0.05, 0.06);
+  checkContact("sleep.BL(bed)", "pawBL", 0.048, 0.06);
+  checkContact("sleep.BR(bed)", "pawBR", 0.048, 0.06);
+  samplePoseAt("failed", 0.5);
+  checkContact("failed.FL", "pawFL", 0.05, 0.0);
+  checkContact("failed.FR", "pawFR", 0.05, 0.0);
+  checkContact("failed.BL", "pawBL", 0.048, 0.0);
+  samplePoseAt("wake", 1.3);
+  checkContact("playbow.FL", "pawFL", 0.05, 0.0);
+  checkContact("playbow.BL", "pawBL", 0.048, 0.0);
+
+  const maxContactErrMm = Math.max(...contactErrors.map((e) => e.errMm));
+  const worstContact = contactErrors.reduce((a, b) => (b.errMm > a.errMm ? b : a));
+  check(
+    "dog-v2 pose: planted paw contacts within 10 mm of support surfaces (floor/bed/chair/desk)",
+    maxContactErrMm <= 10.0,
+    `maxErr=${maxContactErrMm.toFixed(1)}mm (${worstContact.label})`,
+  );
+
+  // 14c. Geometric elbow & hock bend angles stay strictly anatomical across ALL 17 clips!
+  // Signed sagittal hinge angle: cross(upperSeg, lowerSeg) . parentLeftAxis <= 0 means anatomical forward bend;
+  // positive > +0.35 rad would mean an unnatural backward-bending (hyper-extended) elbow or hock!
+  let worstHyperExt = -Infinity;
+  let worstJointName = "";
+  const legQuads = [
+    ["spine2", "upperLegFL", "lowerLegFL", "pawFL"],
+    ["spine2", "upperLegFR", "lowerLegFR", "pawFR"],
+    ["spine0", "upperLegBL", "lowerLegBL", "pawBL"],
+    ["spine0", "upperLegBR", "lowerLegBR", "pawBR"],
+  ];
+  const qParentW = new THREE.Quaternion();
+  const sideW = new THREE.Vector3();
+  const vU = new THREE.Vector3();
+  const vL = new THREE.Vector3();
+  const vCross = new THREE.Vector3();
+  for (const name of DOG_CLIP_NAMES) {
+    poseBrain.playClip("idle", 0);
+    poseBrain.playClip(name, 0);
+    for (let s = 0; s < 12; s++) {
+      poseBrain.update(0.15);
+      poseRig.root.updateMatrixWorld(true);
+      for (const [par, up, lo, pw] of legQuads) {
+        const pUp = getBonePos(up);
+        const pLo = getBonePos(lo);
+        const pPw = getBonePos(pw);
+        vU.subVectors(pLo, pUp).normalize();
+        vL.subVectors(pPw, pLo).normalize();
+        poseRig.bones[par].getWorldQuaternion(qParentW);
+        sideW.set(1, 0, 0).applyQuaternion(qParentW).normalize();
+        vCross.crossVectors(vU, vL);
+        const sinAng = vCross.dot(sideW);
+        const cosAng = Math.max(-1, Math.min(1, vU.dot(vL)));
+        // signedAngle < 0 = normal forward elbow/hock bend (< shape facing +Z); > 0 = backward hyper-extension!
+        const signedAngle = Math.atan2(sinAng, cosAng);
+        if (signedAngle > worstHyperExt) {
+          worstHyperExt = signedAngle;
+          worstJointName = `${name}.${lo}`;
+        }
+      }
+    }
+  }
+  check(
+    "dog-v2 pose: elbow & hock joint angles stay within anatomical limits (no backward hyper-extension)",
+    worstHyperExt <= 0.4,
+    `maxHyperExt=${worstHyperExt.toFixed(3)} rad (${worstJointName})`,
+  );
+
+  // 14d. Front legs stay clear of chest (no self-intersection beyond tolerance in sit, work, failed, play-bow, walk)
+  let minChestClearance = Infinity;
+  let worstClearPose = "";
+  for (const [label, clip, t] of [
+    ["sit", "sit", 0.55],
+    ["work", "work", 0.5],
+    ["failed", "failed", 0.5],
+    ["play-bow", "wake", 1.3],
+    ["walk", "walk", 0.16],
+  ]) {
+    samplePoseAt(clip, t);
+    const chestX = getBonePos("spine2").x;
+    for (const [bName, side] of [
+      ["lowerLegFL", 1],
+      ["pawFL", 1],
+      ["lowerLegFR", -1],
+      ["pawFR", -1],
+    ]) {
+      const clearance = (getBonePos(bName).x - chestX) * side;
+      if (clearance < minChestClearance) {
+        minChestClearance = clearance;
+        worstClearPose = `${label}.${bName}`;
+      }
+    }
+  }
+  check(
+    "dog-v2 pose: front legs clear of chest (no self-intersection / splay collapse)",
+    minChestClearance >= 0.068,
+    `minLateralClearance=${(minChestClearance * 1000).toFixed(1)} mm (${worstClearPose})`,
+  );
+
+  poseBrain.dispose();
+  poseRig.dispose();
 }

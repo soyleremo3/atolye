@@ -60,7 +60,7 @@ type BoneDef = {
 };
 
 /** Canonical standing 29-bone skeleton (ground y = 0, dog faces +Z, dog's left = +X). Matches generate-dog-models.mjs. */
-const BONE_DEFS: readonly BoneDef[] = [
+export const BONE_DEFS: readonly BoneDef[] = [
   { name: "root", parent: null, worldPos: [0, 0, 0] },
   { name: "spine0", parent: "root", worldPos: [0, 0.365, -0.185] },
   { name: "spine1", parent: "spine0", worldPos: [0, 0.375, -0.02] },
@@ -412,9 +412,9 @@ function paintDogCoat(geo: THREE.BufferGeometry, spec: DogVariantSpec): void {
       );
       c.lerp(blushCol, clamp01(blush) * 0.14);
 
-      // Soft darkened 3D mouth groove shading (NO floating black wire!)
+      // Soft sculpted smiling mouth crease shading (smooth gradient, zero jaggedness or floating wire!)
       if (region > 0.65 && region < 0.75) {
-        c.lerp(noseCol, 0.52);
+        c.lerp(noseCol, 0.38);
       }
     } else {
       // TORSO + NECK + CHEST FLUFF
@@ -469,11 +469,12 @@ function buildSkinnedEyelidsGeo(spec: DogVariantSpec): THREE.BufferGeometry {
 
   for (const side of [1, -1] as const) {
     const boneIdx = side > 0 ? 9 : 10; // eyelidL / eyelidR
-    // Curved thin dome hugging the eyeball (r = 0.0274 vs eyeball 0.0258), tilted back so only top ~15% shows at rest!
-    const g = new THREE.SphereGeometry(0.0274, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.4);
+    // Soft upper eyelid covering ~8-10% of the top of the eye at rest, lifted slightly at the outer corner
+    // (+rotZ on +X left eye lifts outer corner UP -> friendly, happy, relaxed expression, never sad!)
+    const g = new THREE.SphereGeometry(0.0274, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.36);
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(side * 0.05, 0.594, 0.347),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.56, side * 0.14, side * -0.04)),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.68, side * 0.14, side * 0.11)),
       new THREE.Vector3(1.04, 1.0, 0.96),
     );
     g.applyMatrix4(m);
