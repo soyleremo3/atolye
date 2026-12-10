@@ -90,10 +90,11 @@ export class BubbleSystem {
           : f.bubble === "blocked"
             ? Math.abs(Math.sin(t * 5.2)) * 0.12
             : Math.sin(t * 3.2) * 0.045;
-      const scale = slot.tier === "side" ? 0.42 : 0.52;
+      const scale = slot.tier === "side" ? 0.44 : 0.54;
+      const yOff = (f.bubble === "working" ? 1.88 : 1.56) * (slot.tier === "side" ? 0.84 : 1.0);
 
       sp.visible = true;
-      sp.position.set(f.x, baseFloorY + lift + 1.42 * slot.actorScale + f.hopY + bob, f.z);
+      sp.position.set(f.x, baseFloorY + lift + yOff + f.hopY + bob, f.z);
       sp.scale.set(scale, scale, 1);
     }
 

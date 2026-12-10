@@ -165,8 +165,8 @@ export function buildAtrium(
   });
   g.add(kanban);
 
-  // Manager's dog bed (left side of atrium, clear of floor label)
-  const bed = makeDogBed(kit, accent, 1.05);
+  // Manager's dog bed (left side of atrium, sized for scaled Dog v2, clear of floor label)
+  const bed = makeDogBed(kit, accent, 1.22);
   bed.position.set(slot.bed.x - slot.rect.x, 0.14, slot.bed.z - slot.rect.z);
   g.add(bed);
 

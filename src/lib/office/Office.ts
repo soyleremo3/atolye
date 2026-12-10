@@ -393,6 +393,10 @@ export class Office {
     return this.dogsV2?.getClipOf(id) ?? null;
   }
 
+  getDogScreenHeights(): Record<string, number> {
+    return this.dogsV2?.measureScreenHeights(this.camRig.camera, this.host.clientHeight || 720) ?? {};
+  }
+
   getCameraState(): SavedCameraState {
     return this.camRig.getState();
   }
@@ -923,7 +927,14 @@ export class Office {
     // 3. Bezier work packets (only while at least one role is working and motion is not reduced)
     const packetsActive =
       this.packets && this.layout
-        ? this.packets.update(dt, this.layout.byId.get("manager"), this.layout.byId, this.agentMap, this.reducedMotion)
+        ? this.packets.update(
+            dt,
+            this.layout.byId.get("manager"),
+            this.layout.byId,
+            this.agentMap,
+            this.reducedMotion,
+            this.camRig.camera.zoom,
+          )
         : false;
 
     // 4. Status lamp pulse for working (orange) / failed (red) + screen subtle shimmer when working

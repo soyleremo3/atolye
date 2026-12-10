@@ -6,6 +6,7 @@
 
 export type DogSoundEventToggles = {
   start: boolean;
+  wake: boolean;
   done: boolean;
   problem: boolean;
   interact: boolean;
@@ -30,6 +31,7 @@ export const DEFAULT_DOG_SOUND_SETTINGS: DogSoundSettings = {
   volume: 0.3,
   events: {
     start: true,
+    wake: true,
     done: true,
     problem: true,
     interact: true,
@@ -73,6 +75,7 @@ export function sanitizeDogSoundSettings(
   if (p.events && typeof p.events === "object" && !Array.isArray(p.events)) {
     const ev = p.events as Record<string, unknown>;
     if (typeof ev.start === "boolean") next.events.start = ev.start;
+    if (typeof ev.wake === "boolean") next.events.wake = ev.wake;
     if (typeof ev.done === "boolean") next.events.done = ev.done;
     if (typeof ev.problem === "boolean") next.events.problem = ev.problem;
     if (typeof ev.interact === "boolean") next.events.interact = ev.interact;

@@ -650,14 +650,27 @@ export type RoomFurnitureSurfaces = {
 };
 
 /**
+ * Office v4 display scale multiplier for Dog v2 actors so every main & side dog
+ * reads clearly at default overview zoom (>= 18 px on screen at 1280x800).
+ * Real room furniture IK adapts automatically to `officeDogScale(baseScale, tier)`.
+ */
+export const OFFICE_DOG_SCALE = 1.52;
+
+/** Returns the effective Office v4 world scale for a dog (main slightly larger than side, both >= 18 px at 1280x800). */
+export function officeDogScale(baseScale: number, tier: "main" | "side"): number {
+  const rel = tier === "side" ? Math.max(0.94, baseScale) : baseScale;
+  return rel * OFFICE_DOG_SCALE;
+}
+
+/**
  * Computes exact real-world furniture surface heights and contact positions for ANY Office v4 slot
  * (matching build/room.ts, build/atrium.ts, build/sideHall.ts, and build/furniture.ts down to the millimeter!).
  */
 export function getRoomFurnitureSurfaces(slot: AgentSlot): RoomFurnitureSurfaces {
   if (slot.kind === "atrium") {
     const floorY = slot.elevation + 0.14;
-    // makeDogBed(..., 1.05): cushion top = (0.07 + 0.045) * 1.05 = 0.12075
-    const bedTopY = floorY + 0.12075;
+    // makeDogBed(..., 1.22): cushion top = (0.07 + 0.045) * 1.22 = 0.1403
+    const bedTopY = floorY + 0.1403;
     // makeChair: seat center 0.45 + half-thickness 0.035 = 0.485
     const chairSeatY = floorY + 0.485;
     // makeMainDesk(executive): top center 0.75 + half-thickness 0.035 = 0.785, depth = 1.02
@@ -698,8 +711,8 @@ export function getRoomFurnitureSurfaces(slot: AgentSlot): RoomFurnitureSurfaces
 
   // Main room (8 main rooms)
   const floorY = slot.elevation + 0.12;
-  // makeDogBed(..., 0.9): cushion top = (0.07 + 0.045) * 0.9 = 0.1035
-  const bedTopY = floorY + 0.1035;
+  // makeDogBed(..., 1.12): cushion top = (0.07 + 0.045) * 1.12 = 0.1288
+  const bedTopY = floorY + 0.1288;
   const chairSeatY = floorY + 0.485;
   const deskTopY = floorY + 0.785;
   const deskFrontEdgeZ = slot.desk.z + 0.4;

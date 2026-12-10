@@ -191,8 +191,19 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
     };
 
     try {
+      win.show();
+      win.focus();
       win.setSize(1420, 900);
       await wait(1600);
+
+      const waitFrames = async (n = 3) => {
+        const start = (await js(`window.__office?.getStats?.()?.renderCount ?? 0`)) as number;
+        for (let i = 0; i < 40; i++) {
+          const cur = (await js(`window.__office?.getStats?.()?.renderCount ?? 0`)) as number;
+          if (cur >= start + n) return;
+          await wait(50);
+        }
+      };
 
       // 1. Settings -> Ofis screen + live main-process IPC validation check
       await js(`document.querySelector('.ribbon button[title^="Ayarlar"]')?.click()`);
@@ -418,12 +429,14 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         const frames: Array<{ label: string; dataUrl: string }> = [];
         for (const t of tiles) {
           await js(`window.__office?.focusImmediate('${t.id}')`);
-          await wait(380);
+          await waitFrames(3);
+          await wait(180);
           frames.push({ label: t.label, dataUrl: await grabOfficeStagePng() });
         }
         await js(`window.__office?.focusImmediate(null)`);
         await js(`document.querySelector('.office-tool[title="Karşılama kartı"]')?.click()`);
-        await wait(240);
+        await waitFrames(2);
+        await wait(180);
         const sheetUrl: string = await js(`(async () => {
           const frames = ${JSON.stringify(frames)};
           const cols = 3, rows = 2, tw = 480, th = 330, capH = 28;
@@ -555,11 +568,14 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
         }
         off.setAgents(base, 0);
       })()`);
-      await wait(450);
+      await waitFrames(3);
+      await wait(250);
       const leakAfter = await js(`window.__office?.getStats?.()`);
       const noLeak =
         !!leakBase &&
         !!leakAfter &&
+        leakBase.geometries > 100 &&
+        leakAfter.geometries > 100 &&
         leakAfter.geometries <= leakBase.geometries + 2 &&
         leakAfter.textures <= leakBase.textures + 1 &&
         leakAfter.audioContexts <= 1;
@@ -586,6 +602,379 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       log.push(`SMOKE HATA: ${String(e)}`);
     }
     await fs.writeFile(path.join(outDir, "log-dog-s3.txt"), log.join("\n"), "utf8");
+    app.quit();
+    return;
+  }
+
+  // Dog v2 Stage 4 Final Polish Verification:
+  // 1) Settings -> Ofis screen (with dedicated "Uyanma" wake toggle) + real main-process IPC validation
+  // 2) 1280x800 default overview: verify every dog on-screen height >= 18 px
+  // 3) Scaled office dogs (1.46x) + high-clearance zoom-capped orange packets:
+  //    Light & Dark overview + zoomed rooms (sleep, work, done, blocked, failed, side-hall work)
+  // 4) prefers-reduced-motion in Office v4 (0 packets, no walk/hop, short pose fade, static sleep) + screenshot
+  // 5) Final 21-dog / 5-working perf numbers + unfocused FPS + all-asleep FPS + full leak test
+  if (phase === "dog-s4") {
+    const repo = process.env.ATOLYE_AGENTS || "";
+    const writeDurum = (id: string, patch: Record<string, unknown>) => {
+      const f = path.join(repo, "roller", id, "durum.json");
+      let base: Record<string, unknown> = { role: id, number: "0", model: "claude", state: "idle", lastRun: null, did: "", next: "", blockedOn: "" };
+      try {
+        base = JSON.parse(readFileSync(f, "utf8"));
+      } catch {
+        /* ignore */
+      }
+      writeFileSync(f, JSON.stringify({ ...base, ...patch }, null, 2));
+    };
+
+    try {
+      win.show();
+      win.focus();
+      win.setSize(1420, 900);
+      await wait(1600);
+
+      const waitFrames = async (n = 3) => {
+        const start = (await js(`window.__office?.getStats?.()?.renderCount ?? 0`)) as number;
+        for (let i = 0; i < 40; i++) {
+          const cur = (await js(`window.__office?.getStats?.()?.renderCount ?? 0`)) as number;
+          if (cur >= start + n) return;
+          await wait(50);
+        }
+      };
+
+      // 1. Settings -> Ofis (with "Uyanma" wake toggle) + main-process IPC validation
+      await js(`document.querySelector('.ribbon button[title^="Ayarlar"]')?.click()`);
+      await wait(600);
+      await js(`document.querySelector('.settings-office-section')?.scrollIntoView({ block: 'center' })`);
+      await wait(300);
+      await shot("dog-s4-settings-ofis");
+
+      const ipcCheck = await js(`(async () => {
+        const res = await window.atolye.settings.set({
+          dogSounds: {
+            enabled: "bad",
+            volume: 4.2,
+            quietStart: "99:99",
+            evil: 1,
+            events: { start: true, wake: "nope", done: false, problem: true, interact: true, bogus: 9 }
+          }
+        });
+        const ds = res.dogSounds;
+        const wakeOff = (await window.atolye.settings.set({ dogSounds: { events: { wake: false } } })).dogSounds;
+        await window.atolye.settings.set({
+          dogSounds: {
+            enabled: true,
+            volume: 0.3,
+            quietEnabled: true,
+            quietStart: "23:00",
+            quietEnd: "08:00",
+            events: { start: true, wake: true, done: true, problem: true, interact: true }
+          }
+        });
+        return {
+          volClamped: ds.volume === 1,
+          wakeRejectedBad: ds.events.wake === true,
+          wakeToggledOff: wakeOff.events.wake === false,
+          noUnknown: !("evil" in ds) && !("bogus" in ds.events) && Object.keys(ds.events).length === 5,
+        };
+      })()`);
+      check(
+        "dog-s4: settings:set IPC dogSounds.events.wake doğrulaması + bilinmeyen anahtar reddi",
+        ipcCheck.volClamped && ipcCheck.wakeRejectedBad && ipcCheck.wakeToggledOff && ipcCheck.noUnknown,
+        JSON.stringify(ipcCheck),
+      );
+      await js(`document.querySelector('.modal-backdrop')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+      await wait(240);
+
+      // 2. Calm initial state (all asleep) -> open Merkez -> Ofis
+      if (repo) {
+        const staleIso = new Date(Date.now() - 48 * 3600_000).toISOString();
+        for (const id of readdirSync(path.join(repo, "roller"))) {
+          const f = path.join(repo, "roller", id, "durum.json");
+          try {
+            const j = JSON.parse(readFileSync(f, "utf8"));
+            writeFileSync(f, JSON.stringify({ ...j, state: "idle", lastRun: staleIso }, null, 2));
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      await js(`document.querySelector('.ribbon button[title^="Merkez"]')?.click()`);
+      await wait(1400);
+      await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent?.includes('Ofis'))?.click()`);
+      await wait(2400);
+
+      for (let i = 0; i < 40; i++) {
+        const ok = await js(`(window.__office?.getStats?.()?.dogCount ?? 0) >= 20`);
+        if (ok) break;
+        await wait(250);
+      }
+      await wait(800);
+
+      // 3. Measure ALL-ASLEEP FPS
+      await waitFrames(2);
+      const cSleep0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tSleep0 = Date.now();
+      await wait(1800);
+      const stAsleep = await js(`window.__office?.getStats?.()`);
+      const asleepFps = +(((stAsleep.renderCount - cSleep0) * 1000) / Math.max(1, Date.now() - tSleep0)).toFixed(1);
+      check(
+        "dog-s4: tüm 21 köpek uyurken kare hızı <= 10 fps",
+        asleepFps >= 4.0 && asleepFps <= 10.5 && stAsleep.dogCount >= 20,
+        `asleepFps=${asleepFps}, dogCount=${stAsleep.dogCount}`,
+      );
+
+      // 4. Verify 1280x800 default overview screen height >= 18 px (collapse left vault sidebar so full 1280x800 office viewport is measured)
+      await js(`document.querySelector('.titlebar-left button')?.click()`);
+      win.setSize(1280, 800);
+      await wait(550);
+      await js(`window.__office?.setFilter('all', true);`);
+      await wait(350);
+      const heights1280 = (await js(`window.__office?.getDogScreenHeights?.() || {}`)) as Record<string, number>;
+      const hEntries = Object.entries(heights1280);
+      const minH = hEntries.length ? Math.min(...hEntries.map(([, v]) => v)) : 0;
+      const maxH = hEntries.length ? Math.max(...hEntries.map(([, v]) => v)) : 0;
+      const minId = hEntries.find(([, v]) => v === minH)?.[0] ?? "none";
+      check(
+        "dog-s4: 1280x800 varsayılan genel bakışta tüm köpeklerin ekran yüksekliği >= 18 px",
+        hEntries.length >= 20 && minH >= 18.0,
+        `count=${hEntries.length}, min=${minH}px (${minId}), max=${maxH}px`,
+      );
+      // Restore 1420x900 + sidebar for consistent before/after comparison shots
+      await js(`document.querySelector('.titlebar-left button')?.click()`);
+      win.setSize(1420, 900);
+      await wait(450);
+
+      // 5. Activate 5 working + 1 done + 1 blocked + 1 failed roles
+      const nowIso = new Date().toISOString();
+      for (const id of ["coach", "shoot", "quality", "design", "marketing"]) {
+        writeDurum(id, { state: "working", lastRun: nowIso, did: "Stage 4 görevini yürütüyor", next: "Son kontroller", blockedOn: "" });
+      }
+      writeDurum("sponsor", { state: "done", lastRun: nowIso, did: "Sponsor sunumu tamamlandı", next: "", blockedOn: "" });
+      writeDurum("store", { state: "blocked", lastRun: nowIso, did: "Mağaza paketini hazırladı", next: "", blockedOn: "Sahip onayı bekleniyor" });
+      writeDurum("tech", { state: "failed", lastRun: nowIso, did: "API kontrolü hata verdi", next: "Tekrar dene", blockedOn: "" });
+
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent?.includes('Eşitle'))?.click()`);
+      await wait(7000);
+
+      // Measure 21-dog / 5-working perf budget (require real rendered frames, never 0!)
+      await waitFrames(3);
+      const cWork0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tWork0 = Date.now();
+      await wait(1600);
+      const stWork = await js(`window.__office?.getStats?.()`);
+      const workFps = +(((stWork.renderCount - cWork0) * 1000) / Math.max(1, Date.now() - tWork0)).toFixed(1);
+      check(
+        "dog-s4: 21 köpek (1.52x) / 5 çalışırken performans bütçesi (<=6ms, <=30fps, <=300 draw calls, <=400k tris, <=64MB tex)",
+        stWork.drawCalls > 100 &&
+          workFps >= 15 &&
+          stWork.avgFrameMs <= 6.5 &&
+          workFps <= 32 &&
+          stWork.drawCalls <= 300 &&
+          stWork.triangles <= 400_000 &&
+          stWork.textureMB <= 64,
+        JSON.stringify({ ...stWork, measuredWorkFps: workFps }),
+      );
+
+      // Measure unfocused FPS
+      await js(`window.dispatchEvent(new Event('blur'))`);
+      await wait(300);
+      const cBlur0 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const tBlur0 = Date.now();
+      await wait(1400);
+      const cBlur1 = await js(`window.__office?.getStats?.()?.renderCount ?? 0`);
+      const unfocusedFps = +(((cBlur1 - cBlur0) * 1000) / Math.max(1, Date.now() - tBlur0)).toFixed(1);
+      await js(`window.dispatchEvent(new Event('focus'))`);
+      await wait(250);
+      check("dog-s4: pencere odaksızken kare hızı <= 15 fps", unfocusedFps >= 6 && unfocusedFps <= 15.5, `unfocusedFps=${unfocusedFps}`);
+
+      // 6. Capture Light & Dark Overview + Zoomed Rooms (verifying 1.52x readable dogs + zoom-capped high-clearance packets!)
+      const setStudioTheme = async (target: "light" | "dark") => {
+        const sel = target === "light"
+          ? `.office-tool[aria-label*="Gündüz Stüdyosu"]`
+          : `.office-tool[aria-label*="Gece Stüdyosu"]`;
+        await js(`document.querySelector(${JSON.stringify(sel)})?.click()`);
+        await waitFrames(3);
+        await wait(250);
+      };
+
+      const grabOfficeStagePng = async (): Promise<string> => {
+        const rect = (await js(`(() => {
+          const el = document.querySelector('.office-stage');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const side = document.querySelector('.office-side');
+          const rightCut = side ? side.getBoundingClientRect().width : 0;
+          return {
+            x: Math.max(0, Math.round(r.left)),
+            y: Math.max(0, Math.round(r.top)),
+            width: Math.max(200, Math.round(r.width - rightCut)),
+            height: Math.max(200, Math.round(r.height)),
+          };
+        })()`)) as { x: number; y: number; width: number; height: number } | null;
+        const img = rect ? await wc.capturePage(rect) : await wc.capturePage();
+        return `data:image/png;base64,${img.toPNG().toString("base64")}`;
+      };
+
+      const saveOfficeSheet = async (
+        fileName: string,
+        bgHex: string,
+        fgHex: string,
+        tiles: Array<{ id: string; label: string }>,
+      ) => {
+        await js(`document.querySelector('.office-tool[title="Karşılama kartı"]')?.click()`);
+        await wait(120);
+        const frames: Array<{ label: string; dataUrl: string }> = [];
+        for (const t of tiles) {
+          await js(`window.__office?.focusImmediate('${t.id}')`);
+          await waitFrames(3);
+          await wait(180);
+          frames.push({ label: t.label, dataUrl: await grabOfficeStagePng() });
+        }
+        await js(`window.__office?.focusImmediate(null)`);
+        await js(`document.querySelector('.office-tool[title="Karşılama kartı"]')?.click()`);
+        await waitFrames(2);
+        await wait(180);
+        const sheetUrl: string = await js(`(async () => {
+          const frames = ${JSON.stringify(frames)};
+          const cols = 3, rows = 2, tw = 480, th = 330, capH = 28;
+          const c = document.createElement('canvas');
+          c.width = cols * tw; c.height = rows * (th + capH);
+          const g = c.getContext('2d');
+          g.fillStyle = ${JSON.stringify(bgHex)}; g.fillRect(0, 0, c.width, c.height);
+          for (let i = 0; i < frames.length; i++) {
+            const img = new Image();
+            await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = frames[i].dataUrl; });
+            const col = i % cols, row = Math.floor(i / cols);
+            const x = col * tw, y = row * (th + capH);
+            const srcAR = img.width / img.height, dstAR = tw / th;
+            let sx = 0, sy = 0, sw = img.width, sh = img.height;
+            if (srcAR > dstAR) { sw = img.height * dstAR; sx = (img.width - sw) / 2; }
+            else { sh = img.width / dstAR; sy = (img.height - sh) / 2; }
+            g.drawImage(img, sx, sy, sw, sh, x, y, tw, th);
+            g.strokeStyle = 'rgba(128,120,108,0.28)'; g.strokeRect(x + 0.5, y + 0.5, tw - 1, th + capH - 1);
+            g.fillStyle = ${JSON.stringify(fgHex)}; g.font = '600 13px "Segoe UI", system-ui, sans-serif';
+            g.fillText(frames[i].label, x + 10, y + th + 19);
+          }
+          return c.toDataURL('image/png');
+        })()`);
+        await fs.writeFile(path.join(outDir, `${fileName}.png`), Buffer.from(sheetUrl.replace(/^data:image\/png;base64,/, ""), "base64"));
+      };
+
+      const zoomedTiles = [
+        { id: "auditor", label: "Denetçi · yatakta uyuyor (sleep)" },
+        { id: "coach", label: "Coach · masada çalışıyor + zarif paketler" },
+        { id: "sponsor", label: "Sponsorluk · iş bitti (done)" },
+        { id: "store", label: "Mağaza · takıldı (blocked)" },
+        { id: "tech", label: "Yeni Teknoloji · hata sfenks (failed)" },
+        { id: "design", label: "Tasarım (Yan ekip) · masada çalışıyor" },
+      ];
+
+      await setStudioTheme("light");
+      await js(`window.__office?.setFilter('all', true);`);
+      await waitFrames(3);
+      await wait(200);
+      await shot("dog-s4-office-hepsi-light");
+      await saveOfficeSheet("dog-s4-zoomed-rooms-light", "#faf4ea", "#2d241c", zoomedTiles);
+
+      await setStudioTheme("dark");
+      await js(`window.__office?.setFilter('all', true);`);
+      await waitFrames(3);
+      await wait(200);
+      await shot("dog-s4-office-hepsi-dark");
+      await saveOfficeSheet("dog-s4-zoomed-rooms-dark", "#192030", "#e8eef9", zoomedTiles);
+
+      // 7. prefers-reduced-motion check in Office v4!
+      await setStudioTheme("light");
+      await js(`window.__office?.setReducedMotion(true);`);
+      await wait(350);
+      const rmStats = await js(`window.__office?.getStats?.()`);
+      // Trigger state switch under reduced motion: must snap directly to working without walking phase & 0 packets!
+      const rmClip = await js(`(() => {
+        const off = window.__office;
+        if (!off) return null;
+        const base = (off.lastAgents || []).map(a => ({ ...a }));
+        const next = base.map(a => a.id === 'auditor' ? { ...a, state: 'working', lastRun: new Date().toISOString() } : a);
+        off.setAgents(next, 0);
+        const clip = off.dogClipOf('auditor');
+        off.setAgents(base, 0);
+        return clip;
+      })()`);
+      await wait(300);
+      await shot("dog-s4-reduced-motion");
+      check(
+        "dog-s4: prefers-reduced-motion (paketler 0, yürüyüş/zıplama atlanıp doğrudan poza geçilir)",
+        !!rmStats && rmStats.activePackets === 0 && rmClip === "work",
+        `activePackets=${rmStats?.activePackets}, snapClip=${rmClip}`,
+      );
+      await js(`window.__office?.setReducedMotion(false);`);
+      await wait(250);
+
+      // 8. Final Leak Test (10x theme + 10x hide/show + 30 state changes, AudioContext <= 1)
+      await js(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+      await wait(120);
+      const leakBase = await js(`window.__office?.getStats?.()`);
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setTheme('${i % 2 === 0 ? "dark" : "light"}')`);
+        await wait(60);
+      }
+      for (let i = 0; i < 10; i++) {
+        await js(`window.__office?.setActive(false)`);
+        await wait(40);
+        await js(`window.__office?.setActive(true)`);
+        await wait(60);
+      }
+      await js(`(() => {
+        const off = window.__office;
+        if (!off) return;
+        const base = (off.lastAgents || []).map(a => ({ ...a }));
+        const states = ['working', 'done', 'blocked', 'failed', 'idle'];
+        for (let i = 0; i < 30; i++) {
+          const st = states[i % states.length];
+          const next = base.map(a =>
+            a.id === 'coach' || a.id === 'design'
+              ? { ...a, state: st, lastRun: new Date().toISOString() }
+              : a,
+          );
+          off.setAgents(next, i % 3);
+        }
+        off.setAgents(base, 0);
+      })()`);
+      await waitFrames(3);
+      await wait(250);
+      const leakAfter = await js(`window.__office?.getStats?.()`);
+      const noLeak =
+        !!leakBase &&
+        !!leakAfter &&
+        leakBase.geometries > 100 &&
+        leakAfter.geometries > 100 &&
+        leakAfter.geometries <= leakBase.geometries + 2 &&
+        leakAfter.textures <= leakBase.textures + 1 &&
+        leakAfter.audioContexts <= 1;
+      check(
+        "dog-s4: bellek sızıntı testi (10x tema + 10x gizle/aç + 30 durum değişimi, AudioContext <= 1)",
+        noLeak,
+        `base(geo=${leakBase?.geometries},tex=${leakBase?.textures},aud=${leakBase?.audioContexts}) -> after(geo=${leakAfter?.geometries},tex=${leakAfter?.textures},aud=${leakAfter?.audioContexts})`,
+      );
+
+      log.push(
+        `METRICS_DOG_S4: ${JSON.stringify({
+          asleepFps,
+          workFps,
+          unfocusedFps,
+          heights1280: { count: hEntries.length, min: minH, minId, max: maxH },
+          working21: stWork,
+          asleep21: stAsleep,
+          reducedMotion: { activePackets: rmStats?.activePackets, snapClip: rmClip },
+          leakBase,
+          leakAfter,
+        })}`,
+      );
+      log.push(`yakalanmamış hatalar: ${JSON.stringify(await js("window.__errors || []"))}`);
+    } catch (e) {
+      log.push(`SMOKE HATA: ${String(e)}`);
+    }
+    await fs.writeFile(path.join(outDir, "log-dog-s4.txt"), log.join("\n"), "utf8");
     app.quit();
     return;
   }

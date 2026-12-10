@@ -32,6 +32,9 @@ const {
   selectDogVariant,
   listStudioDogVariants,
   getRoomFurnitureSurfaces,
+  OFFICE_DOG_SCALE,
+  officeDogScale,
+  WALL_HEIGHT,
   DEFAULT_DOG_SOUND_SETTINGS,
   sanitizeDogSoundSettings,
   isInQuietHours,
@@ -1028,8 +1031,15 @@ if (brainModPath) {
     `maxH=${(worstSphinxHRatio * 100).toFixed(1)}%(${worstSphinxHVar}), hindZ=${pawBLp.z.toFixed(3)} in [${pelvisZ.toFixed(2)},${chestZ.toFixed(2)}], frontZ=${pawFLp.z.toFixed(3)}, chinToPaws=${worstChinDistCm.toFixed(1)}cm(${worstChinVar})`,
   );
 
-  // 14g. Sit / blocked / ear-scratch anatomy: vertical front lower-legs (<=15°), hind paws within 4 cm of front paws,
-  // and chest-to-pelvis line leans <= 10° backward from vertical!
+  // 14g. Sit / blocked / ear-scratch anatomy:
+  // - Front lower legs vertical (<= 15° from -Y)
+  // - Hind paws tucked within 4 cm of front paws along body Z axis
+  // - Chest uprightness (`chestLeanBackDeg`): angle of chest (`spine2`) local +Y axis vs world +Y in sagittal plane:
+  //     +deg = chest leaning BACKWARD (-Z), -deg = chest leaning FORWARD (+Z), 0° = strictly upright.
+  //     Asserted in [-15°, +10°] for a proud upright chest.
+  // - Pelvis-to-chest back slope (`spineSlopeDeg`): angle of (spine2 - spine0) vs world +Y:
+  //     +deg = leaning backward (-Z), -deg = sloping forward (+Z). Because spine length (~0.36m) & front leg (~0.35m)
+  //     form a right triangle with grounded pelvis & front paws, a real sitting dog's back slopes forward in [-48°, -25°].
   samplePoseAt("sit", 0.55);
   const downVec = new THREE.Vector3(0, -1, 0);
   const flDir = getBonePos("pawFL").sub(getBonePos("lowerLegFL")).normalize();
@@ -1038,7 +1048,12 @@ if (brainModPath) {
   const sitFrDeg = (Math.acos(Math.max(-1, Math.min(1, frDir.dot(downVec)))) * 180) / Math.PI;
   const sitPelvis = getBonePos("spine0");
   const sitChest = getBonePos("spine2");
-  const sitLeanBackDeg = (Math.atan2(-(sitChest.z - sitPelvis.z), sitChest.y - sitPelvis.y) * 180) / Math.PI;
+  const sitSpineSlopeDeg = (Math.atan2(-(sitChest.z - sitPelvis.z), sitChest.y - sitPelvis.y) * 180) / Math.PI;
+  const qSitChest = new THREE.Quaternion();
+  poseRig.bones.spine2.getWorldQuaternion(qSitChest);
+  const chestUpW = new THREE.Vector3(0, 1, 0).applyQuaternion(qSitChest).normalize();
+  // +deg = chest leaning backward (-Z), -deg = chest leaning forward (+Z), 0° = upright
+  const sitChestLeanBackDeg = (Math.atan2(-chestUpW.z, chestUpW.y) * 180) / Math.PI;
   const sitHindFrontZCm =
     Math.max(
       Math.abs(getBonePos("pawBL").z - getBonePos("pawFL").z),
@@ -1053,14 +1068,17 @@ if (brainModPath) {
   samplePoseAt("idle_earScratch", 0.95);
   const earHindFrontZCm = Math.abs(getBonePos("pawBR").z - getBonePos("pawFR").z) * 100;
   check(
-    "dog-v2 sit/blocked/earScratch: front legs vertical (<=15°), hind paws <=4cm of front paws, chest lean <=10° back",
+    "dog-v2 sit/blocked/earScratch: vertical front legs (<=15°), hind<=4cm of front, upright chest in [-15..+10°] & canine back slope [-48..-25°]",
     sitFlDeg <= 15.0 &&
       sitFrDeg <= 15.0 &&
-      sitLeanBackDeg <= 10.0 &&
+      sitChestLeanBackDeg >= -15.0 &&
+      sitChestLeanBackDeg <= 10.0 &&
+      sitSpineSlopeDeg >= -48.0 &&
+      sitSpineSlopeDeg <= -25.0 &&
       sitHindFrontZCm <= 4.0 &&
       blkHindFrontZCm <= 4.0 &&
       earHindFrontZCm <= 4.0,
-    `FL=${sitFlDeg.toFixed(1)}°, leanBack=${sitLeanBackDeg.toFixed(1)}°, hindToFrontZ(sit=${sitHindFrontZCm.toFixed(1)}cm, blk=${blkHindFrontZCm.toFixed(1)}cm, ear=${earHindFrontZCm.toFixed(1)}cm)`,
+    `FL=${sitFlDeg.toFixed(1)}°, chestLeanBack=${sitChestLeanBackDeg.toFixed(1)}° (+back/-fwd in [-15..+10°]), spineSlope=${sitSpineSlopeDeg.toFixed(1)}° (pelvis->chest), hindToFrontZ(sit=${sitHindFrontZCm.toFixed(1)}cm, blk=${blkHindFrontZCm.toFixed(1)}cm, ear=${earHindFrontZCm.toFixed(1)}cm)`,
   );
 
   // 14b. Planted contacts within 10 mm of support surfaces (floor 0, bed 0.06, chair 0.45, desk 0.75)
@@ -1197,12 +1215,13 @@ if (brainModPath) {
     const a = roles.find((x) => x.id === slot.id);
     if (!a || a.status === "planned") continue;
     const surfaces = getRoomFurnitureSurfaces(slot);
-    const spec = selectDogVariant({
+    const baseSpec = selectDogVariant({
       id: a.id,
       tier: slot.tier,
       department: slot.department,
       provider: a.model && /gemini|google/i.test(a.model) ? "google" : "claude",
     });
+    const spec = { ...baseSpec, scale: officeDogScale(baseSpec.scale, slot.tier) };
     const vm = variantMeshes.find((m) => m.archName === `dog_${spec.earStyle}_${spec.tailStyle}`) || variantMeshes[0];
     const profile = makeRoomClipProfile(slot.kind, surfaces, spec.scale);
     const rRig = createHeadlessDogRig(spec);
@@ -1273,10 +1292,96 @@ if (brainModPath) {
   }
 
   check(
-    "dog-v2 office rooms: every room real bed/chair/desk contact <= 10 mm and no vertex > 5 mm below support",
+    "dog-v2 office rooms: every room real bed/chair/desk contact <= 10 mm and no vertex > 5 mm below support (at scaled office size)",
     roomsTested >= 20 && worstRoomContactErrMm <= 10.0 && worstRoomBelowMm <= 5.0,
-    `rooms=${roomsTested}, maxContactErr=${worstRoomContactErrMm.toFixed(1)}mm (${worstRoomContactLabel}), worstBelow=${worstRoomBelowMm.toFixed(1)}mm (${worstRoomBelowLabel || "none"})`,
+    `rooms=${roomsTested}, officeScale=${OFFICE_DOG_SCALE}, maxContactErr=${worstRoomContactErrMm.toFixed(1)}mm (${worstRoomContactLabel}), worstBelow=${worstRoomBelowMm.toFixed(1)}mm (${worstRoomBelowLabel || "none"})`,
   );
+
+  // 15b. Stage 4 Overview visibility & readability at 1280x800 default camera:
+  // Every dog's projected on-screen height >= 18 px AND zero dogs hidden behind any room wall!
+  {
+    const box = layout.presetBoxes.all;
+    const ISO_DIST = 64;
+    const elRad = (35 * Math.PI) / 180;
+    const azRad = (45 * Math.PI) / 180;
+    const dx = Math.cos(elRad) * Math.sin(azRad);
+    const dy = Math.sin(elRad);
+    const dz = Math.cos(elRad) * Math.cos(azRad);
+    const refCam = new THREE.OrthographicCamera();
+    const cx = (box.minX + box.maxX) / 2;
+    const cy = (box.minY + box.maxY) / 2;
+    const cz = (box.minZ + box.maxZ) / 2;
+    refCam.position.set(cx + ISO_DIST * dx, cy + ISO_DIST * dy, cz + ISO_DIST * dz);
+    refCam.lookAt(cx, cy, cz);
+    refCam.updateMatrixWorld(true);
+    let minVX = Infinity;
+    let maxVX = -Infinity;
+    let minVY = Infinity;
+    let maxVY = -Infinity;
+    const vTmp = new THREE.Vector3();
+    for (const x of [box.minX, box.maxX]) {
+      for (const y of [box.minY, box.maxY]) {
+        for (const z of [box.minZ, box.maxZ]) {
+          vTmp.set(x, y, z).applyMatrix4(refCam.matrixWorldInverse);
+          minVX = Math.min(minVX, vTmp.x);
+          maxVX = Math.max(maxVX, vTmp.x);
+          minVY = Math.min(minVY, vTmp.y);
+          maxVY = Math.max(maxVY, vTmp.y);
+        }
+      }
+    }
+    // 1280x800 viewport with right panel inset (326+12) & top/bottom bars (64+60)
+    const availW = 1280 - 338;
+    const availH = 800 - 124;
+    const fill = 1 - 0.058 * 2;
+    const worldPerPx = Math.max((maxVX - minVX) / (availW * fill), (maxVY - minVY) / (availH * fill));
+    const vertPxPerUnit = (1 / worldPerPx) * Math.cos(elRad);
+
+    const walls = [];
+    for (const s of layout.slots) {
+      if (s.kind === "main-room") {
+        walls.push({ owner: s.id, axis: "z", val: s.rect.z, min: s.rect.x, max: s.rect.x + s.rect.w, y0: s.elevation, y1: s.elevation + WALL_HEIGHT });
+        walls.push({ owner: s.id, axis: "x", val: s.rect.x, min: s.rect.z, max: s.rect.z + s.rect.d, y0: s.elevation, y1: s.elevation + WALL_HEIGHT });
+      }
+    }
+
+    let minDogPxH = Infinity;
+    let minDogId = "";
+    const occluded = [];
+    for (const s of dogSlots) {
+      const a = roles.find((x) => x.id === s.id);
+      if (!a || a.status === "planned") continue;
+      const baseSpec = selectDogVariant({ id: a.id, tier: s.tier, department: s.department, provider: "claude" });
+      const pxH = 0.72 * officeDogScale(baseSpec.scale, s.tier) * vertPxPerUnit;
+      if (pxH < minDogPxH) {
+        minDogPxH = pxH;
+        minDogId = s.id;
+      }
+      const surf = getRoomFurnitureSurfaces(s);
+      for (const [spot, pt] of [
+        ["bed", { x: surf.bedPos.x, y: surf.bedTopY + 0.16, z: surf.bedPos.z }],
+        ["chair", { x: surf.chairPos.x, y: surf.chairSeatY + 0.25, z: surf.chairPos.z }],
+      ]) {
+        for (const w of walls) {
+          if (w.owner === s.id) continue;
+          const t = w.axis === "z" ? (w.val - pt.z) / dz : (w.val - pt.x) / dx;
+          if (t <= 0.05) continue;
+          const hx = pt.x + t * dx;
+          const hy = pt.y + t * dy;
+          const hz = pt.z + t * dz;
+          const inSpan = w.axis === "z" ? hx >= w.min && hx <= w.max : hz >= w.min && hz <= w.max;
+          if (inSpan && hy >= w.y0 && hy <= w.y1) {
+            occluded.push(`${s.id}.${spot}->${w.owner}`);
+          }
+        }
+      }
+    }
+    check(
+      "dog-v2 overview (1280x800): every dog on-screen height >= 18 px and zero dogs hidden behind walls",
+      minDogPxH >= 18.0 && occluded.length === 0,
+      `minPxH=${minDogPxH.toFixed(1)}px (${minDogId}), occluded=${occluded.length ? occluded.join(",") : "none"}`,
+    );
+  }
 
   // 16. Stage 3 DogSoundGate unit tests (all rules: focus, visibility, 5s startup, quiet hours incl. midnight, cooldowns, max 1, toggles, mute)
   // Pick a clean daytime timestamp: 2026-12-10T11:00:00Z = 14:00 Europe/Istanbul
@@ -1308,10 +1413,11 @@ if (brainModPath) {
   // Same dog ("coach") allowed after >= 10 s (at +16500 ms)
   const rOk3 = gate.tryAcquire("coach", "start", dayStart + 16500);
 
-  // Per-event toggle off blocks that event only
-  gate.setSettings({ events: { start: true, done: false, problem: true, interact: true } });
+  // Per-event toggle off blocks that event only (including dedicated `wake` toggle!)
+  gate.setSettings({ events: { start: true, wake: false, done: false, problem: true, interact: true } });
   const rEvOff = gate.tryAcquire("manager", "done", dayStart + 20000);
-  gate.setSettings({ events: { start: true, done: true, problem: true, interact: true } });
+  const rWakeOff = gate.tryAcquire("manager", "wake", dayStart + 20100);
+  gate.setSettings({ events: { start: true, wake: true, done: true, problem: true, interact: true } });
 
   // Quick mute & disabled & volume 0 block
   gate.setQuickMuted(true);
@@ -1348,6 +1454,7 @@ if (brainModPath) {
       rDogCd.reason === "dog-cooldown" &&
       rOk3.allowed === true &&
       rEvOff.reason === "event-off" &&
+      rWakeOff.reason === "event-off" &&
       rMuted.reason === "muted" &&
       rDisabled.reason === "disabled" &&
       rZeroVol.reason === "muted" &&
@@ -1366,25 +1473,28 @@ if (brainModPath) {
     quietStart: "25:99",
     quietEnd: "8:00",
     hackerKey: "drop-me",
-    events: { start: false, done: "nope", problem: 1, interact: false, injected: true },
+    events: { start: false, wake: "bad", done: "nope", problem: 1, interact: false, injected: true },
   };
   const clean1 = sanitizeDogSoundSettings(badPatch, DEFAULT_DOG_SOUND_SETTINGS);
+  const cleanWakeOff = sanitizeDogSoundSettings({ events: { wake: false } }, DEFAULT_DOG_SOUND_SETTINGS);
   const cleanNegVol = sanitizeDogSoundSettings({ volume: -0.9, quietStart: "22:30", quietEnd: "07:15" }, DEFAULT_DOG_SOUND_SETTINGS);
   const cleanNaNVol = sanitizeDogSoundSettings({ volume: NaN }, DEFAULT_DOG_SOUND_SETTINGS);
   const hasUnknownKeys =
     "hackerKey" in clean1 ||
     "injected" in clean1.events ||
     Object.keys(clean1).length !== 6 ||
-    Object.keys(clean1.events).length !== 4;
+    Object.keys(clean1.events).length !== 5;
 
   check(
-    "settings IPC validator: rejects wrong types & bad times, clamps volume 0..1, drops unknown keys",
+    "settings IPC validator: rejects wrong types & bad times, clamps volume 0..1, validates wake toggle, drops unknown keys",
     clean1.enabled === true &&
       clean1.volume === 1 &&
       clean1.quietEnabled === true &&
       clean1.quietStart === "23:00" &&
       clean1.quietEnd === "08:00" &&
       clean1.events.start === false &&
+      clean1.events.wake === true &&
+      cleanWakeOff.events.wake === false &&
       clean1.events.done === true &&
       clean1.events.problem === true &&
       clean1.events.interact === false &&
@@ -1393,6 +1503,6 @@ if (brainModPath) {
       cleanNegVol.quietEnd === "07:15" &&
       cleanNaNVol.volume === 0.3 &&
       !hasUnknownKeys,
-    `volHi=${clean1.volume}, volLo=${cleanNegVol.volume}, qStart=${clean1.quietStart}->${cleanNegVol.quietStart}, unknownDropped=${!hasUnknownKeys}`,
+    `volHi=${clean1.volume}, volLo=${cleanNegVol.volume}, wakeBad=${clean1.events.wake}, wakeOff=${cleanWakeOff.events.wake}, qStart=${clean1.quietStart}->${cleanNegVol.quietStart}, unknownDropped=${!hasUnknownKeys}`,
   );
 }

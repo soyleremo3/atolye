@@ -164,8 +164,8 @@ export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent
   chair.position.set(slot.chair.x - slot.rect.x, 0.12, slot.chair.z - slot.rect.z);
   g.add(chair);
 
-  // Dog bed (tucked neatly at front-left, away from front-right floor label!)
-  const bed = makeDogBed(kit, accent, 0.9);
+  // Dog bed (tucked neatly at front-left, sized for scaled Dog v2, clear of floor label!)
+  const bed = makeDogBed(kit, accent, 1.12);
   bed.position.set(slot.bed.x - slot.rect.x, 0.12, slot.bed.z - slot.rect.z);
   g.add(bed);
 

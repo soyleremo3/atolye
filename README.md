@@ -28,6 +28,12 @@ Ayrıca: komut paleti (`Ctrl+P`), hızlı aç (`Ctrl+O`), tam metin arama, şabl
 
 ![Pano](docs/pano.png)
 
+## Yeni 3B Köpek Karakteri ve Ofis Sesleri (v1.15.0)
+
+- **Sıfırdan yeni 3B köpek tasarımı:** 29 kemikli iskelet ve yumuşak organik gövdeyle 9 ana ajanın her biri kendine özgü tüy, kulak, kuyruk ve sağlayıcı tasmalı (Claude turuncu, Google mavi) köpeğe kavuştu; yan ekip için 4 ayrı önayar eklendi. Genel bakışta okunaklı ölçek, yumuşak temas gölgesi ve duvar üstünden süzülen zarif iş paketleri.
+- **Gerçekçi animasyon seti:** Yatakta kıvrılarak uyuma, uyanma/esneme/oyun eğilmesi, ayak kaydırmayan 4 ayaklı yürüyüş, gerçek oda mobilya yüksekliğine uyumlu sandalyede oturup masada yazma, iş bitiminde sevinç zıplaması, takılma baş eğmesi, hata sfenks yatışı, boşta ufak hareketler ve fareyle üzerine gelince kameraya bakış (`prefers-reduced-motion` uyumlu).
+- **WebAudio köpek sesleri ve ses ayarları:** Dış dosya veya ağ kullanmadan sentezlenen 5 yumuşak ses (*Başladı*, *Uyanma*, *Bitti*, *Takıldı / hata*, *Hover / tıklama*). **Ayarlar → Ofis** altında aç/kapa, ses düzeyi (%0–100), olay bazlı anahtarlar, gece sessiz saatleri (`23:00–08:00`), *Sesi dene* düğmesi ve ofis araç çubuğunda tek tık sessize alma.
+
 ## Ajan Ofisi v4 (v1.14.0)
 
 - **Ana ekip / Yan ekip düzeni:** 9 ana ajan kendi temalı odalarında (Yönetici ortada duvarsız atriyumda; `bridge` sunucu dolabı, `info` kitaplık olarak), 13 yan ekip rolü alt kademedeki Yan Ekip Salonu ve 3 sıralı dinlenme köşesinde yer alır.

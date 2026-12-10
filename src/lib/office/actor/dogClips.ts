@@ -228,26 +228,27 @@ function solveSitPose(
   frontIKOverride?: { FL: LegIKTarget; FR: LegIKTarget },
 ): SolvedBonePose {
   const baseRot: Partial<Record<DogBoneName, EulerTuple>> = {
-    // Natural upright canine sit: smooth straight-up spine (no belly kink, no backward lean!), proud chest
-    spine0: [-0.62, 0, 0],
-    spine1: [-0.16, 0, 0],
-    spine2: [0.52, 0, 0],
-    neck: [0.24, 0, 0],
+    // Natural upright canine sit: smooth back slope (~-42° forward from vertical so 0.35m front legs reach y=0),
+    // while chest bone (`spine2`) sits proud & upright (~-9° within [-15..+10°])!
+    spine0: [-0.68, 0, 0],
+    spine1: [-0.14, 0, 0],
+    spine2: [0.66, 0, 0],
+    neck: [0.16, 0, 0],
     head: [0.02, 0, 0],
-    tail0: [-0.1, 0.22, 0],
+    tail0: [0.0, 0.22, 0],
     tail1: [0.18, 0.22, 0],
     tail2: [0.14, 0.18, 0],
     ...extraRot,
   };
   return solveDogPose({
-    rootPos: [0, surfaceY - 0.2552, -0.02],
+    rootPos: [0, surfaceY - 0.2548, -0.02],
     rot: baseRot,
     ik: (bones) => {
       const pFL = new THREE.Vector3().setFromMatrixPosition(bones.upperLegFL.matrixWorld);
-      // Place front paws straight under the elbows so lower front legs are strictly vertical (<= 10°)
-      const frontZ = pFL.z - 0.072;
+      // Place front paws directly below elbows so lower front legs are strictly vertical (<= 15°)
+      const frontZ = pFL.z - 0.056;
       // Hind paws tucked right under the chest beside the front paws (<= 4 cm), hocks flat on floor!
-      const hindZ = frontZ + 0.035;
+      const hindZ = frontZ + 0.032;
       return {
         FL: frontIKOverride?.FL ?? {
           pawWorld: [0.092, surfaceY + FRONT_PAW_SOLE, frontZ],

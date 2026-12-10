@@ -147,7 +147,7 @@ export class OfficeCamera {
   resetToFilter(layout: OfficeLayout, filter: OfficeFilter, host: HTMLElement): void {
     this.updateFrustum(host);
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.058 : filter === "main" ? 0.05 : 0.058;
+    const margin = filter === "all" ? 0.044 : filter === "main" ? 0.045 : 0.052;
     this.activeBox = box;
     this.activeMargin = margin;
     const t = this.computeTargetForBox(box, margin);
@@ -184,7 +184,7 @@ export class OfficeCamera {
 
   flyToFilter(layout: OfficeLayout, filter: OfficeFilter, immediate = false): void {
     const box = layout.presetBoxes[filter];
-    const margin = filter === "all" ? 0.058 : filter === "main" ? 0.05 : 0.058;
+    const margin = filter === "all" ? 0.044 : filter === "main" ? 0.045 : 0.052;
     this.flyToBox(box, margin, 0.7, immediate);
   }
 

@@ -153,15 +153,17 @@ export class DogSoundGate {
     if (!this.settings.enabled) return deny("disabled");
     if (this.quickMuted || this.settings.volume <= 0) return deny("muted");
 
-    // Per-event toggle check
+    // Per-event toggle check (every sound kind maps to its own explicit settings toggle)
     const eventEnabled =
-      kind === "start" || kind === "wake"
+      kind === "start"
         ? this.settings.events.start
-        : kind === "done"
-          ? this.settings.events.done
-          : kind === "problem"
-            ? this.settings.events.problem
-            : this.settings.events.interact;
+        : kind === "wake"
+          ? this.settings.events.wake
+          : kind === "done"
+            ? this.settings.events.done
+            : kind === "problem"
+              ? this.settings.events.problem
+              : this.settings.events.interact;
     if (!eventEnabled) return deny("event-off");
 
     if (nowMs - this.openedAtMs < STARTUP_SILENCE_MS) return deny("startup-silence");

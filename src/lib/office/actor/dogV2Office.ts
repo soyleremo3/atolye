@@ -16,6 +16,8 @@
 import * as THREE from "three";
 import {
   getRoomFurnitureSurfaces,
+  OFFICE_DOG_SCALE,
+  officeDogScale,
   type AgentSlot,
   type RoomFurnitureSurfaces,
   type Vec3,
@@ -159,9 +161,9 @@ const MAX_SHADOW_INSTANCES = 48;
 function makeBlobShadowTex(): THREE.CanvasTexture {
   return makeCanvasTexture(64, 64, (g) => {
     const grad = g.createRadialGradient(32, 32, 4, 32, 32, 30);
-    grad.addColorStop(0, "rgba(24, 18, 12, 0.36)");
-    grad.addColorStop(0.55, "rgba(24, 18, 12, 0.16)");
-    grad.addColorStop(1, "rgba(24, 18, 12, 0)");
+    grad.addColorStop(0, "rgba(20, 14, 10, 0.44)");
+    grad.addColorStop(0.55, "rgba(20, 14, 10, 0.21)");
+    grad.addColorStop(1, "rgba(20, 14, 10, 0)");
     g.fillStyle = grad;
     g.fillRect(0, 0, 64, 64);
   });
@@ -272,12 +274,13 @@ export class DogV2OfficeManager {
           this.transitionActor(existing, displayState, nowMs);
         }
       } else {
-        const spec = selectDogVariant({
+        const baseSpec = selectDogVariant({
           id: agent.id,
           tier: slot.tier,
           department: slot.department,
           provider: agent.provider,
         });
+        const spec = { ...baseSpec, scale: officeDogScale(baseSpec.scale, slot.tier) };
         const dog = createDogV2(spec, { officeMode: true });
         // Tag every mesh for click/hover raycasting back to this agent
         dog.root.traverse((o) => {
@@ -312,7 +315,10 @@ export class DogV2OfficeManager {
           hovered: false,
           lodTick: idx % 4,
           lodAccumDt: 0,
-          sphere: new THREE.Sphere(new THREE.Vector3(surfaces.bedPos.x, surfaces.floorY + 0.45, surfaces.bedPos.z), 0.72),
+          sphere: new THREE.Sphere(
+            new THREE.Vector3(surfaces.bedPos.x, surfaces.floorY + 0.55, surfaces.bedPos.z),
+            0.78 * OFFICE_DOG_SCALE,
+          ),
         };
 
         this.snapInitial(actor, displayState, nowMs);
@@ -623,7 +629,7 @@ export class DogV2OfficeManager {
       }
 
       // 2. Frustum culling: hide off-screen dogs AND skip their animation mixer!
-      actor.sphere.center.set(actor.x, actor.surfaces.floorY + lift + 0.45, actor.z);
+      actor.sphere.center.set(actor.x, actor.surfaces.floorY + lift + 0.55, actor.z);
       const inFrustum = this.frustum.intersectsSphere(actor.sphere);
       actor.dog.root.visible = inFrustum;
       if (!inFrustum) {
@@ -641,14 +647,14 @@ export class DogV2OfficeManager {
               ? actor.surfaces.chairSeatY + lift + 0.004
               : floorY + 0.005;
         this.shadowPos.set(actor.x, shadowY, actor.z);
-        this.shadowScale.setScalar(actor.dog.spec.scale);
+        this.shadowScale.setScalar(actor.dog.spec.scale * 0.96);
         this.shadowMat4.compose(this.shadowPos, this.shadowQuat, this.shadowScale);
         this.shadowInst.setMatrixAt(shadowCount++, this.shadowMat4);
       }
 
       // 3. Distance / screen-size LOD: far/small dogs skip look-at & run at half rate (quarter rate while sleeping!)
       const approxPxH = 0.72 * actor.dog.spec.scale * pxPerWorldUnit;
-      const isHero = actor.hovered || actor.id === selectedId || approxPxH >= 56;
+      const isHero = actor.hovered || actor.id === selectedId || approxPxH >= 64;
       if (!isHero) {
         lodHalfCount++;
         const stride = actor.phase === "sleeping" ? 4 : 2;
@@ -788,6 +794,21 @@ export class DogV2OfficeManager {
 
   getActorCount(): number {
     return this.actors.size;
+  }
+
+  /** Computes each live dog's projected on-screen height (px) for the current camera & viewport. */
+  measureScreenHeights(camera: THREE.OrthographicCamera, hostH: number): Record<string, number> {
+    const out: Record<string, number> = {};
+    const v0 = new THREE.Vector3();
+    const v1 = new THREE.Vector3();
+    const h = Math.max(1, hostH);
+    for (const actor of this.actors.values()) {
+      const standH = 0.72 * actor.dog.spec.scale;
+      v0.set(actor.x, actor.surfaces.floorY, actor.z).project(camera);
+      v1.set(actor.x, actor.surfaces.floorY + standH, actor.z).project(camera);
+      out[actor.id] = +((Math.abs(v1.y - v0.y) * 0.5) * h).toFixed(1);
+    }
+    return out;
   }
 
   dispose(): void {

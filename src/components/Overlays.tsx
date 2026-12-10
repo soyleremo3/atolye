@@ -340,6 +340,10 @@ function SettingsDialog() {
                     <span>Başladı</span>
                   </label>
                   <label className="setting check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={ds.events.wake} disabled={!ds.enabled} onChange={(e) => patchEvent("wake", e.target.checked)} />
+                    <span>Uyanma</span>
+                  </label>
+                  <label className="setting check" style={{ margin: 0 }}>
                     <input type="checkbox" checked={ds.events.done} disabled={!ds.enabled} onChange={(e) => patchEvent("done", e.target.checked)} />
                     <span>Bitti</span>
                   </label>

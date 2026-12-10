@@ -266,10 +266,10 @@ export function buildSideHall(
   loungeLabel.position.set(loungeCenterX, floorY + 0.012, lr.z + lr.d + 0.44);
   g.add(loungeLabel);
 
-  // Low-profile dog beds (outer bolster rim + recessed soft inner pad) via InstancedMesh
-  const rimGeo = kit.trackGeometry(new THREE.TorusGeometry(0.21, 0.052, 10, 20));
+  // Low-profile dog beds (outer bolster rim + recessed soft inner pad) sized for scaled side dogs
+  const rimGeo = kit.trackGeometry(new THREE.TorusGeometry(0.265, 0.062, 10, 20));
   rimGeo.rotateX(-Math.PI / 2);
-  const padGeo = kit.cylGeo(0.19, 0.2, 0.045, 16);
+  const padGeo = kit.cylGeo(0.245, 0.255, 0.045, 16);
 
   const rimInst = new THREE.InstancedMesh(rimGeo, kit.mat(0xffffff, { roughness: 0.94 }), layout.cushions.length);
   const padInst = new THREE.InstancedMesh(padGeo, kit.mat(pal.cream, { roughness: 0.96 }), layout.cushions.length);
