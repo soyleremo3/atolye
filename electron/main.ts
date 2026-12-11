@@ -605,14 +605,11 @@ function registerIpc(): void {
       const p = await auditor.preflight(repo);
       if (p.decision !== "run" || !p.job || agents.isRunning()) return;
       const job = p.job;
+      // Bitince yeni bir tur: on kontrol durum.json'a bakip isi kapatir ya da (baslayamadiysa) sonra yeniden dener
       agents.startAuditor(cfg, (e) => {
         win?.webContents.send("agents:event", e);
-      }, job, () => {
-        void (async () => {
-          if (auditor.finishedOk(repo)) await auditor.markDone(repo, job.anahtar);
-          setTimeout(() => void background(), 2_000);
-        })();
-      });
+      }, job, () => setTimeout(() => void background(), 2_000));
+      await auditor.markStarted(repo, job.anahtar);
     } catch {
       /* ajan reposu secilmemis ya da on kontrol yok */
     } finally {

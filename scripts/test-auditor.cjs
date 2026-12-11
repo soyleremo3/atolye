@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const mod = require(path.resolve(process.argv[2]));
-const { claudeArgs, managerPrompt, startAuditor, isRunning, preflight, markDone, finishedOk, auditorPrompt, localRepoDirs, localManagerNeeded } = mod;
+const { claudeArgs, managerPrompt, startAuditor, isRunning, preflight, markDone, markStarted, ruleRoot, auditorDenyPaths, auditorPrompt, localRepoDirs, localManagerNeeded } = mod;
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-auditor-"));
 let failed = 0;
@@ -39,10 +39,11 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   check("yerel yonetici: yalniz bekleyen yerel mesajlar", JSON.stringify(localManagerNeeded(repo)) === '["board/mesaj/2026-12-15-auditor-manager-a.md"]');
   const mp = managerPrompt({ repoPath: repo, appPath: "" });
   check("yerel yonetici istemi once yerel mesajlari isler, denetciyi alt ajan yapmaz", /yerel: evet/.test(mp) && /never run it as a subagent/.test(mp) && !/Sonnet: design, data, auditor/.test(mp));
-  w(repo, "roller/auditor/durum.json", { state: "done" });
-  check("bitti okunur", finishedOk(repo) === true);
-  w(repo, "roller/auditor/durum.json", { state: "failed" });
-  check("hata bitti sayilmaz", finishedOk(repo) === false);
+  check("kural koku //c/... bicimi", ruleRoot("C:\\Users\\a b\\x") === "//c/Users/a b/x", ruleRoot("C:\\Users\\a b\\x"));
+  const deny = auditorDenyPaths(repo);
+  const v7 = ruleRoot(path.join(T, "ws", "v7"));
+  check("sinir B: oteki repoda kod klasoru ve kod dosyasi yasak", deny.includes(`Edit(${v7}/src/**)`) && deny.includes(`Edit(${v7}/**/*.json)`) && deny.includes(`Edit(${ruleRoot(path.join(T, "ws", "posts"))}/**/*.ts)`));
+  check("sinir B: .md yasak degil, ajan reposunda yalniz ANAYASA ve sahip notlari", !deny.some((d) => /\.md\)$/.test(d) && !/ANAYASA\.md|sahip-notlari\.md/.test(d)) && deny.includes(`Edit(${ruleRoot(path.join(repo, "ANAYASA.md"))})`));
 
   // 2) on kontrol sarmalayicisi: program yok / bozuk cikti -> idle
   check("program yoksa idle", (await preflight(repo)).decision === "idle");
@@ -58,14 +59,19 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
     fs.cpSync(path.join(src, "scripts"), path.join(real, "scripts"), { recursive: true });
     w(real, "package.json", { type: "module" });
     w(real, "state.md", "- paused: no\n");
-    w(real, "roller/auditor/takip.json", { slots: {}, starts: [], lastFindings: [], heads: {}, mesaj: {} });
+    w(real, ".atolye/denetci/takip.json", { slots: {}, starts: [], lastFindings: [], heads: {}, mesaj: {} });
     w(real, "board/inbox/2026-12-15-denetle.md", "---\nfor: auditor\nfrom: manager\n---\n# Denetle\n");
     const r = await preflight(real);
     check("gercek on kontrol: yonetici bileti -> run", r.decision === "run" && r.job && r.job.sebep === "bilet", JSON.stringify(r).slice(0, 300));
-    check("is dosyasi yazildi", fs.existsSync(path.join(real, "roller", "auditor", "is.json")));
+    check("is dosyasi PC'ye ozel klasorde", fs.existsSync(path.join(real, ".atolye", "denetci", "is.json")));
+    check("baslamadan sayilmaz: hala run", (await preflight(real)).decision === "run");
+    check("--started kaydeder", await markStarted(real, r.job.anahtar));
     const again = await preflight(real);
     check("ayni is 60 dk icinde ikinci kez baslamaz", again.decision === "idle", JSON.stringify(again));
-    check("--done is dosyasini siler", (await markDone(real, r.job.anahtar)) && !fs.existsSync(path.join(real, "roller", "auditor", "is.json")));
+    w(real, "roller/auditor/durum.json", { state: "done", lastRun: new Date(Date.now() + 60_000).toISOString() });
+    const closed = await preflight(real);
+    check("bitince sonraki on kontrol isi kapatir", /closed/.test(closed.reason) && !fs.existsSync(path.join(real, ".atolye", "denetci", "is.json")), JSON.stringify(closed));
+    check("--done elle de calisir", await markDone(real, r.job.anahtar));
   }
 
   // 4) sahte claude ile baslatma: Opus + medium + yerel repolar, tek ajan kilidi, kapanis
@@ -85,7 +91,9 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   const got = JSON.parse(fs.readFileSync(argsFile, "utf8")).join(" ");
   check("sahte claude: --model opus --effort medium", got.includes("--model opus --effort medium"), got);
   check("sahte claude: yerel repolar eklendi", got.includes(path.join(T, "ws", "v7")) && got.includes(path.join(T, "ws", "posts")), got);
-  check("sahte claude: build/kurulum/zorla gonderme yasak", /npm install\*/.test(got) && /git push --force\*/.test(got) && /rm -rf\*/.test(got));
+  check("sahte claude: build/surum/kurulum/zorla gonderme/git ayari yasak", /npm install\*/.test(got) && /git \* --force\*/.test(got) && /npm run release\*/.test(got) && /git config\*/.test(got) && /node scripts\/release\*/.test(got));
+  check("sahte claude: node yalniz repo betikleri", /Bash\(node scripts\/\*\)/.test(got) && !/Bash\(node \*\)/.test(got));
+  check("sahte claude: sinir B yol yasaklari geciyor", got.includes(`Edit(${v7}/src/**)`));
   check("kapanista onClose(ok) cagrilir ve kilit acilir", ok === true && !isRunning());
 
   fs.rmSync(T, { recursive: true, force: true });

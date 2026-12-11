@@ -8,7 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { runningRoles } from "./antigravity";
-import { auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
+import { auditorDenyPaths, auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
 
@@ -565,15 +565,15 @@ export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void, mod
 }
 
 // ------------------------------------------------------------------ denetci (rol 17+21+22, yerel, sahip 2026-12-12)
-/** Denetci: kendi araclari (alt ajan yok); bina, kurulum, zorla gonderme, silme yasak. */
-const AUDITOR_TOOLS = ROLE_TOOLS;
-const AUDITOR_DENY = withRtk("Bash(npm run build*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm publish*),Bash(git push --force*),Bash(git push -f*),Bash(git reset --hard*),Bash(git clean*),Bash(rm -rf*),Bash(eas *),Bash(npx eas*)");
+/** Denetci: kendi araclari (alt ajan yok), node yalniz repo betikleri; bina, surum, kurulum, zorla gonderme, git ayari, silme yasak. */
+const AUDITOR_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node scripts/*)`) + "," + GATE_RTK;
+export const AUDITOR_DENY = withRtk("Bash(npm run build*),Bash(npm run release*),Bash(npm run start:prod*),Bash(node scripts/release*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm publish*),Bash(git * --force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git -C *),Bash(git config*),Bash(git * --no-verify*),Bash(git reset --hard*),Bash(git clean*),Bash(git checkout -- *),Bash(git restore*),Bash(git branch -D*),Bash(git stash drop*),Bash(rm -rf*),Bash(eas *),Bash(npx eas*)");
 
 /** On kontrolun yazdigi is icin denetciyi baslatir: Opus, roster effort (medium), yerel repolar eklenir. */
 export function startAuditor(cfg: AgentsConfig, send: (e: RunEvent) => void, job: AuditorJob, onClose?: (ok: boolean) => void): string {
   const root = requireRepo(cfg);
   if (!existsSync(path.join(root, "roller", "auditor", "rol.md"))) throw new Error("Denetçi rolü bulunamadı");
-  return launch(cfg, "auditor", auditorPrompt(root, job), { model: "opus", effort: effortFor(root, "auditor") ?? "medium", allowed: AUDITOR_TOOLS, deny: AUDITOR_DENY, addDirs: localRepoDirs(root), onClose }, send);
+  return launch(cfg, "auditor", auditorPrompt(root, job), { model: "opus", effort: effortFor(root, "auditor") ?? "medium", allowed: AUDITOR_TOOLS, deny: [AUDITOR_DENY, ...auditorDenyPaths(root)].join(","), addDirs: localRepoDirs(root), onClose }, send);
 }
 
 export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; onClose?: (ok: boolean) => void };
