@@ -17,7 +17,7 @@ import { robotRuns, type AgyRun } from "./antigravity";
 /** Antigravity rolleri (Shoot dahil: PC'de git calistiramaz, kaydi buradan gider) ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz). */
 const AGY_ROLES = "ads|audience|budget|marketing|news|shoot|sponsor|store|tech";
 const SAFE = new RegExp(
-  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/shoot\\/pc\\/[^/]+\\.md|raporlar\\/(gunluk|haftalik|aylik)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
+  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/shoot\\/pc\\/[^/]+\\.md|roller\\/store\\/(plan\\.json|is\\.json|liste\\.md|taslak\\/[^/]+\\.md|(kaynak|denetim)\\/[^/]+\\.json)|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-store-[a-z0-9-]+\\.md|raporlar\\/(gunluk|haftalik|aylik|magaza)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
 );
 
 export const isSafePath = (p: string): boolean => SAFE.test(p);
@@ -100,14 +100,33 @@ async function runTruthSyncScript(root: string, offline = false): Promise<void> 
   lastTruthSyncMs = Date.now();
 }
 
+/**
+ * Magaza ajaninin (rol 7) is akisi: yapay zekasiz program siradaki isi yazar, biten taslagi kontrol edip yayinlar.
+ * "ilerlet" yalniz dosya isidir (git kilidi icinde); "ag" resmi sayfalari indirir, uzun surebilir, kilidin disinda kosar.
+ */
+async function storeStep(root: string, step: "ilerlet" | "ag"): Promise<boolean> {
+  const script = path.join(root, "scripts", "store", "akis.mjs");
+  if (!existsSync(script)) return true;
+  return (await run("node", [script, step], root, step === "ag" ? 15 * 60_000 : 25_000)).code === 0;
+}
+let storeNet: Promise<unknown> | null = null;
+
 /** Iki repoyu esitler (sirayla, git kilidiyle). Hata atmaz; durumu dondurur. */
-export function autoSync(cfg: AgentsConfig): Promise<SyncStatus> {
+export async function autoSync(cfg: AgentsConfig): Promise<SyncStatus> {
+  const st = await autoSyncLocked(cfg);
+  if (!isRunning()) storeNet ??= storeStep(requireRepo(cfg), "ag").catch(() => false).finally(() => { storeNet = null; });
+  return st;
+}
+
+function autoSyncLocked(cfg: AgentsConfig): Promise<SyncStatus> {
   return withGitLock(async () => {
     const root = requireRepo(cfg);
+    const storeOk = isRunning() || (await storeStep(root, "ilerlet").catch(() => false));
     if (!isRunning() && Date.now() - lastTruthSyncMs >= TRUTH_INTERVAL_MS) {
       await runTruthSyncScript(root, false).catch(() => undefined);
     }
     const a = await syncAgents(root);
+    if (!storeOk) a.r.text += " · Mağaza ajanının akışı çalışmadı (scripts/store/akis.mjs)";
     const app = cfg.appPath && existsSync(path.join(cfg.appPath, ".git")) ? await syncApp(cfg.appPath) : null;
     lastStatus = { agents: a.r, app, saved: a.saved, at: new Date().toISOString() };
     return lastStatus;
@@ -263,6 +282,7 @@ function kindOf(rel: string): string {
   const name = path.basename(rel);
   if (rel.startsWith("raporlar/gunluk/")) return "Günlük rapor";
   if (rel.startsWith("raporlar/aylik/")) return "Aylık rapor";
+  if (rel.startsWith("raporlar/magaza/")) return "Yayın ve telif";
   if (rel.startsWith("raporlar/haftalik/")) return name.startsWith("haberler-") ? "Haberler" : "Haftalık rapor";
   if (name.startsWith("critic-")) return "Eleştirmen";
   if (name.startsWith("media-")) return "Medya istemleri";
@@ -271,7 +291,7 @@ function kindOf(rel: string): string {
 
 export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
   const root = requireRepo(cfg);
-  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "board/results"];
+  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "board/results"];
   const files: string[] = [];
   for (const d of dirs) for (const n of await listMd(path.join(root, d))) files.push(`${d}/${n}`);
   // her dosyanin son kaydi: yazar (Claude = bulut) ve tarih; tek git cagrisi
@@ -290,7 +310,7 @@ export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
     const stat = await fs.stat(path.join(root, rel)).catch(() => null);
     const name = path.basename(rel);
     const isClaudeReport = rel.startsWith("raporlar/gunluk/") || (rel.startsWith("raporlar/haftalik/") && !name.startsWith("haberler-"));
-    const isAgyReport = name.startsWith("critic-") || name.startsWith("media-") || name.startsWith("haberler-");
+    const isAgyReport = name.startsWith("critic-") || name.startsWith("media-") || name.startsWith("haberler-") || rel.startsWith("raporlar/magaza/");
     out.push({
       rel,
       title: path.basename(rel, ".md"),

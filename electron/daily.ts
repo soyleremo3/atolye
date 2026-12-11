@@ -154,7 +154,7 @@ export async function daySummary(cfg: AgentsConfig, dayIn?: string): Promise<Day
 
   // 4) o gun yazilan sonuclar (son commit tarihi ya da, gonderilmediyse, dosya tarihi)
   const results: DayItem[] = [];
-  const dirs = ["board/results", "raporlar/haftalik", "raporlar/aylik"];
+  const dirs = ["board/results", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza"];
   const log = await run("git", ["-c", "core.quotePath=false", "log", `--after=${day}T00:00:00`, `--before=${nextDay(day)}T00:00:00`, "--format=%x1e%cI", "--name-only", "--diff-filter=AM", "--", ...dirs], root, 20_000);
   const when = new Map<string, string>();
   for (const block of log.out.split("\x1e").slice(1)) {
@@ -169,7 +169,7 @@ export async function daySummary(cfg: AgentsConfig, dayIn?: string): Promise<Day
   }
   for (const [rel, at] of when) {
     const name = path.basename(rel, ".md");
-    const tag = name.startsWith("critic-") ? "Eleştirmen" : name.startsWith("media-") ? "Medya" : name.startsWith("haberler-") ? "Haberler" : rel.startsWith("raporlar/") ? "Rapor" : "Araştırma";
+    const tag = name.startsWith("critic-") ? "Eleştirmen" : name.startsWith("media-") ? "Medya" : name.startsWith("haberler-") ? "Haberler" : rel.startsWith("raporlar/magaza/") ? "Yayın ve telif" : rel.startsWith("raporlar/") ? "Rapor" : "Araştırma";
     results.push({ text: name, at, rel, tag });
   }
 

@@ -87,8 +87,8 @@ const attempt = async (f) => { try { return { text: await f() }; } catch (e) { r
     check("teknoloji listesi acilir", /Technology list/.test(r.text || ""), JSON.stringify(r));
     check("baska dosya hala acilmaz", !!(await attempt(() => readDoc(cfg, "roller/tech/durum.json"))).error);
   }
-  for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
-  for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
+  for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json", "roller/store/plan.json", "roller/store/is.json", "roller/store/liste.md", "roller/store/taslak/tr-a.md", "roller/store/kaynak/tr-a.json", "roller/store/denetim/tr-a.json", "raporlar/magaza/01-a.md", "approvals/pending/2026-12-14-store-tr-a.md"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
+  for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md", "roller/store/rol.md", "roller/store/bolumler.json", "scripts/store/akis.mjs", "approvals/pending/2026-12-14-build.md", "approvals/decided/2026-12-14-store-tr-a.md"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
   fs.rmSync(T, { recursive: true, force: true });
   console.log(failed ? `${failed} hata` : "hepsi yesil");
   process.exitCode = failed ? 1 : 0;

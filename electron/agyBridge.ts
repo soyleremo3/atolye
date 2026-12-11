@@ -6,7 +6,7 @@
  *  1. Atolye ajan reposuna kucuk bir istek dosyasi yazar: .atolye/agy-now.json {id, which, at}.
  *  2. Antigravity'nin KENDI zamanlayicisi (belgelenmis "schedule" otomasyonu, sahip Automations
  *     sekmesinden acar) dakikada bir kucuk bir node betigi calistirir. Istek yoksa hicbir sey yapmaz,
- *     model kullanmaz. Istek varsa secilen otomasyonun (yalniz bilinen 4'u) kendi istemi ve modeliyle
+ *     model kullanmaz. Istek varsa secilen otomasyonun (yalniz bilinenler) kendi istemi ve modeliyle
  *     Antigravity'nin kendi araci `agentapi new-conversation` ile isi baslatir; sonucu
  *     .atolye/agy-now-result.json'a yazar.
  * Istem ve model her zaman o otomasyonun sidecar.json'undan okunur: istek dosyasi istem tasiyamaz.
@@ -17,11 +17,16 @@ import path from "node:path";
 import { agyRuns } from "./antigravity";
 
 export const BRIDGE_ID = "atolye-now";
-export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot"] as const;
+export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check"] as const;
 /** Shoot (rol 4) bilet ya da sahip cevabi gelince kendiliginden baslar; kota korumalari. */
 export const SHOOT_GAP_MIN = 15;
 export const SHOOT_LOCK_MIN = 180;
 export const SHOOT_DAILY_MAX = 6;
+/** Magaza (rol 7): roller/store/is.json'daki is icin en cok 3 deneme, denemeler arasi 90 dk, gunde 8 baslatma. */
+export const STORE_MAX_TRIES = 3;
+export const STORE_RETRY_MIN = 90;
+export const STORE_GAP_MIN = 5;
+export const STORE_DAILY_MAX = 8;
 export type BridgeTarget = (typeof BRIDGE_TARGETS)[number];
 /** Antigravity kapaliyken basilan istek, sonradan acilinca beklenmedik is baslatmasin. */
 const STALE_MIN = 10;
@@ -62,6 +67,10 @@ const STALE_MS = ${STALE_MIN} * 60 * 1000;
 const SHOOT_GAP_MS = ${SHOOT_GAP_MIN} * 60 * 1000;
 const SHOOT_LOCK_MS = ${SHOOT_LOCK_MIN} * 60 * 1000;
 const SHOOT_DAILY_MAX = ${SHOOT_DAILY_MAX};
+const STORE_MAX_TRIES = ${STORE_MAX_TRIES};
+const STORE_RETRY_MS = ${STORE_RETRY_MIN} * 60 * 1000;
+const STORE_GAP_MS = ${STORE_GAP_MIN} * 60 * 1000;
+const STORE_DAILY_MAX = ${STORE_DAILY_MAX};
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
 const home = process.env.ATOLYE_AGY_HOME || path.join(os.homedir(), ".gemini");
 const exe = process.env.ATOLYE_AGENTAPI_EXE || path.join(process.env.LOCALAPPDATA || "", "Programs", "Antigravity", "resources", "bin", "language_server.exe");
@@ -94,6 +103,11 @@ function manual() {
     const day = new Date().toISOString().slice(0, 10);
     fs.writeFileSync(autoF, JSON.stringify({ lastStart: new Date().toISOString(), day, count: (a.day === day ? a.count || 0 : 0) + 1, why: "sahip elle başlattı" }));
   }
+  if (r.which === "store" || r.which === "store-check") { // elle baslatma da denemelere sayilir: ayni is ikinci kez baslamaz
+    const job = read(path.join(REPO, "roller", "store", "is.json"));
+    if (!job || job.calistir !== r.which) return write({ ok: false, error: "Mağaza ajanının şu an böyle bir işi yok" });
+    return write(storeStart(job));
+  }
   write(start(r.which));
 }
 // 2) Shoot (rol 4, sahip karari 2026-12-09): yonetici "for: shoot" bileti yazinca, sahip Shoot'un sorusunu
@@ -122,8 +136,37 @@ function shootAuto() {
   fs.writeFileSync(autoF, JSON.stringify(Object.assign({ state: "starting" }, rec)));
   fs.writeFileSync(autoF, JSON.stringify(Object.assign(rec, start("shoot"))));
 }
+// 3) Magaza (rol 7, sahip karari 2026-12-11): roller/store/is.json'daki isi saati gelince baslatir (Pazartesi 18:40,
+//    yonetici bileti hemen). PC kapaliyken kacan is acilinca bir kez baslar. Is yoksa model kullanmaz.
+const storeF = () => path.join(REPO, ".atolye", "store-auto.json");
+const storeStarts = () => { const a = read(storeF()); return (a && Array.isArray(a.starts) ? a.starts : []); };
+function storeStart(job) {
+  const at = new Date().toISOString();
+  const save = (o) => fs.writeFileSync(storeF(), JSON.stringify({ starts: storeStarts().filter((s) => s.at !== at).concat([Object.assign({ anahtar: job.anahtar, which: job.calistir, at }, o)]).slice(-60) }));
+  fs.mkdirSync(path.dirname(storeF()), { recursive: true });
+  save({ ok: false, state: "starting" }); // once kaydet: ayni dakikada ikinci kez baslamasin
+  const r = start(job.calistir);
+  save(r);
+  return r;
+}
+function storeAuto() {
+  const job = read(path.join(REPO, "roller", "store", "is.json"));
+  if (!job || !job.anahtar || (job.calistir !== "store" && job.calistir !== "store-check")) return;
+  const now = Date.now();
+  if (!(now >= Date.parse(job.enErken))) return; // saati gelmedi (ya da tarih bozuk)
+  const out = read(path.join(REPO, String(job.bitis)));
+  if (out && out.bitti === true && out.deneme === job.deneme) return; // is bitmis, Atolye henuz islememis
+  const starts = storeStarts().map((s) => ({ k: s.anahtar, t: Date.parse(s.at) || 0 }));
+  const mine = starts.filter((s) => s.k === job.anahtar);
+  if (mine.length >= STORE_MAX_TRIES) return;
+  if (mine.some((s) => now - s.t < STORE_RETRY_MS)) return; // hala calisiyor olabilir
+  if (starts.some((s) => now - s.t < STORE_GAP_MS)) return;
+  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= STORE_DAILY_MAX) return;
+  storeStart(job);
+}
 manual();
 shootAuto();
+storeAuto();
 `;
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
@@ -147,7 +190,7 @@ export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentP
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine ve Shoot'un işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini başlatır.",
     // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
     agent_permissions: { workspace_uris: ws, access_grants: grants },
   };

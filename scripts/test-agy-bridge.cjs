@@ -117,4 +117,55 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   fs.writeFileSync(path.join(REPO, "board", "inbox", "2026-12-09-engine2.md"), "---\nfor: shoot\n---\n# e2\n");
   bridge();
   check("Shoot: günde en fazla 6 kez başlar", shootCalls() === 2);
+
+  // --- Mağaza (rol 7): is.json'daki iş, saati gelince ---
+  const HOUR = 3600000;
+  const side = (id, model, prompt) => {
+    fs.mkdirSync(path.join(HOME, "config", "sidecars", id), { recursive: true });
+    fs.writeFileSync(path.join(HOME, "config", "sidecars", id, "sidecar.json"), JSON.stringify({ args: ["CRON_TZ=Europe/Istanbul 0 4 1 1 *", "agentapi", "new-conversation", `--model=${model}`, "--", prompt] }));
+  };
+  side("store", "gemini-4-neon-high", "store run");
+  side("store-check", "claude-sonnet-5-5-medium", "store check");
+  fs.mkdirSync(path.join(REPO, "roller", "store", "kaynak"), { recursive: true });
+  const startsF = path.join(REPO, ".atolye", "store-auto.json");
+  const job = (o) => fs.writeFileSync(path.join(REPO, "roller", "store", "is.json"), JSON.stringify({ calistir: "store", anahtar: "bir#1#x", enErken: new Date(Date.now() - 60000).toISOString(), bitis: "roller/store/kaynak/bir.json", deneme: 1, ...o }));
+  const starts = (list) => fs.writeFileSync(startsF, JSON.stringify({ starts: list.map(([anahtar, ago]) => ({ anahtar, at: new Date(Date.now() - ago).toISOString(), ok: true })) }));
+  const log = () => JSON.parse(fs.readFileSync(startsF, "utf8")).starts;
+  const storeCalls = () => calls().filter((c) => /^store /.test(c[c.length - 1])).length;
+  const tick = () => { const n = storeCalls(); bridge(); return storeCalls() - n; };
+  check("Mağaza: is.json yokken başlamaz", tick() === 0);
+  job({ calistir: null });
+  check("Mağaza: iş yokken model kullanmaz", tick() === 0);
+  job({ enErken: new Date(Date.now() + HOUR).toISOString() });
+  check("Mağaza: saati gelmeden başlamaz", tick() === 0);
+  job({ enErken: "bozuk" });
+  check("Mağaza: bozuk tarihle başlamaz", tick() === 0);
+  job({ calistir: "critic" });
+  check("Mağaza: iş dosyası başka otomasyon başlatamaz", tick() === 0);
+  job({});
+  check("Mağaza: saati gelince kendi istemi ve modeliyle başlar", tick() === 1 && calls().at(-1)[1] === "--model=gemini-4-neon-high" && log().length === 1 && log()[0].ok === true && log()[0].anahtar === "bir#1#x", JSON.stringify(log()));
+  check("Mağaza: sonraki dakikada ikinci kez başlamaz", tick() === 0);
+  job({ calistir: "store-check", anahtar: "bir#2#x", bitis: "roller/store/denetim/bir.json", deneme: 2 });
+  check("Mağaza: araştırma başladıktan hemen sonra denetçi başlamaz (5 dk)", tick() === 0);
+  starts([["bir#1#x", 10 * 60000]]);
+  check("Mağaza: denetçi Sonnet ile başlar", tick() === 1 && calls().at(-1)[1] === "--model=claude-sonnet-5-5-medium");
+  job({}); starts([["bir#1#x", 2 * HOUR]]);
+  check("Mağaza: 90 dakika sonra bitmemişse yeniden dener", tick() === 1 && log().length === 2);
+  starts([["bir#1#x", 6 * HOUR], ["bir#1#x", 4 * HOUR], ["bir#1#x", 2 * HOUR]]);
+  check("Mağaza: aynı iş en çok 3 kez başlar", tick() === 0);
+  starts(Array.from({ length: 8 }, (_, i) => [`k${i}`, (i + 1) * HOUR]));
+  check("Mağaza: günde en çok 8 başlatma", tick() === 0);
+  starts([]);
+  fs.writeFileSync(path.join(REPO, "roller", "store", "kaynak", "bir.json"), JSON.stringify({ bolum: "bir", deneme: 1, bitti: true }));
+  check("Mağaza: biten iş yeniden başlamaz", tick() === 0);
+  job({ deneme: 2, anahtar: "bir#2#x" });
+  check("Mağaza: eski denemenin dosyası yeni denemeyi durdurmaz", tick() === 1);
+  // elle "Şimdi": saati beklemez ama sayaca girer; iş yoksa anlaşılır hata
+  fs.rmSync(path.join(REPO, "roller", "store", "kaynak", "bir.json")); starts([]);
+  job({ enErken: new Date(Date.now() + HOUR).toISOString() });
+  const ask = (id) => fs.writeFileSync(path.join(REPO, ".atolye", "agy-now.json"), JSON.stringify({ id, which: "store", at: new Date().toISOString() }));
+  ask("m1");
+  check("Mağaza: elle başlatma tek iş başlatır ve sayılır", tick() === 1 && result().ok === true && log().length === 1);
+  job({ calistir: null }); ask("m2");
+  check("Mağaza: iş yokken elle başlatma model kullanmaz, nedenini söyler", tick() === 0 && result().ok === false && /işi yok/.test(result().error), result().error);
 })();
