@@ -1,0 +1,95 @@
+// Onay + esitleme testi (npm run test:agents): gecici git repolariyla. Gercek repolara dokunmaz.
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const { decide, readDoc, isSafePath } = require(path.resolve(process.argv[2]));
+
+const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
+let failed = 0;
+const check = (name, ok, detail = "") => { console.log(`${ok ? "ok  " : "HATA"} ${name}${ok ? "" : ` :: ${detail}`}`); if (!ok) failed++; };
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const NAME = "2026-12-16-tech-edge-x.md";
+const BODY = `---\nfrom: tech\naction: tech\n---\n# Try Edge X?\n${Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n")}\n`;
+const ident = (dir) => { git(dir, "config", "user.name", "t"); git(dir, "config", "user.email", "t@t"); git(dir, "config", "core.autocrlf", "false"); };
+
+/** Uzak repo + sahibin kopyasi + "Telegram" kopyasi. */
+function setup(id) {
+  const base = path.join(T, id);
+  fs.mkdirSync(base);
+  const origin = path.join(base, "origin.git");
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  const pc = path.join(base, "pc");
+  git(base, "clone", "-q", origin, pc);
+  ident(pc);
+  for (const d of ["approvals/pending", "approvals/decided", "roller/tech"]) fs.mkdirSync(path.join(pc, d), { recursive: true });
+  fs.writeFileSync(path.join(pc, "approvals", "decided", ".gitkeep"), "");
+  fs.writeFileSync(path.join(pc, "approvals", "pending", NAME), BODY);
+  fs.writeFileSync(path.join(pc, "roster.json"), "{}");
+  fs.writeFileSync(path.join(pc, "roller", "tech", "liste.md"), "# Technology list\n");
+  fs.writeFileSync(path.join(pc, "other.txt"), "a\n");
+  git(pc, "checkout", "-q", "-B", "main"); git(pc, "add", "-A"); git(pc, "commit", "-qm", "0"); git(pc, "push", "-q", "-u", "origin", "main");
+  const bot = path.join(base, "bot");
+  // autocrlf kapali: yoksa "Telegram" kaydi other.txt'nin satir sonlarini da degistirir
+  git(base, "clone", "-q", "-c", "core.autocrlf=false", "-b", "main", origin, bot);
+  ident(bot);
+  return { pc, bot, cfg: { repoPath: pc, appPath: "" } };
+}
+function telegramDecides(bot) {
+  fs.writeFileSync(path.join(bot, "approvals", "decided", NAME), BODY.replace("---\n", "---\ndecision: rejected\ndecided: 2026-12-16T09:10:00+03:00\n"));
+  fs.rmSync(path.join(bot, "approvals", "pending", NAME));
+  git(bot, "add", "-A"); git(bot, "commit", "-qm", "telegram"); git(bot, "push", "-q");
+}
+const clean = (pc) => !fs.existsSync(path.join(pc, ".git", "rebase-merge")) && !fs.existsSync(path.join(pc, ".git", "rebase-apply"));
+const onGithub = (pc) => { git(pc, "fetch", "-q"); return git(pc, "show", `origin/main:approvals/decided/${NAME}`); };
+const attempt = async (f) => { try { return { text: await f() }; } catch (e) { return { error: e.message }; } };
+
+(async () => {
+  {
+    const { pc, cfg } = setup("normal");
+    const r = await attempt(() => decide(cfg, NAME, "approved", "costs $& a day"));
+    check("karar kaydedilir ve gonderilir", /gönderildi/.test(r.text || ""), JSON.stringify(r));
+    check("karar ve not GitHub'da", /^decision: approved$/m.test(onGithub(pc)) && onGithub(pc).includes("note: costs $& a day"), onGithub(pc).slice(0, 120));
+  }
+  {
+    const { pc, bot, cfg } = setup("telegram-once");
+    telegramDecides(bot);
+    fs.writeFileSync(path.join(pc, "other.txt"), "sahibin kaydedilmemis isi\n");
+    const r = await attempt(() => decide(cfg, NAME, "approved", ""));
+    check("Telegram'dan karar verilmisse soylenir", /zaten karar verilmiş/.test(r.error || ""), JSON.stringify(r));
+    check("ilk karar kalir", /^decision: rejected$/m.test(onGithub(pc)));
+    check("repo temiz, sahibin isi duruyor", clean(pc) && fs.readFileSync(path.join(pc, "other.txt"), "utf8").startsWith("sahibin"));
+  }
+  {
+    // Ayni saniyede: kontrolden sonra, gondermeden hemen once Telegram karari GitHub'a ulasir.
+    const { pc, bot, cfg } = setup("ayni-an");
+    fs.writeFileSync(path.join(bot, "approvals", "decided", NAME), BODY.replace("---\n", "---\ndecision: rejected\ndecided: 2026-12-16T09:10:00+03:00\n"));
+    fs.rmSync(path.join(bot, "approvals", "pending", NAME));
+    git(bot, "add", "-A"); git(bot, "commit", "-qm", "telegram");
+    const mark = path.join(T, "pushed").replace(/\\/g, "/");
+    fs.writeFileSync(path.join(pc, ".git", "hooks", "pre-push"), `#!/bin/sh\nif [ ! -f "${mark}" ]; then touch "${mark}"; unset GIT_DIR; git -C "${bot.replace(/\\/g, "/")}" push -q; fi\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(pc, "other.txt"), "sahibin kaydedilmemis isi\n");
+    const r = await attempt(() => decide(cfg, NAME, "approved", ""));
+    check("ayni anda iki karar: sahip bilgilendirilir", /zaten karar verilmiş/.test(r.error || ""), JSON.stringify(r));
+    check("ayni anda iki karar: ilk karar kalir", /^decision: rejected$/m.test(onGithub(pc)) && /^decision: rejected$/m.test(fs.readFileSync(path.join(pc, "approvals", "decided", NAME), "utf8")));
+    check("ayni anda iki karar: repo yarim kalmaz", clean(pc) && git(pc, "rev-list", "--count", "@{u}..HEAD") === "0");
+    check("ayni anda iki karar: sahibin isi duruyor", fs.readFileSync(path.join(pc, "other.txt"), "utf8").startsWith("sahibin"));
+  }
+  {
+    const { pc, cfg } = setup("internet-yok");
+    git(pc, "remote", "set-url", "origin", path.join(T, "yok.git"));
+    const r = await attempt(() => decide(cfg, NAME, "approved", ""));
+    check("internet yokken karar yerelde kalir", /Sonraki eşitlemede/.test(r.text || "") && fs.existsSync(path.join(pc, "approvals", "decided", NAME)) && clean(pc), JSON.stringify(r));
+  }
+  {
+    const { cfg } = setup("liste");
+    const r = await attempt(() => readDoc(cfg, "roller/tech/liste.md"));
+    check("teknoloji listesi acilir", /Technology list/.test(r.text || ""), JSON.stringify(r));
+    check("baska dosya hala acilmaz", !!(await attempt(() => readDoc(cfg, "roller/tech/durum.json"))).error);
+  }
+  for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
+  for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
+  fs.rmSync(T, { recursive: true, force: true });
+  console.log(failed ? `${failed} hata` : "hepsi yesil");
+  process.exitCode = failed ? 1 : 0;
+})();

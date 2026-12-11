@@ -111,14 +111,15 @@ Basketball APP ajan sistemini (gizli `soyleremo3/basketball-agents` reposu) tek 
 
 | Sekme | Ne yapar |
 |---|---|
-| Ofis | Her rol bir kart: model, takvim, son iş, sıradaki iş, takıldığı yer; görev tanımı ve defteri tek tıkla |
-| Onaylar | Ajanların önemli işler için sorduğu onaylar: **Onayla / Reddet** (+ not); şeritte rozet |
+| Ofis | Her rol bir kart: model, takvim, son iş, sıradaki iş, takıldığı yer; görev tanımı ve defteri tek tıkla; Yeni teknoloji ajanında ayrıca **Liste** (denenen, elenen, kullanılan teknolojiler) |
+| Onaylar | Ajanların önemli işler için sorduğu onaylar: **Onayla / Reddet** (+ not); şeritte rozet. Telegram'dan da karar verilebilir: GitHub'a ilk ulaşan karar geçerlidir, ikincisine "zaten karar verilmiş" denir |
 | Pano | İş panosu (bekleyen / yapılıyor / bitti / sonuçlar) ve **yeni görev** ekleme |
 | Raporlar | Günlük, haftalık, aylık raporlar |
 | Notlar | Ajanlara bilgi ver; hangi rollerin bilmesi gerektiğini seç |
 | Çalıştır | Acil işte bir rolü bu PC'de `claude -p` ile **hemen çalıştır** (Claude Pro kotası); aynı anda tek ajan |
 
 Klasörler kendiliğinden bulunur (`Masaüstü/Basketball APP/basketball-agents` ve `version6`); değilse sağ üstteki klasör düğmesinden seçilir. Görünüm açıkken 20 sn'de bir yenilenir, 5 dakikada bir `git pull` yapar; yazılan her karar/görev/not commit edilip gönderilir (internet yoksa sonraki eşitlemede).
+Git testi: `npm run test:agents` (geçici repolar; aynı anda iki karar, internet yok, eşitlenen dosyalar).
 Duman testi: `ATOLYE_AGENTS=<geçici ajan reposu> ATOLYE_SMOKE_PHASE=agents`.
 
 ## Güvenlik

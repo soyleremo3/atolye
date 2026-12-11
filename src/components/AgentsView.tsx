@@ -303,6 +303,7 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
                   <div className="ag-card-actions">
                     <button className="link-btn" onClick={() => onOpen(`${r.number} · ${r.name}: görev`, `roller/${r.id}/rol.md`)}>Görev</button>
                     <button className="link-btn" onClick={() => onOpen(`${r.number} · ${r.name}: defter`, `roller/${r.id}/defter.md`)}>Defter</button>
+                    {r.id === "tech" && <button className="link-btn" onClick={() => onOpen(`${r.number} · ${r.name}: teknoloji listesi`, `roller/${r.id}/liste.md`)}>Liste</button>}
                     {r.status === "active" && r.agent !== false && provider(r.model) === "claude" && <button className="link-btn" onClick={onRun}>Çalıştır</button>}
                   </div>
                 </div>

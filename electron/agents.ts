@@ -282,7 +282,7 @@ export async function snapshot(cfg: AgentsConfig) {
 /** Ajan reposundaki bir metin dosyasini okur (yalniz bilinen klasorler). */
 export async function readDoc(cfg: AgentsConfig, rel: string): Promise<string> {
   const root = requireRepo(cfg);
-  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter)\.md|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
+  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter|liste)\.md|raporlar\/(gunluk|haftalik|aylik)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
   const abs = path.resolve(root, rel);
   if (!ok || rel.includes("..") || !isInsideDir(root, abs)) throw new Error("Bu dosya okunamaz");
   return readText(abs);
@@ -296,9 +296,30 @@ export function withGitLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+const DECISION_COMMIT = /^chore\(approvals\): (approve|reject) /;
+
+/**
+ * Bulutu indirir. Ayni onaya once baska yerden (Telegram) karar verilmisse bu PC'nin onay kaydi birakilir:
+ * GitHub'a ilk ulasan karar gecerlidir. Baska her cakismada geri sarilir; repo asla yarim kalmaz.
+ */
+export async function pullRebase(root: string): Promise<{ code: number; out: string; dropped: number }> {
+  let r = await run("git", ["pull", "--rebase", "--autostash"], root, 90_000);
+  let dropped = 0;
+  while (r.code !== 0) {
+    const stopped = await run("git", ["log", "-1", "--format=%s", "REBASE_HEAD"], root, 10_000);
+    if (stopped.code !== 0 || !DECISION_COMMIT.test(stopped.out) || dropped >= 20) {
+      await run("git", ["rebase", "--abort"], root, 20_000);
+      return { ...r, dropped: 0 };
+    }
+    r = await run("git", ["rebase", "--skip"], root, 60_000);
+    dropped++;
+  }
+  return { ...r, dropped };
+}
+
 export async function sync(cfg: AgentsConfig): Promise<string> {
   const root = requireRepo(cfg);
-  const r = await withGitLock(() => run("git", ["pull", "--rebase", "--autostash"], root));
+  const r = await withGitLock(() => pullRebase(root));
   if (r.code !== 0) throw new Error(`Eşitleme olmadı (internet ya da git): ${r.out.slice(-300)}`);
   return r.out.trim().split("\n").pop() || "Güncel";
 }
@@ -316,7 +337,7 @@ async function commitPushNow(root: string, files: string[], message: string): Pr
   if (c.code !== 0) throw new Error(`git commit: ${c.out.slice(-200)}`);
   const p = await run("git", ["push"], root);
   if (p.code !== 0) {
-    const pr = await run("git", ["pull", "--rebase", "--autostash"], root);
+    const pr = await pullRebase(root);
     const p2 = pr.code === 0 ? await run("git", ["push"], root) : pr;
     if (p2.code !== 0) return "Kaydedildi ama gönderilemedi (internet yok?). Sonraki eşitlemede gönderilir.";
   }
@@ -333,17 +354,35 @@ const today = () => nowIso().slice(0, 10);
 const slug = (s: string) => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "is";
 
 export async function decide(cfg: AgentsConfig, name: string, decision: "approved" | "rejected", note: string): Promise<string> {
-  const root = requireRepo(cfg);
   if (!NAME.test(name) || !["approved", "rejected"].includes(decision)) throw new Error("Geçersiz onay");
+  const root = requireRepo(cfg);
+  return withGitLock(() => decideNow(root, name, decision, note));
+}
+
+async function alreadyDecided(file: string): Promise<Error> {
+  const d = /^decision: (\w+)/m.exec(await readText(file).catch(() => ""))?.[1];
+  return new Error(`Buna zaten karar verilmiş${d ? `: ${d === "approved" ? "onaylandı" : "reddedildi"}` : ""}. İlk karar geçerli.`);
+}
+
+async function decideNow(root: string, name: string, decision: "approved" | "rejected", note: string): Promise<string> {
   const from = path.join(root, "approvals", "pending", name);
+  const to = path.join(root, "approvals", "decided", name);
+  // Telegram'dan karar verilmis olabilir: once buluta bak (internet yoksa yerelde devam edilir)
+  await run("git", ["fetch", "--quiet"], root, 30_000);
+  if (existsSync(to) || (await run("git", ["cat-file", "-e", `@{u}:approvals/decided/${name}`], root, 10_000)).code === 0) {
+    if (!isRunning()) await pullRebase(root);
+    throw await alreadyDecided(to);
+  }
   const text = await fs.readFile(from, "utf8");
   const clean = String(note || "").replace(/[\r\n]+/g, " ").slice(0, 400);
   const extra = `decision: ${decision}\ndecided: ${nowIso()}${clean ? `\nnote: ${clean}` : ""}\n`;
-  const next = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n/, `---\n${extra}`) : `---\n${extra}---\n${text}`;
-  const to = path.join(root, "approvals", "decided", name);
+  const next = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n/, () => `---\n${extra}`) : `---\n${extra}---\n${text}`;
   await fs.writeFile(to, next, "utf8");
   await fs.rm(from);
-  return commitPush(root, [`approvals/pending/${name}`, `approvals/decided/${name}`], `chore(approvals): ${decision === "approved" ? "approve" : "reject"} ${name.replace(/\.md$/, "")}`);
+  const result = await commitPushNow(root, [`approvals/pending/${name}`, `approvals/decided/${name}`], `chore(approvals): ${decision === "approved" ? "approve" : "reject"} ${name.replace(/\.md$/, "")}`);
+  // Ayni anda Telegram'dan gelen karar once ulastiysa bizimki birakildi
+  if (!(await readText(to)).includes(extra.trimEnd())) throw await alreadyDecided(to);
+  return result;
 }
 
 export async function newTask(cfg: AgentsConfig, title: string, body: string, forWho: "claude" | "agy"): Promise<string> {
@@ -497,7 +536,7 @@ export function managerPrompt(cfg: AgentsConfig): string {
     "0. Run `npm run sync` and `node scripts/manager-preflight.mjs --owner-run --json` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.",
     "1. Read ANAYASA.md, durum/ozet.md, all 4 departmanlar/*/ozet.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the target app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md as an owner run: pick up to " + LOCAL_MAX_TASKS + " tasks, one after another. Set your durum.json to working and push at once.",
     "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). Gate = npm run typecheck, npm run lint and npm test in the target app repo. Push your commits to main (agents) and master (app).",
-    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker (Sonnet: quality, design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience, sponsor, store, tech) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself). Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
+    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker (Sonnet: quality, design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience, store) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket. Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
     "4. Commits: named files only, short English 'type(scope): summary', NO AI attribution of any kind. Zero spending (a usage-limit sign means stop). Never print, log or commit a token or secret; never invent facts; never touch version5, version2 or gereksizler.",
     "5. Always end by updating state.md (keep newest 10 lines per log), roller/manager/durum.json and raporlar/gunluk/<date>.md (say 'local owner run'), running `npm run sync && npm run check`, pushing both repos, then a short Turkish summary for the owner (max 6 lines): which task went to which agent, what finished, what waits for Antigravity or for the owner.",
   ].join("\n");

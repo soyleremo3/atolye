@@ -1675,6 +1675,13 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       const cards = await js(`document.querySelectorAll('.ag-card').length`);
       check("ajanlar: ofis kartları", cards === roles, `${cards}/${roles}`);
       await shot("ag-01-ofis");
+      await js(`[...document.querySelectorAll('.ag-card .link-btn')].filter(b => b.textContent.trim() === 'Liste').forEach((b, i, all) => all.length === 1 && b.click())`);
+      await wait(800);
+      const listDoc = await js(`document.querySelector('.ag-doc-backdrop')?.textContent || ''`);
+      check("ajanlar: teknoloji listesi açılır", /teknoloji listesi/.test(listDoc) && /REJECTED|Rejected/.test(listDoc), listDoc.slice(0, 120));
+      await shot("ag-01b-teknoloji-listesi");
+      await js(`document.querySelector('.ag-doc-backdrop')?.click()`);
+      await wait(400);
       const pending = readdirSync(path.join(repo, "approvals", "pending")).filter((n) => n.endsWith(".md"));
       const badge = await js(`document.querySelector('.ribbon-badge')?.textContent || '0'`);
       check("ajanlar: onay rozeti", Number(badge) === pending.length, `${badge}/${pending.length}`);

@@ -10,15 +10,17 @@
  */
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
-import { isRunning, listMd, postsCommits, readJson, requireRepo, run, withGitLock, type AgentsConfig } from "./agents";
+import { isRunning, listMd, postsCommits, pullRebase, readJson, requireRepo, run, withGitLock, type AgentsConfig } from "./agents";
 import { robotRuns, type AgyRun } from "./antigravity";
 
 // ---------------------------------------------------------------- otomatik esitleme
-/** Antigravity rolleri ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz). */
-const AGY_ROLES = "ads|audience|budget|marketing|news|sponsor|store|tech";
+/** Antigravity rolleri (Shoot dahil: PC'de git calistiramaz, kaydi buradan gider) ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz). */
+const AGY_ROLES = "ads|audience|budget|marketing|news|shoot|sponsor|store|tech";
 const SAFE = new RegExp(
-  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|raporlar\\/(gunluk|haftalik|aylik)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
+  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/shoot\\/pc\\/[^/]+\\.md|raporlar\\/(gunluk|haftalik|aylik)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
 );
+
+export const isSafePath = (p: string): boolean => SAFE.test(p);
 
 export type RepoSync = { ok: boolean; text: string; at: string };
 export type SyncStatus = { agents: RepoSync; app: RepoSync | null; saved: number; at: string };
@@ -59,9 +61,8 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
       if (c.code === 0) saved = mine.length;
     }
   }
-  const pull = await run("git", ["pull", "--rebase", "--autostash"], root, 90_000);
+  const pull = await pullRebase(root);
   if (pull.code !== 0) {
-    await run("git", ["rebase", "--abort"], root, 20_000);
     return { r: { ok: false, text: "İnternet yok ya da çakışma var; yerel dosyalar güvende, sonra yeniden denenecek", at }, saved };
   }
   const ahead = await run("git", ["rev-list", "--count", "@{u}..HEAD"], root, 10_000);
