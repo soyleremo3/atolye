@@ -283,6 +283,8 @@ function kindOf(rel: string): string {
   if (rel.startsWith("raporlar/gunluk/")) return "Günlük rapor";
   if (rel.startsWith("raporlar/aylik/")) return "Aylık rapor";
   if (rel.startsWith("raporlar/magaza/")) return "Yayın ve telif";
+  if (rel.startsWith("raporlar/kalite/")) return "Kalite raporu";
+  if (rel.startsWith("board/alarm/")) return "ACİL alarm";
   if (rel.startsWith("raporlar/haftalik/")) return name.startsWith("haberler-") ? "Haberler" : "Haftalık rapor";
   if (name.startsWith("critic-")) return "Eleştirmen";
   if (name.startsWith("media-")) return "Medya istemleri";
@@ -291,7 +293,7 @@ function kindOf(rel: string): string {
 
 export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
   const root = requireRepo(cfg);
-  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "board/results"];
+  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "raporlar/kalite", "board/alarm", "board/results"];
   const files: string[] = [];
   for (const d of dirs) for (const n of await listMd(path.join(root, d))) files.push(`${d}/${n}`);
   // her dosyanin son kaydi: yazar (Claude = bulut) ve tarih; tek git cagrisi
@@ -309,7 +311,7 @@ export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
     const info = seen.get(rel);
     const stat = await fs.stat(path.join(root, rel)).catch(() => null);
     const name = path.basename(rel);
-    const isClaudeReport = rel.startsWith("raporlar/gunluk/") || (rel.startsWith("raporlar/haftalik/") && !name.startsWith("haberler-"));
+    const isClaudeReport = rel.startsWith("raporlar/gunluk/") || rel.startsWith("raporlar/kalite/") || rel.startsWith("board/alarm/") || (rel.startsWith("raporlar/haftalik/") && !name.startsWith("haberler-"));
     const isAgyReport = name.startsWith("critic-") || name.startsWith("media-") || name.startsWith("haberler-") || rel.startsWith("raporlar/magaza/");
     out.push({
       rel,

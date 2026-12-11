@@ -491,6 +491,17 @@ export function modelFor(root: string, role: string): string | null {
   }
 }
 
+/** roster.json'daki "effort" (low / medium / high / xhigh / max) -> claude --effort; yoksa null (Claude'un varsayilani). */
+export function effortFor(root: string, role: string): string | null {
+  try {
+    const roster = JSON.parse(readFileSync(path.join(root, "roster.json"), "utf8")).roles as { id: string; effort?: string }[];
+    const e = roster.find((r) => r.id === role)?.effort ?? "";
+    return /^(low|medium|high|xhigh|max)$/.test(e) ? e : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Bu PC'de "rtk" kancasi (kullanici ayari) bazi komutlarin basina "rtk " ekler (git, gh, npm...);
  * kural eslesmesi bozulmasin diye her Bash kuralinin "rtk " bicimi de eklenir (izin ve yasak icin ayni).
@@ -518,37 +529,51 @@ const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${G
 export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
   if (!ROLE.test(role) || !existsSync(path.join(root, "roller", role, "rol.md"))) throw new Error("Bilinmeyen rol");
-  return launch(cfg, role, promptFor(role, task, cfg), { model: modelFor(root, role), allowed: ROLE_TOOLS }, send);
+  return launch(cfg, role, promptFor(role, task, cfg), { model: modelFor(root, role), effort: effortFor(root, role), allowed: ROLE_TOOLS }, send);
 }
 
 // ------------------------------------------------------------------ yerel yonetici (sahip tusu)
 /** Yerel yonetici en fazla bu kadar is alir (sahip, 2026-11-23). */
 export const LOCAL_MAX_TASKS = 5;
-/** Yonetici: alt ajanlari (auto-worker-opus / auto-worker / auto-scout) calistirir, kapiyi kosar, gonderir. */
+/** Yonetici: alt ajanlari (auto-worker-opus / auto-worker-quality / auto-worker / auto-scout) calistirir, kapiyi kosar, gonderir. */
 const MANAGER_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Agent,Task,Bash(cd *),Bash(git *),Bash(gh *),${GATE},Bash(node *)`) + "," + GATE_RTK;
 /** Asla: build, paket kurma (sahibin calisma kopyasi), zorla gonderme, geri alinamaz git temizligi. */
 const MANAGER_DENY = withRtk("Bash(npm run build*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(git push --force*),Bash(git push -f*),Bash(git reset --hard*),Bash(git clean*),Bash(eas *),Bash(npx eas*)");
 
-export function managerPrompt(cfg: AgentsConfig): string {
+/** "mail": mektup kutusu zili baslatti (board/zil/pc); yonetici yalniz alarm + mesaj isler, tam tur atmaz. */
+export type ManagerMode = "full" | "mail";
+
+export function managerPrompt(cfg: AgentsConfig, mode: ManagerMode = "full"): string {
   return [
+    ...(mode === "mail" ? ["MAIL-ONLY RUN: the agent mailbox bell (board/zil/pc) started you. After step 0, follow playbooks/manager.md mail mode only: handle board/alarm first, then the waiting board/mesaj messages (approve into tickets or reject), close and push. Do not pick any other task. If preflight says skip or idle, stop."] : []),
     "You are the manager (roles 11 + 23) of the Basketball APP agent system, started by the owner with the Atölye button on the owner's PC: a LOCAL OWNER RUN. Nobody answers questions during the run; decide by the rules.",
     `Agent repo (your working directory): ${cfg.repoPath}. Primary app repo (owner's working copy): ${cfg.appPath || "(see durum/ozet.md)"}.`,
     "0. Run `npm run sync` and `node scripts/manager-preflight.mjs --owner-run --json` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.",
     "1. Read ANAYASA.md, durum/ozet.md, all 4 departmanlar/*/ozet.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the target app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md as an owner run: pick up to " + LOCAL_MAX_TASKS + " tasks, one after another. Set your durum.json to working and push at once.",
     "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). Gate = npm run typecheck, npm run lint and npm test in the target app repo. Push your commits to main (agents) and master (app).",
-    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker (Sonnet: quality, design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket; release, copyright, age, data-law, tax and release-cost questions go to role 7 as a scored `for: store` ticket with `from: manager` (the bridge starts it; look in raporlar/magaza/ first). Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
+    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker-quality (Opus, effort medium: quality, when it cannot wait for its Wednesday cloud run), auto-worker (Sonnet: design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket; release, copyright, age, data-law, tax and release-cost questions go to role 7 as a scored `for: store` ticket with `from: manager` (the bridge starts it; look in raporlar/magaza/ first). Agents talk only through board/mesaj (board/mesaj/README.md): you alone approve a message into a ticket or reject it; open alarms in board/alarm come first. Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
     "4. Commits: named files only, short English 'type(scope): summary', NO AI attribution of any kind. Zero spending (a usage-limit sign means stop). Never print, log or commit a token or secret; never invent facts; never touch version5, version2 or gereksizler.",
     "5. Always end by updating state.md (keep newest 10 lines per log), roller/manager/durum.json and raporlar/gunluk/<date>.md (say 'local owner run'), running `npm run sync && npm run check`, pushing both repos, then a short Turkish summary for the owner (max 6 lines): which task went to which agent, what finished, what waits for Antigravity or for the owner.",
   ].join("\n");
 }
 
-export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void): string {
+export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void, mode: ManagerMode = "full"): string {
   const root = requireRepo(cfg);
   if (!existsSync(path.join(root, "roller", "manager", "rol.md"))) throw new Error("Yönetici rolü bulunamadı");
-  return launch(cfg, "manager", managerPrompt(cfg), { model: "opus", allowed: MANAGER_TOOLS, deny: MANAGER_DENY }, send);
+  return launch(cfg, "manager", managerPrompt(cfg, mode), { model: "opus", allowed: MANAGER_TOOLS, deny: MANAGER_DENY }, send);
 }
 
-type LaunchOpts = { model: string | null; allowed: string; deny?: string };
+export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string };
+
+/** claude -p argumanlari (kabuk yok; istem stdin'den). */
+export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--allowedTools", opts.allowed];
+  if (opts.deny) args.push("--disallowedTools", opts.deny);
+  if (opts.model) args.push("--model", opts.model);
+  if (opts.effort) args.push("--effort", opts.effort);
+  if (appPath && existsSync(appPath)) args.push("--add-dir", appPath);
+  return args;
+}
 
 function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpts, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
@@ -562,10 +587,7 @@ function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpt
     info.events.push(e);
     send(e);
   };
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--allowedTools", opts.allowed];
-  if (opts.deny) args.push("--disallowedTools", opts.deny);
-  if (opts.model) args.push("--model", opts.model);
-  if (cfg.appPath && existsSync(cfg.appPath)) args.push("--add-dir", cfg.appPath);
+  const args = claudeArgs(opts, cfg.appPath);
   // Kabuk kullanilmaz (argumanlar oldugu gibi gider); istem stdin'den verilir.
   // Testte sahte "claude" (ATOLYE_FAKE_CLAUDE=<node betigi>); gercek kotaya dokunmaz
   const fake = process.env.ATOLYE_SMOKE && process.env.ATOLYE_FAKE_CLAUDE;

@@ -19,6 +19,7 @@ import * as manager from "./manager";
 import * as agyBridge from "./agyBridge";
 import * as daily from "./daily";
 import * as notify from "./notify";
+import * as bell from "./bell";
 import {
   DEFAULT_DOG_SOUND_SETTINGS,
   sanitizeDogSoundSettings,
@@ -567,9 +568,26 @@ function registerIpc(): void {
       const st = await hub.autoSync(agentsCfg());
       win?.webContents.send("hub:synced", st);
       await notify.deliverNow(agentsCfg(), win).catch(() => undefined);
+      await ringBell();
     } catch {
       /* ajan reposu secilmemis */
     }
+  };
+  // Mektup kutusu zili (board/zil/pc): yeni mesaj/alarm gelince yerel yonetici yalniz posta kipinde baslar.
+  // Bulutta yonetici calisiyorsa beklenir (zil goruldu sayilmaz, sonraki bakista yeniden denenir).
+  const ringBell = async () => {
+    if (agents.isRunning()) return;
+    const cfg = agentsCfg();
+    const seenFile = path.join(app.getPath("userData"), "zil-seen.json");
+    const fresh = bell.pendingBells(agents.requireRepo(cfg), seenFile);
+    if (!fresh.length) return;
+    const st = await manager.status(cfg).catch(() => null);
+    if (st && (st.phase === "running" || st.phase === "starting")) return;
+    bell.markBellsSeen(seenFile, fresh);
+    agents.startManager(cfg, (e) => {
+      win?.webContents.send("agents:event", e);
+      if (e.kind === "end") setTimeout(() => void background(), 2_000);
+    }, "mail");
   };
   setTimeout(() => void background(), 8_000);
   setInterval(() => void background(), 3 * 60_000);
