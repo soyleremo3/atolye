@@ -1,7 +1,7 @@
 {
   "name": "atolye",
   "productName": "Atolye",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "Yazılımcılar için yerel çalışma alanı: notlar, kod parçaları, görev panosu, HTTP istemcisi ve geliştirici araçları",
   "author": "soyleremo3",
   "private": true,
@@ -14,7 +14,7 @@
     "start": "electron .",
     "dist": "npm run build && electron-builder --dir",
     "test:bridge": "esbuild electron/agyBridge.ts --bundle --platform=node --format=cjs --outfile=dist-test/agyBridge.cjs --log-level=warning && node scripts/test-agy-bridge.cjs dist-test/agyBridge.cjs",
-    "test:agents": "esbuild scripts/test-agents-entry.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/agents.cjs --log-level=warning && node scripts/test-agents-git.cjs dist-test/agents.cjs && node scripts/test-bell.cjs dist-test/agents.cjs",
+    "test:agents": "esbuild scripts/test-agents-entry.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-test/agents.cjs --log-level=warning && node scripts/test-agents-git.cjs dist-test/agents.cjs && node scripts/test-bell.cjs dist-test/agents.cjs && node scripts/test-auditor.cjs dist-test/agents.cjs",
     "test:office": "esbuild src/lib/office/layout.ts --bundle --platform=node --format=cjs --outfile=dist-test/officeLayout.cjs --log-level=warning && esbuild src/lib/office/actor/dogBrain.ts --bundle --platform=node --format=cjs --outfile=dist-test/dogBrain.cjs --log-level=warning && node scripts/test-office-layout.cjs dist-test/officeLayout.cjs dist-test/dogBrain.cjs"
   },
   "devDependencies": {

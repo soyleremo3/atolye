@@ -256,6 +256,11 @@ export async function robots(cfg: AgentsConfig): Promise<RobotView[]> {
   const mgrFile = path.join(root, "roller", "manager", "durum.json");
   const mgr = await readJson<{ state?: string; did?: string; lastRun?: string | null } | null>(mgrFile, null);
   const mgrAt = (await fs.stat(mgrFile).catch(() => null))?.mtimeMs ?? 0;
+  // Denetci bu PC'de calisiyorsa iki robot satiri da (Sali, Cumartesi) canli gorunsun
+  if (isRunning("auditor")) {
+    const at = new Date().toISOString();
+    for (const id of ["auditor", "auditor-sat"]) runs[id] = { sidecar: "", name: "Denetçi", state: "running", started: at, updated: at, model: "opus", note: "bu PC'de, sistemi denetliyor" };
+  }
   if (isRunning("manager")) {
     const at = new Date().toISOString();
     runs.manager = { sidecar: "", name: "Claude yönetici", state: "running", started: at, updated: at, model: "opus", note: "bu PC'de, işleri dağıtıyor" };
@@ -284,6 +289,7 @@ function kindOf(rel: string): string {
   if (rel.startsWith("raporlar/aylik/")) return "Aylık rapor";
   if (rel.startsWith("raporlar/magaza/")) return "Yayın ve telif";
   if (rel.startsWith("raporlar/kalite/")) return "Kalite raporu";
+  if (rel.startsWith("raporlar/denetim/")) return "Denetim raporu";
   if (rel.startsWith("board/alarm/")) return "ACİL alarm";
   if (rel.startsWith("raporlar/haftalik/")) return name.startsWith("haberler-") ? "Haberler" : "Haftalık rapor";
   if (name.startsWith("critic-")) return "Eleştirmen";
@@ -293,7 +299,7 @@ function kindOf(rel: string): string {
 
 export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
   const root = requireRepo(cfg);
-  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "raporlar/kalite", "board/alarm", "board/results"];
+  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "raporlar/kalite", "raporlar/denetim", "board/alarm", "board/results"];
   const files: string[] = [];
   for (const d of dirs) for (const n of await listMd(path.join(root, d))) files.push(`${d}/${n}`);
   // her dosyanin son kaydi: yazar (Claude = bulut) ve tarih; tek git cagrisi

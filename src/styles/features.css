@@ -150,6 +150,7 @@ button.hub-pill:hover { background: var(--bg-hover); }
 .hub-manager-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hub-manager-go { font-size: 14px; padding: 8px 14px; gap: 8px; }
 .hub-manager-go kbd { background: color-mix(in srgb, #fff 18%, transparent); border-color: transparent; color: inherit; }
+.hub-manager-yerel { margin-top: 10px; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, #e0a100 55%, var(--border)); background: color-mix(in srgb, #e0a100 10%, transparent); font-size: 13px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .hub-manager-confirm, .hub-manager-setup { margin-top: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .hub-manager-confirm p, .hub-manager-setup p { margin: 0 0 6px; }
 .hub-manager-confirm ul, .hub-manager-setup ol { margin: 4px 0 10px; padding-left: 20px; line-height: 1.55; }

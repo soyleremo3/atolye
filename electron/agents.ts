@@ -8,6 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { runningRoles } from "./antigravity";
+import { auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
 
@@ -551,7 +552,7 @@ export function managerPrompt(cfg: AgentsConfig, mode: ManagerMode = "full"): st
     "0. Run `npm run sync` and `node scripts/manager-preflight.mjs --owner-run --json` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.",
     "1. Read ANAYASA.md, durum/ozet.md, all 4 departmanlar/*/ozet.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the target app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md as an owner run: pick up to " + LOCAL_MAX_TASKS + " tasks, one after another. Set your durum.json to working and push at once.",
     "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). Gate = npm run typecheck, npm run lint and npm test in the target app repo. Push your commits to main (agents) and master (app).",
-    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker-quality (Opus, effort medium: quality, when it cannot wait for its Wednesday cloud run), auto-worker (Sonnet: design, data, auditor, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket; release, copyright, age, data-law, tax and release-cost questions go to role 7 as a scored `for: store` ticket with `from: manager` (the bridge starts it; look in raporlar/magaza/ first). Agents talk only through board/mesaj (board/mesaj/README.md): you alone approve a message into a ticket or reject it; open alarms in board/alarm come first. Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
+    "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker-quality (Opus, effort medium: quality, when it cannot wait for its Wednesday cloud run), auto-worker (Sonnet: design, data, reporter) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. Research & growth decision briefs (ads, budget, marketing, audience) go to Antigravity as scored `for: agy` tickets in board/inbox (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket; release, copyright, age, data-law, tax and release-cost questions go to role 7 as a scored `for: store` ticket with `from: manager` (the bridge starts it; look in raporlar/magaza/ first). Agents talk only through board/mesaj (board/mesaj/README.md): you alone approve a message into a ticket or reject it; open alarms in board/alarm come first, then messages marked `yerel: evet` (problems in repos that exist only on this PC, sent by the auditor: you are the only manager who can see them). The auditor runs by itself on this PC (Tue 18:30, Sat 15:00); give it work with a `for: auditor` ticket, never run it as a subagent. Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
     "4. Commits: named files only, short English 'type(scope): summary', NO AI attribution of any kind. Zero spending (a usage-limit sign means stop). Never print, log or commit a token or secret; never invent facts; never touch version5, version2 or gereksizler.",
     "5. Always end by updating state.md (keep newest 10 lines per log), roller/manager/durum.json and raporlar/gunluk/<date>.md (say 'local owner run'), running `npm run sync && npm run check`, pushing both repos, then a short Turkish summary for the owner (max 6 lines): which task went to which agent, what finished, what waits for Antigravity or for the owner.",
   ].join("\n");
@@ -563,7 +564,19 @@ export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void, mod
   return launch(cfg, "manager", managerPrompt(cfg, mode), { model: "opus", allowed: MANAGER_TOOLS, deny: MANAGER_DENY }, send);
 }
 
-export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string };
+// ------------------------------------------------------------------ denetci (rol 17+21+22, yerel, sahip 2026-12-12)
+/** Denetci: kendi araclari (alt ajan yok); bina, kurulum, zorla gonderme, silme yasak. */
+const AUDITOR_TOOLS = ROLE_TOOLS;
+const AUDITOR_DENY = withRtk("Bash(npm run build*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm publish*),Bash(git push --force*),Bash(git push -f*),Bash(git reset --hard*),Bash(git clean*),Bash(rm -rf*),Bash(eas *),Bash(npx eas*)");
+
+/** On kontrolun yazdigi is icin denetciyi baslatir: Opus, roster effort (medium), yerel repolar eklenir. */
+export function startAuditor(cfg: AgentsConfig, send: (e: RunEvent) => void, job: AuditorJob, onClose?: (ok: boolean) => void): string {
+  const root = requireRepo(cfg);
+  if (!existsSync(path.join(root, "roller", "auditor", "rol.md"))) throw new Error("Denetçi rolü bulunamadı");
+  return launch(cfg, "auditor", auditorPrompt(root, job), { model: "opus", effort: effortFor(root, "auditor") ?? "medium", allowed: AUDITOR_TOOLS, deny: AUDITOR_DENY, addDirs: localRepoDirs(root), onClose }, send);
+}
+
+export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; onClose?: (ok: boolean) => void };
 
 /** claude -p argumanlari (kabuk yok; istem stdin'den). */
 export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
@@ -571,7 +584,8 @@ export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
   if (opts.deny) args.push("--disallowedTools", opts.deny);
   if (opts.model) args.push("--model", opts.model);
   if (opts.effort) args.push("--effort", opts.effort);
-  if (appPath && existsSync(appPath)) args.push("--add-dir", appPath);
+  const dirs = [...(appPath && existsSync(appPath) ? [appPath] : []), ...(opts.addDirs ?? [])];
+  for (const d of dirs.filter((d, i) => dirs.findIndex((x) => path.resolve(x) === path.resolve(d)) === i)) args.push("--add-dir", d);
   return args;
 }
 
@@ -631,6 +645,11 @@ function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpt
     emit("end", code === 0 ? "bitti" : `hata (çıkış ${code})`);
     current = null;
     void saveRuns(root);
+    try {
+      opts.onClose?.(code === 0);
+    } catch {
+      /* kapanis isi calismanin sonucunu bozmaz */
+    }
   });
   return id;
 }

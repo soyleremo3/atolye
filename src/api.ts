@@ -221,6 +221,8 @@ type AtolyeApi = {
     status(): Promise<SyncStatus | null>;
     robots(): Promise<RobotView[]>;
     reports(): Promise<ReportItem[]>;
+    /** Yalniz bu PC'deki repolara ait, yonetici bekleyen denetci mesajlari (board/mesaj, yerel: evet). */
+    localManagerNeeded(): Promise<string[]>;
     truth(refresh: boolean): Promise<LiveTruth>;
     saveUsage(service: string, pct: number | null, note: string): Promise<LiveTruth>;
     github(force: boolean): Promise<GhInfo>;

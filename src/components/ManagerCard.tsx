@@ -7,7 +7,7 @@
  * Ikinci secenek: ayni yoneticiyi bulutta baslatmak (rutin anahtari gerekir).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Cloud, ExternalLink, KeyRound, Laptop, ListChecks, Loader2, Play, ShieldCheck, Square, Trash2, UserCog } from "lucide-react";
+import { AlertTriangle, Cloud, ExternalLink, KeyRound, Laptop, ListChecks, Loader2, Play, ShieldCheck, Square, Trash2, UserCog } from "lucide-react";
 import { api, type AgentRun, type ManagerStatus } from "../api";
 import { takeManagerRun, useManagerRun } from "../lib/managerRunState";
 import { toast } from "../store";
@@ -20,6 +20,8 @@ type Mode = "local" | "cloud";
 export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; onAfterRun: () => void; onWatch: () => void }) {
   const [st, setSt] = useState<ManagerStatus | null>(null);
   const [local, setLocal] = useState<AgentRun | null>(null);
+  // Denetcinin "yerel Yonetici gerekli" mesajlari: yalniz bu PC'deki repolar, bulut goremez (sahip 2026-12-12)
+  const [yerel, setYerel] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<Mode | null>(null);
   const [busy, setBusy] = useState(false);
   const [setup, setSetup] = useState(false);
@@ -27,8 +29,9 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
   const request = useManagerRun((s) => s.pending);
 
   const load = useCallback(async () => {
-    const [s, runs] = await Promise.all([api.manager.status().catch(() => null), api.agents.runs().catch(() => [] as AgentRun[])]);
+    const [s, runs, y] = await Promise.all([api.manager.status().catch(() => null), api.agents.runs().catch(() => [] as AgentRun[]), api.hub.localManagerNeeded().catch(() => [] as string[])]);
     setSt(s);
+    setYerel(y);
     setLocal(runs.find((r) => r.role === "manager") ?? null);
     return s;
   }, []);
@@ -120,6 +123,12 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
           </button>
         </div>
       </div>
+
+      {yerel.length > 0 && !anyRunning && (
+        <div className="hub-manager-yerel" role="status">
+          <AlertTriangle size={14} /> <b>Yerel Yönetici gerekli ({yerel.length} madde).</b> Denetçi yalnız bu bilgisayardaki bir repoda kod sorunu buldu; buluttaki yönetici onu göremez. <i>Yöneticiyi çalıştır</i> ile başlat, önce bunları işler.
+        </div>
+      )}
 
       {confirm && st && (
         <div className="hub-manager-confirm" role="dialog" aria-label="Yöneticiyi çalıştır">

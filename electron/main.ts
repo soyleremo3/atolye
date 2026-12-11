@@ -20,6 +20,7 @@ import * as agyBridge from "./agyBridge";
 import * as daily from "./daily";
 import * as notify from "./notify";
 import * as bell from "./bell";
+import * as auditor from "./auditor";
 import {
   DEFAULT_DOG_SOUND_SETTINGS,
   sanitizeDogSoundSettings,
@@ -569,6 +570,7 @@ function registerIpc(): void {
       win?.webContents.send("hub:synced", st);
       await notify.deliverNow(agentsCfg(), win).catch(() => undefined);
       await ringBell();
+      await auditorTick();
     } catch {
       /* ajan reposu secilmemis */
     }
@@ -589,11 +591,40 @@ function registerIpc(): void {
       if (e.kind === "end") setTimeout(() => void background(), 2_000);
     }, "mail");
   };
+  // Denetci (rol 17+21+22, sahip 2026-12-12): Sali 18:30 + Cumartesi 15:00, kacan yuva acilinca bir kez, yonetici bileti hemen.
+  // Karar 0 tokenli on kontrolde (scripts/auditor/onkontrol.mjs); is yoksa model acilmaz. Yonetici (yerel ya da bulut) calisirken beklenir.
+  let auditorBusy = false;
+  const auditorTick = async () => {
+    if (auditorBusy || agents.isRunning()) return;
+    auditorBusy = true;
+    try {
+      const cfg = agentsCfg();
+      const repo = agents.requireRepo(cfg);
+      const st = await manager.status(cfg).catch(() => null);
+      if (st && (st.phase === "running" || st.phase === "starting")) return;
+      const p = await auditor.preflight(repo);
+      if (p.decision !== "run" || !p.job || agents.isRunning()) return;
+      const job = p.job;
+      agents.startAuditor(cfg, (e) => {
+        win?.webContents.send("agents:event", e);
+      }, job, () => {
+        void (async () => {
+          if (auditor.finishedOk(repo)) await auditor.markDone(repo, job.anahtar);
+          setTimeout(() => void background(), 2_000);
+        })();
+      });
+    } catch {
+      /* ajan reposu secilmemis ya da on kontrol yok */
+    } finally {
+      auditorBusy = false;
+    }
+  };
   setTimeout(() => void background(), 8_000);
   setInterval(() => void background(), 3 * 60_000);
   handle("hub:status", () => hub.getSyncStatus());
   handle("hub:robots", () => hub.robots(agentsCfg()));
   handle("hub:reports", () => hub.allReports(agentsCfg()));
+  handle("hub:localManagerNeeded", () => auditor.localManagerNeeded(agents.requireRepo(agentsCfg())));
   handle("hub:truth", (refresh: boolean) => hub.liveTruth(agentsCfg(), !!refresh));
   handle("hub:saveUsage", (service: string, pct: number | null, note: string) => hub.saveManualUsage(agentsCfg(), String(service), pct, String(note ?? "")));
   handle("notify:status", () => notify.status());
