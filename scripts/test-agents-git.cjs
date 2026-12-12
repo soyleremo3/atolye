@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, readDoc, isSafePath, waitsForManager } = require(path.resolve(process.argv[2]));
+const { decide, readDoc, isSafePath, waitsForManager, bridgeLive } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -92,5 +92,25 @@ const attempt = async (f) => { try { return { text: await f() }; } catch (e) { r
   for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md", "roller/store/rol.md", "roller/store/bolumler.json", "scripts/store/akis.mjs", "approvals/pending/2026-12-14-build.md", "approvals/decided/2026-12-14-store-tr-a.md", "board/mesaj/README.md", "board/zil/ayar.json", "tasarim/2026-12-20-yavas-telefon/sonra.html", "tasarim/tur.json", "tasarim/x/../../a.png", "roller/growth/rol.md", "roller/growth/kaynaklar.json", "scripts/growth/akis.mjs", "roller/marketing/durum.json", "roller/growth/taslak/x/y.md", "roller/news/rol.md", "roller/news/kaynaklar.json", "scripts/news/akis.mjs"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
   fs.rmSync(T, { recursive: true, force: true });
   console.log(failed ? `${failed} hata` : "hepsi yesil");
+  // Kopru (rol 10): ofiste canli durum (sahip 2026-12-12)
+  const AGY = path.join(T, "agy"), BR = path.join(T, "br");
+  process.env.ATOLYE_AGY_HOME = AGY;
+  fs.mkdirSync(path.join(BR, ".atolye"), { recursive: true });
+  let b = await bridgeLive(BR);
+  check("kopru kurulu degilse ofiste uyari", b.state === "blocked" && /kurulu değil/.test(b.did), JSON.stringify(b));
+  fs.mkdirSync(path.join(AGY, "config", "sidecars", "atolye-now"), { recursive: true });
+  fs.writeFileSync(path.join(AGY, "config", "sidecars", "atolye-now", "sidecar.json"), "{}");
+  fs.writeFileSync(path.join(AGY, "config", "sidecars", "atolye-now", "atolye-now.cjs"), "");
+  b = await bridgeLive(BR);
+  check("kopru kapaliysa ofiste uyari ve nasil acilacagi", b.state === "blocked" && /kapalı/.test(b.did) && /Automations/.test(b.blockedOn), JSON.stringify(b));
+  fs.writeFileSync(path.join(AGY, "config", "config.json"), JSON.stringify({ sidecars: { "atolye-now": { enabled: true } } }));
+  fs.writeFileSync(path.join(BR, ".atolye", "growth-auto.json"), JSON.stringify({ starts: [{ anahtar: "a#1", at: "2026-12-12T18:37:19.225Z", ok: true, state: "started" }] }));
+  fs.writeFileSync(path.join(BR, ".atolye", "news-auto.json"), JSON.stringify({ starts: [{ anahtar: "b#1", at: "2026-12-12T18:38:00.000Z", ok: true, state: "started" }] }));
+  b = await bridgeLive(BR);
+  check("kopru acik: son baslattigi is ve saati", b.state === "done" && /Kurulu ve açık · son başlattığı: Haberler/.test(b.did) && b.lastRun === "2026-12-12T18:38:00.000Z", JSON.stringify(b));
+  fs.writeFileSync(path.join(BR, ".atolye", "store-auto.json"), JSON.stringify({ starts: [{ anahtar: "c#1", which: "store", at: "2026-12-12T19:00:00.000Z", ok: false, error: "Antigravity işi başlatamadı: x" }] }));
+  b = await bridgeLive(BR);
+  check("kopru isi baslatamadiysa ofiste uyari", b.state === "blocked" && /Mağaza/.test(b.did) && /BAŞLATAMADI/.test(b.did) && /başlatamadı/.test(b.blockedOn), JSON.stringify(b));
+  delete process.env.ATOLYE_AGY_HOME;
   process.exitCode = failed ? 1 : 0;
 })();

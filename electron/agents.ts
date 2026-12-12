@@ -8,6 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { runningRoles } from "./antigravity";
+import { bridgeStatus } from "./agyBridge";
 import { auditorDenyPaths, auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
@@ -176,24 +177,20 @@ async function evidence(root: string, appPath: string, id: string): Promise<{ at
     const c = (await postsCommits(root)).find((x) => /^(Queue |Publish 20)/.test(x.subject));
     return c ? { at: c.at, did: c.subject.startsWith("Publish") ? `LinkedIn'de paylaşıldı: ${c.subject.slice(8)}` : `Gönderi hazırlandı: ${c.subject.slice(6)}` } : null;
   }
-  if (id === "reporter" || id === "news") {
-    const names = (await listMd(path.join(root, "raporlar", "haftalik"))).filter((n) => n.startsWith("haberler-") === (id === "news"));
+  if (id === "reporter") {
+    const names = (await listMd(path.join(root, "raporlar", "haftalik"))).filter((n) => !n.startsWith("haberler-"));
     if (!names.length) return null;
     const rel = `raporlar/haftalik/${names[0]}`;
     const g = await gitLast(root, [rel]);
     const st = !g ? await fs.stat(path.join(root, rel)).catch(() => null) : null;
     const at = g?.at ?? (st ? new Date(st.mtimeMs).toISOString() : "");
-    return at ? { at, did: `${id === "news" ? "Haftalık haberler" : "Haftalık rapor"} yazıldı: ${names[0].replace(/\.md$/, "")}` } : null;
+    return at ? { at, did: `Haftalık rapor yazıldı: ${names[0].replace(/\.md$/, "")}` } : null;
   }
   if (id === "build") {
     const state = await readText(path.join(root, "state.md"));
     const sec = state.split(/^## Build decision log\b/m)[1] ?? "";
     const m = /^-\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}):\s+(.+)$/m.exec(sec);
     return m ? { at: `${m[1]}T${m[2]}:00+03:00`, did: m[3].trim() } : null;
-  }
-  if (id === "bridge") {
-    const g = await gitLast(root, ["board"]);
-    return g ? { at: g.at, did: g.subject } : null;
   }
   if (id === "info") {
     const g = (await gitLast(appPath, ["CLAUDE.md", "README.md", "RULES.md", "docs"])) ?? (await gitLast(root, ["ANAYASA.md", "defter/genel.md", "state.md"]));
@@ -212,6 +209,30 @@ async function evidence(root: string, appPath: string, id: string): Promise<{ at
     return g ? { at: g.at, did: g.subject } : null;
   }
   return null;
+}
+
+const BRIDGE_AD: Record<string, string> = { shoot: "Shoot", store: "Mağaza", "store-check": "Mağaza denetçisi", growth: "Büyüme", news: "Haberler", "news-and-learning": "Haberler", "google-task-taker": "Görev alıcı", critic: "Eleştirmen", "media-prompts": "Medya" };
+
+/** Koprunun ofisteki durumu: kurulu ve acik mi, en son neyi baslatti, basaramadi mi. */
+export async function bridgeLive(root: string): Promise<Record<string, unknown>> {
+  const st = await bridgeStatus(root);
+  const starts: { who: string; at: string; ok: boolean; error?: string }[] = [];
+  const add = (who: string, s: any) => { if (s?.at && s.state !== "starting") starts.push({ who, at: String(s.at), ok: s.ok !== false, error: s.error }); };
+  for (const who of ["growth", "news", "store"]) {
+    const f = await readJson<{ starts?: any[] } | null>(path.join(root, ".atolye", `${who}-auto.json`), null);
+    for (const s of f?.starts ?? []) add(who === "store" ? String(s.which || "store") : who, s);
+  }
+  const shoot = await readJson<any>(path.join(root, ".atolye", "shoot-auto.json"), null);
+  if (shoot) add("shoot", { ...shoot, at: shoot.lastStart });
+  if (st.result) add(String(st.result.which), st.result);
+  const last = starts.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  const when = last ? new Date(last.at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const son = last ? `son başlattığı: ${BRIDGE_AD[last.who] ?? last.who} (${when})` : "henüz bir iş başlatmadı";
+  const base = { role: "bridge", number: "10", model: "none", lastRun: last?.at ?? null, next: "Dakikada bir bakar; iş yoksa model kullanmaz" };
+  if (!st.installed) return { ...base, state: "blocked", did: "Köprü kurulu değil", blockedOn: "Merkez → Köprüyü kur" };
+  if (!st.enabled) return { ...base, state: "blocked", did: "Köprü kapalı", blockedOn: "Antigravity → Automations → 'Atölye: şimdi çalıştır' → aç" };
+  if (last && !last.ok) return { ...base, state: "blocked", did: `Kurulu ve açık · ${son} · BAŞLATAMADI`, blockedOn: String(last.error || "Antigravity işi başlatamadı").slice(0, 160) };
+  return { ...base, state: "done", did: `Kurulu ve açık · ${son}`, blockedOn: "" };
 }
 
 const STALE_WORKING_MS = 3 * 60 * 60_000;
@@ -242,6 +263,8 @@ export async function snapshot(cfg: AgentsConfig) {
         did: `Bu PC'de çalışıyor${lastTool ? `: ${lastTool}` : ""}`,
       };
     }
+    // Kopru (rol 10, sahip 2026-12-12): ajan degil; ofiste Atolye -> Antigravity koprusunun canli durumu gorunur
+    if (r.id === "bridge") live = await bridgeLive(root).catch(() => live);
     const run = agy[r.id];
     // Antigravity su an bu rol icin calisiyorsa ofiste "calisiyor" gorunsun (durum.json is bitince yazilir)
     return { ...r, live: run ? { ...(live ?? { role: r.id, number: r.number, model: r.model, lastRun: null, next: "", blockedOn: "" }), state: "working", did: `Antigravity çalışıyor (${run.name}, ${run.note})`, source: "antigravity" } : live };
@@ -251,7 +274,7 @@ export async function snapshot(cfg: AgentsConfig) {
     return { name, fm, body };
   }));
   const reports: { kind: string; name: string }[] = [];
-  for (const kind of ["gunluk", "haftalik", "aylik", "magaza"]) for (const name of await listMd(path.join(root, "raporlar", kind))) reports.push({ kind, name });
+  for (const kind of ["gunluk", "haftalik", "aylik", "magaza", "buyume", "haberler"]) for (const name of await listMd(path.join(root, "raporlar", kind))) reports.push({ kind, name });
   const log = await run("git", ["log", "-8", "--pretty=format:%h\x1f%cI\x1f%s"], root, 15_000);
   return {
     repoPath: root,
