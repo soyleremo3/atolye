@@ -1,7 +1,7 @@
 // Office v4 layout, room identity & robustness unit test (npm run test:office).
 // Pure Node check against bundled src/lib/office/layout.ts (+ sanitize.ts):
 // - 9 main roles in their dedicated rooms (manager in atrium) + hero prop defined for every main room
-// - 12 side roles (10 in side hall desks + 2 atrium furniture: bridge, info)
+// - 9 side roles (7 in side hall desks + 2 atrium furniture: bridge, info)
 // - zero slot/rect/bed clashes
 // - unknown role id falls into side hall without clash
 // - fallback MAIN_IDS works when roster omits tier
@@ -57,10 +57,7 @@ const EXPECTED_SIDE_DESKS = [
   "design",
   "build",
   "github",
-  "marketing",
-  "budget",
-  "ads",
-  "audience",
+  "growth",
   "news",
   "feedback",
 ];
@@ -80,10 +77,7 @@ const FIXTURE_ROLES = [
   { id: "bridge", team: "developer", department: "muhendislik", tier: "side", agent: false },
   { id: "social", team: "general", department: "buyume", tier: "main", agent: false },
   { id: "sponsor", team: "sales", department: "buyume", tier: "main" },
-  { id: "marketing", team: "sales", department: "buyume", tier: "side" },
-  { id: "budget", team: "sales", department: "buyume", tier: "side" },
-  { id: "ads", team: "sales", department: "buyume", tier: "side" },
-  { id: "audience", team: "sales", department: "buyume", tier: "side" },
+  { id: "growth", team: "sales", department: "buyume", tier: "side" },
   { id: "tech", team: "developer", department: "istihbarat", tier: "main" },
   { id: "store", team: "general", department: "buyume", tier: "main" },
   { id: "feedback", team: "general", department: "buyume", tier: "side" },
@@ -123,14 +117,14 @@ const allHaveHero = EXPECTED_MAIN.every(
 );
 check("all 9 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
 
-// 2. Side team: 12 roles (10 desks + 2 atrium furniture)
+// 2. Side team: 9 roles (7 desks + 2 atrium furniture)
 const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
 check(
-  "12 side roles (10 side hall desks + 2 atrium furniture: bridge, info)",
-  sideSlots.length === 12 &&
-    sideDesks.length === 10 &&
+  "9 side roles (7 side hall desks + 2 atrium furniture: bridge, info)",
+  sideSlots.length === 9 &&
+    sideDesks.length === 7 &&
     sideDesks.every((s) => s.zone === "side-hall") &&
     EXPECTED_SIDE_DESKS.every((id) => layout.byId.get(id)?.kind === "side-desk") &&
     furnitureSlots.length === 2 &&
@@ -225,8 +219,8 @@ const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
 const fbSide = fallbackLayout.slots.filter((s) => s.tier === "side");
 check(
-  "tierOf fallback MAIN_IDS produces exact 9 main / 12 side split when tier omitted",
-  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 12,
+  "tierOf fallback MAIN_IDS produces exact 9 main / 9 side split when tier omitted",
+  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 9,
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 
@@ -505,7 +499,7 @@ const mockAgents = [
   { id: "coach", number: "18", label: "Coach", team: "developer", department: "muhendislik", tier: "main", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
   { id: "quality", number: "12", label: "Kalite", team: "developer", department: "muhendislik", tier: "main", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
   { id: "design", number: "19", label: "Tasarım", team: "developer", department: "muhendislik", tier: "side", provider: "claude", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
-  { id: "marketing", number: "3", label: "Pazarlama", team: "sales", department: "buyume", tier: "side", provider: "google", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "growth", number: "3", label: "Büyüme", team: "sales", department: "buyume", tier: "side", provider: "google", lead: false, state: "working", line: "çalışıyor", lastRun: "2026-12-10T10:00:00Z" },
   { id: "manager", number: "11", label: "Yönetici", team: "lead", department: "yonetim", tier: "main", provider: "claude", lead: true, state: "done", line: "bitti", lastRun: "2026-12-10T09:00:00Z" },
   { id: "bridge", number: "10", label: "Köprü", team: "developer", department: "muhendislik", tier: "side", agent: false, provider: "none", lead: false, state: "done", line: "—", lastRun: "2026-12-10T09:00:00Z" },
 ];
@@ -1287,7 +1281,7 @@ if (brainModPath) {
 
   check(
     "dog-v2 office rooms: every room real bed/chair/desk contact <= 10 mm and no vertex > 5 mm below support (at scaled office size)",
-    roomsTested >= 18 && // 10 side desks since Drive, Data and Colab were removed (2026-12-12)
+    roomsTested >= 15 && // 7 side desks since Drive, Data, Colab were removed and 4 growth roles merged (2026-12-12)
     worstRoomContactErrMm <= 10.0 && worstRoomBelowMm <= 5.0,
     `rooms=${roomsTested}, officeScale=${OFFICE_DOG_SCALE}, maxContactErr=${worstRoomContactErrMm.toFixed(1)}mm (${worstRoomContactLabel}), worstBelow=${worstRoomBelowMm.toFixed(1)}mm (${worstRoomBelowLabel || "none"})`,
   );

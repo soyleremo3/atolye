@@ -355,7 +355,7 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
 
       // 6. Activate 5 working + 1 done + 1 blocked + 1 failed roles on isolated temp repo
       const nowIso = new Date().toISOString();
-      for (const id of ["coach", "shoot", "quality", "design", "marketing"]) {
+      for (const id of ["coach", "shoot", "quality", "design", "growth"]) {
         writeDurum(id, { state: "working", lastRun: nowIso, did: "Stage 3 görevini yürütüyor", next: "Testleri doğrula", blockedOn: "" });
       }
       writeDurum("sponsor", { state: "done", lastRun: nowIso, did: "Sponsor sunumu tamamlandı", next: "", blockedOn: "" });
@@ -747,7 +747,7 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
 
       // 5. Activate 5 working + 1 done + 1 blocked + 1 failed roles
       const nowIso = new Date().toISOString();
-      for (const id of ["coach", "shoot", "quality", "design", "marketing"]) {
+      for (const id of ["coach", "shoot", "quality", "design", "growth"]) {
         writeDurum(id, { state: "working", lastRun: nowIso, did: "Stage 4 görevini yürütüyor", next: "Son kontroller", blockedOn: "" });
       }
       writeDurum("sponsor", { state: "done", lastRun: nowIso, did: "Sponsor sunumu tamamlandı", next: "", blockedOn: "" });

@@ -319,16 +319,13 @@ const FURNITURE_SPECS: Record<string, { furnitureKind: FurnitureKind; rect: Rect
   },
 };
 
-/** Preferred deterministic ordering for the side-hall desks (10 since Drive, Data and Colab were removed 2026-12-12) (Row A: Eng+Yonetim, Row B: Growth+Intel). */
+/** Preferred deterministic ordering for the side-hall desks (7 since Drive, Data and Colab were removed and marketing, budget, ads and audience merged into growth, 2026-12-12) (Row A: Eng+Yonetim, Row B: Growth+Intel). */
 const SIDE_DESK_ORDER = [
   "reporter",
   "design",
   "build",
   "github",
-  "marketing",
-  "budget",
-  "ads",
-  "audience",
+  "growth",
   "feedback",
   "news",
 ];

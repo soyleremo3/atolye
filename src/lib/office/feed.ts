@@ -121,10 +121,7 @@ const SHORT_FEED_NAMES: Record<string, string> = {
   design: "Tasarım",
   build: "Build",
   github: "GitHub",
-  marketing: "Pazarlama",
-  budget: "Bütçe",
-  ads: "Reklam",
-  audience: "Kitle",
+  growth: "Büyüme",
   feedback: "Geri bildirim",
   news: "Haberler",
 };
