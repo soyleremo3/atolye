@@ -2,7 +2,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { effortFor, claudeArgs, managerPrompt, pendingBells, markBellsSeen } = require(path.resolve(process.argv[2]));
+const { effortFor, claudeArgs, managerPrompt, pendingBells, pendingLocal, markBellsSeen } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-bell-"));
 let failed = 0;
@@ -37,6 +37,13 @@ ayar("ikisi");
 check("ikisi kipinde PC calar", JSON.stringify(pendingBells(repo, seen)) === '["uc.json"]');
 fs.writeFileSync(path.join(repo, "board", "zil", "pc", "kotu ad;.json"), "{}");
 check("garip adli dosya yok sayilir", !pendingBells(repo, seen).some((f) => f.includes(";")));
+
+const ys = path.join(T, "yerel-seen.json");
+const w = ["board/mesaj/2026-12-12-github-manager-esitleme-posts.md"];
+check("yerel mesaj: zil bulutta da bulunur, ilk calismada da", JSON.stringify(pendingLocal(ys, w)) === JSON.stringify(w));
+markBellsSeen(ys, w);
+check("yerel mesaj: goruldu yazilinca tekrar baslatmaz", pendingLocal(ys, w).length === 0);
+check("yerel mesaj: yenisi bulunur", pendingLocal(ys, [...w, "board/mesaj/x.md"]).join() === "board/mesaj/x.md");
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(failed ? `${failed} hata` : "hepsi yesil");

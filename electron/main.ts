@@ -576,16 +576,21 @@ function registerIpc(): void {
     }
   };
   // Mektup kutusu zili (board/zil/pc): yeni mesaj/alarm gelince yerel yonetici yalniz posta kipinde baslar.
+  // `yerel: evet` mesajlari (Denetci, GitHub bekcisi) zil kipinden bagimsiz: bulut onlari cozemez.
   // Bulutta yonetici calisiyorsa beklenir (zil goruldu sayilmaz, sonraki bakista yeniden denenir).
   const ringBell = async () => {
     if (agents.isRunning()) return;
     const cfg = agentsCfg();
     const seenFile = path.join(app.getPath("userData"), "zil-seen.json");
-    const fresh = bell.pendingBells(agents.requireRepo(cfg), seenFile);
-    if (!fresh.length) return;
+    const repo = agents.requireRepo(cfg);
+    const fresh = bell.pendingBells(repo, seenFile);
+    const localSeen = path.join(app.getPath("userData"), "yerel-seen.json");
+    const local = bell.pendingLocal(localSeen, auditor.localManagerNeeded(repo));
+    if (!fresh.length && !local.length) return;
     const st = await manager.status(cfg).catch(() => null);
     if (st && (st.phase === "running" || st.phase === "starting")) return;
     bell.markBellsSeen(seenFile, fresh);
+    bell.markBellsSeen(localSeen, local);
     agents.startManager(cfg, (e) => {
       win?.webContents.send("agents:event", e);
       if (e.kind === "end") setTimeout(() => void background(), 2_000);

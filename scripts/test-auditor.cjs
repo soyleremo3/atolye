@@ -26,6 +26,7 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   w(repo, "workspace.json", { frozen: ["version5"] });
   const dirs = localRepoDirs(repo).map((d) => path.basename(d));
   check("yerel repolar: kendi, dondurulmus, olmayan, uyuyan disarida", JSON.stringify(dirs) === '["v7","posts"]', JSON.stringify(dirs));
+  check("yerel yonetici uyuyan repolari da gorur (tekrarsiz)", JSON.stringify(localRepoDirs(repo, true).map((d) => path.basename(d))) === '["v7","posts"]');
   const a = claudeArgs({ model: "opus", effort: "medium", allowed: "Read", addDirs: [path.join(T, "ws", "v7"), path.join(T, "ws", "posts")] }, path.join(T, "ws", "v7"));
   check("--add-dir her repo icin bir kez", a.filter((x) => x === "--add-dir").length === 2, a.join(" "));
   w(repo, "roller/auditor/istem.md", "You are the Auditor. ISTEM-DOSYASI");

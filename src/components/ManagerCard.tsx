@@ -126,7 +126,7 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
 
       {yerel.length > 0 && !anyRunning && (
         <div className="hub-manager-yerel" role="status">
-          <AlertTriangle size={14} /> <b>Yerel Yönetici gerekli ({yerel.length} madde).</b> Denetçi yalnız bu bilgisayardaki bir repoda kod sorunu buldu; buluttaki yönetici onu göremez. <i>Yöneticiyi çalıştır</i> ile başlat, önce bunları işler.
+          <AlertTriangle size={14} /> <b>Yerel Yönetici gerekli ({yerel.length} madde).</b> Denetçi ya da GitHub bekçisi yalnız bu bilgisayardaki bir repoda sorun buldu; buluttaki yönetici onu göremez. Atölye yöneticiyi kendiliğinden başlatır; beklemek istemezsen <i>Yöneticiyi çalıştır</i>.
         </div>
       )}
 

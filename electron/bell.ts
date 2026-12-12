@@ -44,3 +44,13 @@ export function pendingBells(repo: string, seenFile: string): string[] {
   if (!["pc", "ikisi"].includes(bellMode(repo))) return [];
   return all.filter((f) => !seen.includes(f));
 }
+
+/**
+ * Yalniz bu PC'nin cozebilecegi mesajlar (`yerel: evet`: Denetci, GitHub esitleme bekcisi): zil kipinden bagimsiz,
+ * henuz gorulmemis olanlar. Bulut bunlari goremez; yerel yonetici posta kipinde baslar (sahip 2026-12-12: once
+ * yonetici ile ajan aralarinda cozer, cozemezlerse sahibe sorulur). Ilk calismada da bekleyenler doner.
+ */
+export function pendingLocal(seenFile: string, waiting: string[]): string[] {
+  const seen = readSeen(seenFile) ?? [];
+  return waiting.filter((m) => !seen.includes(m));
+}

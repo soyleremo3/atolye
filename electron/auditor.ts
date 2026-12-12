@@ -76,13 +76,16 @@ export function auditorPrompt(repo: string, job: AuditorJob): string {
   return `${base.trim()}\n\nThis run: ${why}. Job key: ${job.anahtar}. New finding ids: ${job.yeniBulgular.length}; all findings: ${job.toplamBulgu} (details in .atolye/denetci/is.json). Open auditor messages already: ${job.acikMesaj ?? 0} of 5.`;
 }
 
-/** Denetcinin gorecegi yerel repolar (durum/canli.json): git, uyumayan, dondurulmamis, bu PC'de var olan. */
-export function localRepoDirs(repo: string): string[] {
+/**
+ * Denetcinin gorecegi yerel repolar (durum/canli.json): git, uyumayan, dondurulmamis, bu PC'de var olan.
+ * withDormant: yerel yonetici uyuyan repolari da gorur (GitHub bekcisi orada kaydedilmemis is bulabilir, 2026-12-12).
+ */
+export function localRepoDirs(repo: string, withDormant = false): string[] {
   const canli = readJson<{ repos?: { relPath?: string; isGit?: boolean; dormant?: boolean; kind?: string }[] }>(path.join(repo, "durum", "canli.json"), {});
   const frozen = new Set(readJson<{ frozen?: string[] }>(path.join(repo, "workspace.json"), {}).frozen ?? []);
   const out: string[] = [];
   for (const r of canli.repos ?? []) {
-    if (!r.isGit || r.dormant || r.kind === "agents" || !r.relPath) continue;
+    if (!r.isGit || (r.dormant && !withDormant) || r.kind === "agents" || !r.relPath) continue;
     const abs = path.resolve(repo, r.relPath);
     if (frozen.has(path.basename(abs)) || !existsSync(abs) || out.includes(abs)) continue;
     out.push(abs);
@@ -92,7 +95,7 @@ export function localRepoDirs(repo: string): string[] {
 
 const WAITS = new Set(["bekliyor", "soru", "yeniden"]);
 
-/** Yonetici bekleyen, yalniz bu PC'deki repoya ait (yerel: evet) denetci mesajlari. */
+/** Yonetici bekleyen, yalniz bu PC'deki repoya ait (yerel: evet) mesajlar: Denetci ve GitHub esitleme bekcisi. */
 export function localManagerNeeded(repo: string): string[] {
   const dir = path.join(repo, "board", "mesaj");
   let names: string[] = [];
