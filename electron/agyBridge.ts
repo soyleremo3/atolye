@@ -27,10 +27,12 @@ export const STORE_MAX_TRIES = 3;
 export const STORE_RETRY_MIN = 90;
 export const STORE_GAP_MIN = 5;
 export const STORE_DAILY_MAX = 8;
-/** Buyume (rol 3): roller/growth/is.json'daki her deneme en cok 2 kez, 60 dk arayla; gunde en cok 6 baslatma. */
-export const GROWTH_MAX_TRIES = 2;
-export const GROWTH_RETRY_MIN = 60;
-export const GROWTH_DAILY_MAX = 6;
+/** Is dosyasiyla calisan ajanlar (sahip 2026-12-12): rol -> Antigravity otomasyonu. Isi ajan reposundaki yapay zekasiz
+ *  program (scripts/<rol>/akis.mjs) roller/<rol>/is.json'a yazar; her deneme en cok 2 kez, 60 dk arayla; rol basina gunde 6. */
+export const JOB_AGENTS = { growth: "growth", news: "news-and-learning" } as const;
+export const JOB_MAX_TRIES = 2;
+export const JOB_RETRY_MIN = 60;
+export const JOB_DAILY_MAX = 6;
 export type BridgeTarget = (typeof BRIDGE_TARGETS)[number];
 /** Antigravity kapaliyken basilan istek, sonradan acilinca beklenmedik is baslatmasin. */
 const STALE_MIN = 10;
@@ -75,9 +77,10 @@ const STORE_MAX_TRIES = ${STORE_MAX_TRIES};
 const STORE_RETRY_MS = ${STORE_RETRY_MIN} * 60 * 1000;
 const STORE_GAP_MS = ${STORE_GAP_MIN} * 60 * 1000;
 const STORE_DAILY_MAX = ${STORE_DAILY_MAX};
-const GROWTH_MAX_TRIES = ${GROWTH_MAX_TRIES};
-const GROWTH_RETRY_MS = ${GROWTH_RETRY_MIN} * 60 * 1000;
-const GROWTH_DAILY_MAX = ${GROWTH_DAILY_MAX};
+const JOB_AGENTS = ${JSON.stringify(JOB_AGENTS)};
+const JOB_MAX_TRIES = ${JOB_MAX_TRIES};
+const JOB_RETRY_MS = ${JOB_RETRY_MIN} * 60 * 1000;
+const JOB_DAILY_MAX = ${JOB_DAILY_MAX};
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
 const home = process.env.ATOLYE_AGY_HOME || path.join(os.homedir(), ".gemini");
 const exe = process.env.ATOLYE_AGENTAPI_EXE || path.join(process.env.LOCALAPPDATA || "", "Programs", "Antigravity", "resources", "bin", "language_server.exe");
@@ -115,10 +118,11 @@ function manual() {
     if (!job || job.calistir !== r.which) return write({ ok: false, error: "Mağaza ajanının şu an böyle bir işi yok" });
     return write(storeStart(job));
   }
-  if (r.which === "growth") { // buyume de yalniz is.json'daki isi yapar; elle baslatma da sayilir
-    const job = read(path.join(REPO, "roller", "growth", "is.json"));
-    if (!job || job.calistir !== "growth" || !job.anahtar) return write({ ok: false, error: "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" });
-    return write(growthStart(job));
+  const role = Object.keys(JOB_AGENTS).find((k) => JOB_AGENTS[k] === r.which);
+  if (role) { // Buyume ve Haberler yalniz is.json'daki isi yapar; elle baslatma da sayilir
+    const job = read(path.join(REPO, "roller", role, "is.json"));
+    if (!job || job.calistir !== role || !job.anahtar) return write({ ok: false, error: role === "growth" ? "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" : "Haberler ajanının şu an işi yok (pazartesi 19:00, salı-cuma 19:30 ya da yönetici bileti gelince olur)" });
+    return write(jobStart(role, job));
   }
   write(start(r.which));
 }
@@ -176,38 +180,41 @@ function storeAuto() {
   if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= STORE_DAILY_MAX) return;
   storeStart(job);
 }
-// 4) Buyume (rol 3, sahip karari 2026-12-12): sali ve cuma 19:00 ya da "for: growth" bileti. Isi ve kaynak sayfalarini
-//    yapay zekasiz program (scripts/growth/akis.mjs) yazar; burada yalniz baslatilir. Is yoksa model kullanmaz.
-const growthF = () => path.join(REPO, ".atolye", "growth-auto.json");
-const growthStarts = () => { const a = read(growthF()); return (a && Array.isArray(a.starts) ? a.starts : []); };
-function growthStart(job) {
+// 4) Is dosyasiyla calisan ajanlar (sahip karari 2026-12-12): Buyume (rol 3) sali ve cuma 19:00, Haberler (rol 29)
+//    pazartesi 19:00 + sali-cuma 19:30, ya da yonetici bileti. Isi ve kaynak sayfalarini yapay zekasiz program
+//    (scripts/<rol>/akis.mjs) yazar; burada yalniz baslatilir. Is yoksa model kullanmaz.
+const jobF = (role) => path.join(REPO, ".atolye", role + "-auto.json");
+const jobStarts = (role) => { const a = read(jobF(role)); return (a && Array.isArray(a.starts) ? a.starts : []); };
+function jobStart(role, job) {
   const at = new Date().toISOString();
-  const save = (o) => fs.writeFileSync(growthF(), JSON.stringify({ starts: growthStarts().filter((s) => s.at !== at).concat([Object.assign({ anahtar: job.anahtar, at }, o)]).slice(-60) }));
-  fs.mkdirSync(path.dirname(growthF()), { recursive: true });
+  const save = (o) => fs.writeFileSync(jobF(role), JSON.stringify({ starts: jobStarts(role).filter((s) => s.at !== at).concat([Object.assign({ anahtar: job.anahtar, at }, o)]).slice(-60) }));
+  fs.mkdirSync(path.dirname(jobF(role)), { recursive: true });
   save({ ok: false, state: "starting" }); // once kaydet: ayni dakikada ikinci kez baslamasin
-  const r = start("growth");
+  const r = start(JOB_AGENTS[role]);
   save(r);
   return r;
 }
-function growthAuto() {
-  const job = read(path.join(REPO, "roller", "growth", "is.json"));
-  if (!job || job.calistir !== "growth" || !job.anahtar) return;
+function jobAuto(role, sidecar) {
+  if (JOB_AGENTS[role] !== sidecar) return;
+  const job = read(path.join(REPO, "roller", role, "is.json"));
+  if (!job || job.calistir !== role || !job.anahtar) return;
   const now = Date.now();
   if (!(now >= Date.parse(job.enErken))) return; // saati gelmedi (ya da tarih bozuk)
   const k = job.kaynak ? read(path.join(REPO, String(job.kaynak))) : null;
   if (k && k.bitti === true && Number(k.deneme) === Number(job.deneme)) return; // ajan bitirdi, program kontrol edecek
-  const starts = growthStarts().map((s) => ({ k: s.anahtar, t: Date.parse(s.at) || 0 }));
+  const starts = jobStarts(role).map((s) => ({ k: s.anahtar, t: Date.parse(s.at) || 0 }));
   const mine = starts.filter((s) => s.k === job.anahtar);
-  if (mine.length >= GROWTH_MAX_TRIES) return;
-  if (mine.some((s) => now - s.t < GROWTH_RETRY_MS)) return; // hala calisiyor olabilir
+  if (mine.length >= JOB_MAX_TRIES) return;
+  if (mine.some((s) => now - s.t < JOB_RETRY_MS)) return; // hala calisiyor olabilir
   if (starts.some((s) => now - s.t < STORE_GAP_MS)) return;
-  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= GROWTH_DAILY_MAX) return;
-  growthStart(job);
+  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= JOB_DAILY_MAX) return;
+  jobStart(role, job);
 }
 manual();
 shootAuto();
 storeAuto();
-growthAuto();
+jobAuto("growth", "growth");
+jobAuto("news", "news-and-learning");
 `;
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
@@ -231,7 +238,7 @@ export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentP
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, salı ve cuma Büyüme ajanını başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme ve Haberler ajanlarını işleri gelince başlatır.",
     // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
     agent_permissions: { workspace_uris: ws, access_grants: grants },
   };

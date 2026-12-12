@@ -205,4 +205,26 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   gJob({ anahtar: "2026-12-11#4", deneme: 4 });
   fs.writeFileSync(path.join(REPO, ".atolye", "agy-now.json"), JSON.stringify({ id: "g2", which: "growth", at: new Date().toISOString() }));
   check("Büyüme: elle başlatma işi başlatır ve sayılır", gTick() === 1 && result().ok === true && gLog().length === 1);
+
+  // --- Haberler (rol 29): aynı iş dosyası düzeni, otomasyon klasörü news-and-learning ---
+  gJob({ calistir: "" });
+  side("news-and-learning", "gemini-4-neon-high", "news run");
+  const nF = path.join(REPO, ".atolye", "news-auto.json");
+  const nJob = (o) => fs.writeFileSync(path.join(REPO, "roller", "news", "is.json"), JSON.stringify({ calistir: "news", anahtar: "2026-12-15-acil#1", enErken: new Date(Date.now() - 60000).toISOString(), kaynak: "roller/news/kaynak/2026-12-15-acil.json", deneme: 1, ...o }));
+  const nCalls = () => calls().filter((c) => /^news /.test(c[c.length - 1])).length;
+  const nTick = () => { const n = nCalls(); bridge(); return nCalls() - n; };
+  fs.mkdirSync(path.join(REPO, "roller", "news", "kaynak"), { recursive: true });
+  check("Haberler: is.json yokken başlamaz", nTick() === 0);
+  nJob({ calistir: "growth" });
+  check("Haberler: iş dosyası başka otomasyon başlatamaz", nTick() === 0);
+  nJob({});
+  check("Haberler: iş gelince news-and-learning otomasyonuyla başlar", nTick() === 1 && calls().at(-1)[1] === "--model=gemini-4-neon-high" && JSON.parse(fs.readFileSync(nF, "utf8")).starts.length === 1);
+  check("Haberler: sonraki dakikada ikinci kez başlamaz", nTick() === 0);
+  fs.writeFileSync(path.join(REPO, "roller", "news", "kaynak", "2026-12-15-acil.json"), JSON.stringify({ deneme: 1, bitti: true, haber: false }));
+  fs.writeFileSync(nF, JSON.stringify({ starts: [] }));
+  check("Haberler: ajan bitirince yeniden başlamaz", nTick() === 0);
+  nJob({ calistir: "" });
+  fs.writeFileSync(path.join(REPO, ".atolye", "agy-now.json"), JSON.stringify({ id: "n1", which: "news-and-learning", at: new Date().toISOString() }));
+  check("Haberler: iş yokken elle başlatma model kullanmaz, nedenini söyler", nTick() === 0 && result().ok === false && /Haberler ajanının şu an işi yok/.test(result().error), result().error);
+  check("Köprü betiği Büyüme ve Haberler işaretlerini taşır", /jobAuto\("growth", "growth"\)/.test(b.BRIDGE_SCRIPT) && /jobAuto\("news", "news-and-learning"\)/.test(b.BRIDGE_SCRIPT));
 })();
