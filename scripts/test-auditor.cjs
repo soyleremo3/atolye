@@ -39,6 +39,7 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   w(repo, "board/mesaj/2026-12-15-auditor-coach-c.md", msg("bekliyor", false));
   check("yerel yonetici: yalniz bekleyen yerel mesajlar", JSON.stringify(localManagerNeeded(repo)) === '["board/mesaj/2026-12-15-auditor-manager-a.md"]');
   const mp = managerPrompt({ repoPath: repo, appPath: "" });
+  check("yerel yonetici Colab MCP kullanabilir (yonetici izin verince)", /Colab MCP/.test(mp));
   check("yerel yonetici istemi once yerel mesajlari isler, denetciyi alt ajan yapmaz", /yerel: evet/.test(mp) && /never run it as a subagent/.test(mp) && !/Sonnet: design, data, auditor/.test(mp));
   check("kural koku //c/... bicimi", ruleRoot("C:\\Users\\a b\\x") === "//c/Users/a b/x", ruleRoot("C:\\Users\\a b\\x"));
   const deny = auditorDenyPaths(repo);

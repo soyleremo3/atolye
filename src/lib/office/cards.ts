@@ -41,7 +41,6 @@ const SIDE_SHORT_LABELS: Record<string, string> = {
   design: "Tasarım",
   build: "Build",
   github: "GitHub",
-  colab: "Colab",
   marketing: "Pazarlama",
   budget: "Bütçe",
   ads: "Reklam",
