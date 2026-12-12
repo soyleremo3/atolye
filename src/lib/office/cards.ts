@@ -42,7 +42,6 @@ const SIDE_SHORT_LABELS: Record<string, string> = {
   data: "Veri",
   build: "Build",
   github: "GitHub",
-  drive: "Drive",
   colab: "Colab",
   marketing: "Pazarlama",
   budget: "Bütçe",

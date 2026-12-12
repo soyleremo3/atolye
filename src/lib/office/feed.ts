@@ -122,7 +122,6 @@ const SHORT_FEED_NAMES: Record<string, string> = {
   data: "Veri",
   build: "Build",
   github: "GitHub",
-  drive: "Drive",
   colab: "Colab",
   marketing: "Pazarlama",
   budget: "Bütçe",

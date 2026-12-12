@@ -1,7 +1,7 @@
 // Office v4 layout, room identity & robustness unit test (npm run test:office).
 // Pure Node check against bundled src/lib/office/layout.ts (+ sanitize.ts):
 // - 9 main roles in their dedicated rooms (manager in atrium) + hero prop defined for every main room
-// - 15 side roles (13 in side hall desks + 2 atrium furniture: bridge, info)
+// - 14 side roles (12 in side hall desks + 2 atrium furniture: bridge, info)
 // - zero slot/rect/bed clashes
 // - unknown role id falls into side hall without clash
 // - fallback MAIN_IDS works when roster omits tier
@@ -58,7 +58,6 @@ const EXPECTED_SIDE_DESKS = [
   "data",
   "build",
   "github",
-  "drive",
   "colab",
   "marketing",
   "budget",
@@ -80,7 +79,6 @@ const FIXTURE_ROLES = [
   { id: "data", team: "developer", department: "muhendislik", tier: "side" },
   { id: "build", team: "developer", department: "muhendislik", tier: "side" },
   { id: "github", team: "general", department: "muhendislik", tier: "side" },
-  { id: "drive", team: "general", department: "muhendislik", tier: "side" },
   { id: "info", team: "lead", department: "yonetim", tier: "side", agent: false },
   { id: "bridge", team: "developer", department: "muhendislik", tier: "side", agent: false },
   { id: "social", team: "general", department: "buyume", tier: "main", agent: false },
@@ -129,14 +127,14 @@ const allHaveHero = EXPECTED_MAIN.every(
 );
 check("all 9 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
 
-// 2. Side team: 15 roles (13 desks + 2 atrium furniture)
+// 2. Side team: 14 roles (12 desks + 2 atrium furniture)
 const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
 check(
-  "15 side roles (13 side hall desks + 2 atrium furniture: bridge, info)",
-  sideSlots.length === 15 &&
-    sideDesks.length === 13 &&
+  "14 side roles (12 side hall desks + 2 atrium furniture: bridge, info)",
+  sideSlots.length === 14 &&
+    sideDesks.length === 12 &&
     sideDesks.every((s) => s.zone === "side-hall") &&
     EXPECTED_SIDE_DESKS.every((id) => layout.byId.get(id)?.kind === "side-desk") &&
     furnitureSlots.length === 2 &&
@@ -231,8 +229,8 @@ const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
 const fbSide = fallbackLayout.slots.filter((s) => s.tier === "side");
 check(
-  "tierOf fallback MAIN_IDS produces exact 9 main / 15 side split when tier omitted",
-  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 15,
+  "tierOf fallback MAIN_IDS produces exact 9 main / 14 side split when tier omitted",
+  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 14,
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 

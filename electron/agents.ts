@@ -215,13 +215,6 @@ async function evidence(root: string, appPath: string, id: string): Promise<{ at
     const g = await gitLast(appPath, ["training/teacher.ipynb", "training/referee.ipynb", "training/ball_motion.ipynb"]);
     return g ? { at: g.at, did: g.subject } : null;
   }
-  if (id === "drive") {
-    const log = appPath ? await readText(path.join(appPath, "docs", "reference", "activity-log.md")) : "";
-    const m = /^-\s+(\d{4}-\d{2}-\d{2})\s+—\s+([^\r\n]*\bDrive\b[^\r\n]*)$/m.exec(log);
-    if (m) return { at: `${m[1]}T12:00:00+03:00`, did: m[2].replace(/\*\*/g, "").slice(0, 140) };
-    const g = await gitLast(appPath, ["training"]);
-    return g ? { at: g.at, did: `Eğitim dosyası güncellendi: ${g.subject}` } : null;
-  }
   if (id === "coach") {
     const g = await gitLast(appPath, ["src/coach"]);
     return g ? { at: g.at, did: g.subject } : null;
