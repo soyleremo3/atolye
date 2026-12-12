@@ -138,3 +138,6 @@ npm run typecheck
 npm run dist     # release/win-unpacked/Atolye.exe
 ```
 Uçtan uca test: `ATOLYE_USER_DATA`, `ATOLYE_VAULT`, `ATOLYE_SMOKE` ortam değişkenleriyle `npx electron .`
+
+## Lisans
+Atölye açık kaynak **değildir**, tüm hakları saklıdır (© 2026 soyleremo3). Kod yalnızca okunabilir ve kişisel, ticari olmayan amaçla kendi bilgisayarında denenebilir. Ticari kullanım, yayınlama, dağıtma ve değiştirilmiş sürümleri paylaşma — **ücretsiz olsa bile** — yazılı izin olmadan yasaktır. Ayrıntılar: [LICENSE](LICENSE).

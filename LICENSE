@@ -1,0 +1,134 @@
+ATÖLYE ÖZEL LİSANSI (Tüm Hakları Saklıdır)
+Sürüm 1.0 — 12 Aralık 2026
+
+Telif Hakkı (c) 2026 soyleremo3. Tüm hakları saklıdır.
+
+Bu lisans, "Atölye" (Atolye) adlı yazılımın kaynak kodu, derlenmiş
+sürümleri, belgeleri, görselleri, 3B modelleri, sesleri ve diğer tüm
+dosyaları (hepsi birlikte "Yazılım") için geçerlidir. Yazılım, 5846 sayılı
+Fikir ve Sanat Eserleri Kanunu ve uluslararası telif hakkı anlaşmalarıyla
+korunur. Yazılım açık kaynak DEĞİLDİR.
+
+1. İZİN VERİLENLER
+   Telif hakkı sahibinin önceden verdiği yazılı izin olmadıkça, size
+   yalnızca şu izin verilir:
+   a) Kaynak kodu GitHub üzerinde görüntülemek ve okumak;
+   b) Yazılımı kendi bilgisayarınızda, yalnızca kişisel, özel ve ticari
+      olmayan amaçla, kimseyle paylaşmadan çalıştırmak ve denemek.
+
+2. YASAK OLANLAR
+   Ücretli ya da ücretsiz olması fark etmeksizin, telif hakkı sahibinin
+   önceden verdiği yazılı izin olmadan aşağıdakilerin HİÇBİRİ yapılamaz:
+   a) Yazılımı veya herhangi bir parçasını ticari amaçla kullanmak
+      (satış, kiralama, abonelik, reklam geliri, ücretli hizmet, şirket
+      içi iş kullanımı, danışmanlık veya başka bir ürüne katma dahil);
+   b) Yazılımı veya herhangi bir parçasını yayınlamak, dağıtmak,
+      paylaşmak, yeniden yüklemek, bir mağazaya, web sitesine, paket
+      deposuna veya başka bir platforma koymak — ÜCRETSİZ OLSA BİLE;
+   c) Yazılımdan türetilmiş, değiştirilmiş veya uyarlanmış bir sürümü
+      (fork, klon, yeniden markalanmış sürüm) yayınlamak veya dağıtmak;
+   d) Yazılımı başkası adına barındırmak veya hizmet olarak sunmak (SaaS);
+   e) Yazılımı alt lisanslamak, satmak, devretmek veya üçüncü kişilere
+      kullandırmak;
+   f) Telif hakkı, lisans ve sahiplik bildirimlerini kaldırmak veya
+      değiştirmek;
+   g) Yazılımın adını, simgesini veya görsellerini başka bir ürün için
+      kullanmak.
+
+3. GITHUB İLE İLGİLİ NOT
+   Depo GitHub'da herkese açıksa, GitHub Kullanım Koşulları gereği
+   GitHub kullanıcıları depoyu yalnızca GitHub içinde görüntüleyebilir ve
+   "fork" edebilir. Bu teknik olanak, yukarıdaki 2. maddedeki yasakları
+   kaldırmaz; fork edilmiş bir kopya da bu lisansa bağlıdır ve
+   kullanılamaz, dağıtılamaz, yayınlanamaz.
+
+4. ÜÇÜNCÜ TARAF BİLEŞENLER
+   Yazılımın kullandığı üçüncü taraf kütüphaneler (ör. npm paketleri,
+   Electron) kendi lisanslarına tabidir. Bu lisans yalnızca telif hakkı
+   sahibinin kendi yazdığı ve ürettiği kısımları kapsar.
+
+5. GARANTİ YOKTUR
+   Yazılım "OLDUĞU GİBİ" sunulur. Açık veya örtülü hiçbir garanti
+   verilmez. Telif hakkı sahibi, Yazılımın kullanımından doğan hiçbir
+   zarardan sorumlu tutulamaz.
+
+6. LİSANSIN SONA ERMESİ
+   Bu lisansın herhangi bir maddesine uyulmazsa, size verilen tüm
+   izinler bildirim gerekmeksizin kendiliğinden sona erer ve Yazılımın
+   elinizdeki tüm kopyalarını silmeniz gerekir. Telif hakkı sahibinin
+   yasal yollara başvurma hakkı saklıdır.
+
+7. İZİN İSTEMEK
+   Yukarıdaki yasaklardan herhangi biri için izin almak isteyenler,
+   telif hakkı sahibine GitHub üzerinden (github.com/soyleremo3)
+   ulaşmalıdır. İzin yalnızca yazılı olarak verilmişse geçerlidir.
+
+8. DİL
+   Bu lisansın Türkçe ve İngilizce metinleri arasında fark olursa
+   Türkçe metin geçerlidir.
+
+------------------------------------------------------------------------
+
+ATÖLYE PROPRIETARY LICENSE (All Rights Reserved)
+Version 1.0 — December 12, 2026
+
+Copyright (c) 2026 soyleremo3. All rights reserved.
+
+This license applies to the source code, compiled builds, documentation,
+images, 3D models, sounds and all other files of the software "Atölye"
+(Atolye) (together, the "Software"). The Software is NOT open source.
+
+1. WHAT YOU MAY DO
+   Unless the copyright holder has given prior written permission, you
+   are only permitted to:
+   a) View and read the source code on GitHub;
+   b) Run and try the Software on your own computer, solely for personal,
+      private, non-commercial purposes, without sharing it with anyone.
+
+2. WHAT YOU MAY NOT DO
+   Whether for a fee or FREE OF CHARGE, without the copyright holder's
+   prior written permission you may NOT:
+   a) Use the Software or any part of it for any commercial purpose
+      (selling, renting, subscriptions, advertising revenue, paid
+      services, internal business use, consulting, or bundling it into
+      another product);
+   b) Publish, distribute, share, re-upload, or place the Software or any
+      part of it on any store, website, package registry or other
+      platform — EVEN IF FREE OF CHARGE;
+   c) Publish or distribute any derivative, modified or adapted version
+      (fork, clone, rebranded version) of the Software;
+   d) Host the Software for others or offer it as a service (SaaS);
+   e) Sublicense, sell, transfer, or let third parties use the Software;
+   f) Remove or alter any copyright, license or ownership notices;
+   g) Use the Software's name, icon or artwork for any other product.
+
+3. NOTE ON GITHUB
+   If the repository is public on GitHub, GitHub's Terms of Service let
+   GitHub users view the repository and fork it within GitHub only. That
+   technical ability does not lift any restriction in Section 2; a forked
+   copy is still bound by this license and may not be used, distributed
+   or published.
+
+4. THIRD-PARTY COMPONENTS
+   Third-party libraries used by the Software (e.g. npm packages,
+   Electron) are governed by their own licenses. This license covers only
+   the parts written and created by the copyright holder.
+
+5. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE
+   FOR ANY DAMAGES ARISING FROM THE USE OF THE SOFTWARE.
+
+6. TERMINATION
+   If you breach any term of this license, all permissions granted to you
+   end automatically without notice, and you must delete all copies of
+   the Software in your possession. The copyright holder reserves the
+   right to take legal action.
+
+7. ASKING FOR PERMISSION
+   To request permission for anything restricted above, contact the
+   copyright holder via GitHub (github.com/soyleremo3). Permission is
+   valid only if given in writing.
+
+8. LANGUAGE
+   If the Turkish and English texts differ, the Turkish text prevails.

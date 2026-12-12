@@ -4,6 +4,7 @@
   "version": "1.19.0",
   "description": "Yazılımcılar için yerel çalışma alanı: notlar, kod parçaları, görev panosu, HTTP istemcisi ve geliştirici araçları",
   "author": "soyleremo3",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "main": "dist-electron/main.js",
   "scripts": {
