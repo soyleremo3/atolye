@@ -15,10 +15,12 @@ import { robotRuns, type AgyRun } from "./antigravity";
 
 // ---------------------------------------------------------------- otomatik esitleme
 /** Antigravity rolleri (Shoot dahil: PC'de git calistiramaz, kaydi buradan gider) ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz;
- *  tek istisna denetcinin durum.json'u: "temiz" kararini modelsiz on kontrol yazar, ajan calisirken esitleme zaten durur). */
+ *  tek istisna denetcinin durum.json'u: "temiz" kararini modelsiz on kontrol yazar, ajan calisirken esitleme zaten durur).
+ *  Ajan mesajlari ve bulut zili (board/mesaj, board/zil/bulut; sahip 2026-12-12): git'siz ajan da Yoneticiye yazabilsin
+ *  (or. Shoot build ister); bicimi ajan reposunun `npm run check`i denetler. */
 const AGY_ROLES = "ads|audience|budget|marketing|news|shoot|sponsor|store|tech";
 const SAFE = new RegExp(
-  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/auditor\\/durum\\.json|roller\\/shoot\\/pc\\/[^/]+\\.md|roller\\/store\\/(plan\\.json|is\\.json|liste\\.md|taslak\\/[^/]+\\.md|(kaynak|denetim)\\/[^/]+\\.json)|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-store-[a-z0-9-]+\\.md|raporlar\\/(gunluk|haftalik|aylik|magaza)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
+  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|board\\/mesaj\\/\\d{4}-\\d{2}-\\d{2}-[a-z0-9-]+\\.md|board\\/zil\\/bulut\\/[^/]+\\.json|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/auditor\\/durum\\.json|roller\\/shoot\\/pc\\/[^/]+\\.md|roller\\/store\\/(plan\\.json|is\\.json|liste\\.md|taslak\\/[^/]+\\.md|(kaynak|denetim)\\/[^/]+\\.json)|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-store-[a-z0-9-]+\\.md|raporlar\\/(gunluk|haftalik|aylik|magaza)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md)$`
 );
 
 export const isSafePath = (p: string): boolean => SAFE.test(p);
