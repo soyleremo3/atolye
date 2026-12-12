@@ -1,7 +1,7 @@
 // Office v4 layout, room identity & robustness unit test (npm run test:office).
 // Pure Node check against bundled src/lib/office/layout.ts (+ sanitize.ts):
 // - 9 main roles in their dedicated rooms (manager in atrium) + hero prop defined for every main room
-// - 14 side roles (12 in side hall desks + 2 atrium furniture: bridge, info)
+// - 13 side roles (11 in side hall desks + 2 atrium furniture: bridge, info)
 // - zero slot/rect/bed clashes
 // - unknown role id falls into side hall without clash
 // - fallback MAIN_IDS works when roster omits tier
@@ -55,7 +55,6 @@ const EXPECTED_MAIN = ["manager", "auditor", "shoot", "coach", "quality", "socia
 const EXPECTED_SIDE_DESKS = [
   "reporter",
   "design",
-  "data",
   "build",
   "github",
   "colab",
@@ -76,7 +75,6 @@ const FIXTURE_ROLES = [
   { id: "coach", team: "developer", department: "muhendislik", tier: "main" },
   { id: "quality", team: "developer", department: "muhendislik", tier: "main" },
   { id: "design", team: "developer", department: "muhendislik", tier: "side" },
-  { id: "data", team: "developer", department: "muhendislik", tier: "side" },
   { id: "build", team: "developer", department: "muhendislik", tier: "side" },
   { id: "github", team: "general", department: "muhendislik", tier: "side" },
   { id: "info", team: "lead", department: "yonetim", tier: "side", agent: false },
@@ -127,14 +125,14 @@ const allHaveHero = EXPECTED_MAIN.every(
 );
 check("all 9 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
 
-// 2. Side team: 14 roles (12 desks + 2 atrium furniture)
+// 2. Side team: 13 roles (11 desks + 2 atrium furniture)
 const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
 check(
-  "14 side roles (12 side hall desks + 2 atrium furniture: bridge, info)",
-  sideSlots.length === 14 &&
-    sideDesks.length === 12 &&
+  "13 side roles (11 side hall desks + 2 atrium furniture: bridge, info)",
+  sideSlots.length === 13 &&
+    sideDesks.length === 11 &&
     sideDesks.every((s) => s.zone === "side-hall") &&
     EXPECTED_SIDE_DESKS.every((id) => layout.byId.get(id)?.kind === "side-desk") &&
     furnitureSlots.length === 2 &&
@@ -229,8 +227,8 @@ const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
 const fbSide = fallbackLayout.slots.filter((s) => s.tier === "side");
 check(
-  "tierOf fallback MAIN_IDS produces exact 9 main / 14 side split when tier omitted",
-  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 14,
+  "tierOf fallback MAIN_IDS produces exact 9 main / 13 side split when tier omitted",
+  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 13,
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 
@@ -1291,7 +1289,8 @@ if (brainModPath) {
 
   check(
     "dog-v2 office rooms: every room real bed/chair/desk contact <= 10 mm and no vertex > 5 mm below support (at scaled office size)",
-    roomsTested >= 20 && worstRoomContactErrMm <= 10.0 && worstRoomBelowMm <= 5.0,
+    roomsTested >= 19 && // 11 side desks since Drive and Data were removed (2026-12-12)
+    worstRoomContactErrMm <= 10.0 && worstRoomBelowMm <= 5.0,
     `rooms=${roomsTested}, officeScale=${OFFICE_DOG_SCALE}, maxContactErr=${worstRoomContactErrMm.toFixed(1)}mm (${worstRoomContactLabel}), worstBelow=${worstRoomBelowMm.toFixed(1)}mm (${worstRoomBelowLabel || "none"})`,
   );
 

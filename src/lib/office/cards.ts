@@ -39,7 +39,6 @@ const MAIN_CARD_LABELS: Record<string, string> = {
 const SIDE_SHORT_LABELS: Record<string, string> = {
   reporter: "Raporcu",
   design: "Tasarım",
-  data: "Veri",
   build: "Build",
   github: "GitHub",
   colab: "Colab",
