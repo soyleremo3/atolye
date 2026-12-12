@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, readDoc, isSafePath } = require(path.resolve(process.argv[2]));
+const { decide, readDoc, isSafePath, waitsForManager } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -87,8 +87,9 @@ const attempt = async (f) => { try { return { text: await f() }; } catch (e) { r
     check("teknoloji listesi acilir", /Technology list/.test(r.text || ""), JSON.stringify(r));
     check("baska dosya hala acilmaz", !!(await attempt(() => readDoc(cfg, "roller/tech/durum.json"))).error);
   }
-  for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json", "roller/store/plan.json", "roller/store/is.json", "roller/store/liste.md", "roller/store/taslak/tr-a.md", "roller/store/kaynak/tr-a.json", "roller/store/denetim/tr-a.json", "raporlar/magaza/01-a.md", "approvals/pending/2026-12-14-store-tr-a.md", "board/mesaj/2026-12-14-shoot-build-hakem-modeli.md", "board/zil/bulut/2026-12-14-shoot-build-hakem-modeli.json"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
-  for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md", "roller/store/rol.md", "roller/store/bolumler.json", "scripts/store/akis.mjs", "approvals/pending/2026-12-14-build.md", "approvals/decided/2026-12-14-store-tr-a.md", "board/mesaj/README.md", "board/zil/ayar.json"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
+  check("tasarim onerisi yonetici onayi olmadan sahibe gosterilmez", waitsForManager("2026-12-20-design-x.md", { yonetici: "bekliyor" }) && !waitsForManager("2026-12-20-design-x.md", { yonetici: "onay" }) && !waitsForManager("2026-12-20-store-x.md", {}));
+  for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json", "roller/store/plan.json", "roller/store/is.json", "roller/store/liste.md", "roller/store/taslak/tr-a.md", "roller/store/kaynak/tr-a.json", "roller/store/denetim/tr-a.json", "raporlar/magaza/01-a.md", "approvals/pending/2026-12-14-store-tr-a.md", "board/mesaj/2026-12-14-shoot-build-hakem-modeli.md", "board/zil/bulut/2026-12-14-shoot-build-hakem-modeli.json", "tasarim/2026-12-20-yavas-telefon/once.png", "tasarim/2026-12-20-yavas-telefon/sonra.png"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
+  for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md", "roller/store/rol.md", "roller/store/bolumler.json", "scripts/store/akis.mjs", "approvals/pending/2026-12-14-build.md", "approvals/decided/2026-12-14-store-tr-a.md", "board/mesaj/README.md", "board/zil/ayar.json", "tasarim/2026-12-20-yavas-telefon/sonra.html", "tasarim/tur.json", "tasarim/x/../../a.png"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
   fs.rmSync(T, { recursive: true, force: true });
   console.log(failed ? `${failed} hata` : "hepsi yesil");
   process.exitCode = failed ? 1 : 0;

@@ -257,7 +257,8 @@ export async function snapshot(cfg: AgentsConfig) {
     repoPath: root,
     appPath: cfg.appPath,
     roles,
-    approvals: { pending: await items("approvals/pending"), decided: (await items("approvals/decided")).slice(0, 20) },
+    // Tasarim onerisi (rol 19): yonetici bakmadan sahibe gosterilmez (sahip 2026-12-12: ikisi de onaylar)
+    approvals: { pending: (await items("approvals/pending")).filter((a) => !waitsForManager(a.name, a.fm)), decided: (await items("approvals/decided")).slice(0, 20) },
     board: { inbox: await items("board/inbox"), doing: await items("board/doing"), done: (await items("board/done")).slice(0, 20), results: (await listMd(path.join(root, "board", "results"))).slice(0, 20) },
     reports,
     state: await readText(path.join(root, "state.md")),
@@ -345,9 +346,15 @@ export async function decide(cfg: AgentsConfig, name: string, decision: "approve
   return withGitLock(() => decideNow(root, name, decision, note));
 }
 
+/** Tasarim onerisi henuz yonetici onayi almadi mi (`yonetici: onay` yok). */
+export function waitsForManager(name: string, fm: Record<string, unknown>): boolean {
+  return /^\d{4}-\d{2}-\d{2}-design-.+\.md$/.test(name) && String(fm?.yonetici ?? "") !== "onay";
+}
+
 async function alreadyDecided(file: string): Promise<Error> {
   const d = /^decision: (\w+)/m.exec(await readText(file).catch(() => ""))?.[1];
-  return new Error(`Buna zaten karar verilmiş${d ? `: ${d === "approved" ? "onaylandı" : "reddedildi"}` : ""}. İlk karar geçerli.`);
+  const ad: Record<string, string> = { approved: "onaylandı", rejected: "reddedildi", revise: "düzeltme istendi" };
+  return new Error(`Buna zaten karar verilmiş${d ? `: ${ad[d] ?? d}` : ""}. İlk karar geçerli.`);
 }
 
 async function decideNow(root: string, name: string, decision: "approved" | "rejected", note: string): Promise<string> {
@@ -360,6 +367,7 @@ async function decideNow(root: string, name: string, decision: "approved" | "rej
     throw await alreadyDecided(to);
   }
   const text = await fs.readFile(from, "utf8");
+  if (waitsForManager(name, frontMatter(text).fm)) throw new Error("Yönetici bu tasarım önerisine henüz bakmadı; önce o onaylar.");
   const clean = String(note || "").replace(/[\r\n]+/g, " ").slice(0, 400);
   const extra = `decision: ${decision}\ndecided: ${nowIso()}${clean ? `\nnote: ${clean}` : ""}\n`;
   const next = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n/, () => `---\n${extra}`) : `---\n${extra}---\n${text}`;
