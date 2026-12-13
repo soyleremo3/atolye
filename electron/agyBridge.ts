@@ -17,7 +17,7 @@ import path from "node:path";
 import { agyRuns } from "./antigravity";
 
 export const BRIDGE_ID = "atolye-now";
-export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth"] as const;
+export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth", "manager-gemini"] as const;
 /** Shoot (rol 4) bilet ya da sahip cevabi gelince kendiliginden baslar; kota korumalari. */
 export const SHOOT_GAP_MIN = 15;
 export const SHOOT_LOCK_MIN = 180;

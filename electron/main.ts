@@ -20,6 +20,7 @@ import * as agyBridge from "./agyBridge";
 import * as daily from "./daily";
 import * as notify from "./notify";
 import * as bell from "./bell";
+import * as kopru from "./kopru";
 import * as auditor from "./auditor";
 import {
   DEFAULT_DOG_SOUND_SETTINGS,
@@ -623,6 +624,38 @@ function registerIpc(): void {
   };
   setTimeout(() => void background(), 8_000);
   setInterval(() => void background(), 3 * 60_000);
+  // Yonetici Telegram koprusu (sahip 2026-12-13): dakikada bir "PC acik" + bekleyen Telegram / slot isleri.
+  let kopruBusy = false;
+  const kopruTick = async () => {
+    if (kopruBusy) return;
+    kopruBusy = true;
+    try {
+      const cfg = agentsCfg();
+      const repo = agents.requireRepo(cfg);
+      await kopru.tick(repo, {
+        busy: async () => {
+          if (agents.isRunning()) return true;
+          const st = await manager.status(cfg).catch(() => null);
+          return !!st && (st.phase === "running" || st.phase === "starting");
+        },
+        startManager: (mode, effort, note) => {
+          agents.startManager(cfg, (e) => {
+            win?.webContents.send("agents:event", e);
+            if (e.kind === "end") setTimeout(() => void background(), 2_000);
+          }, mode, { effort, note });
+        },
+        startGemini: async () => {
+          await agyBridge.requestRun(repo, "manager-gemini");
+        },
+      });
+    } catch {
+      /* ajan reposu secilmemis ya da kopru kapali */
+    } finally {
+      kopruBusy = false;
+    }
+  };
+  setTimeout(() => void kopruTick(), 15_000);
+  setInterval(() => void kopruTick(), 60_000);
   handle("hub:status", () => hub.getSyncStatus());
   handle("hub:robots", () => hub.robots(agentsCfg()));
   handle("hub:reports", () => hub.allReports(agentsCfg()));

@@ -1,0 +1,92 @@
+/**
+ * Yonetici Telegram koprusu (Cloudflare Worker, sahip 2026-12-13) <-> bu PC.
+ * Dakikada bir: POST /pc (PC_SECRET) = "PC acik" sinyali + bekleyen isler. Isler:
+ *  - telegram (opus): mesaj board/telegram/gelen/'e yazilir, yerel yonetici "telegram" kipinde, istenen effort ile baslar.
+ *  - telegram (gemini): mesaj yazilir, Antigravity koprusu "manager-gemini"yi baslatir.
+ *  - slot (opus 11:30 / 21:30): yerel yonetici "slot" kipinde baslar. Gemini 19:10 slotunu Antigravity kendi saatiyle yapar.
+ * Yonetici (yerel ya da bulut) calisiyorsa is bekler; 60 dakikadan eski slot isi atlanir (kopru sahibe "atlandi" der).
+ * Sirlar %APPDATA%/Atolye/kopru-sirlar.json'da (git disi, agents repo kopru/sirlar.mjs yazar); asla kaydedilmez.
+ */
+import { app } from "electron";
+import { existsSync, promises as fs } from "node:fs";
+import path from "node:path";
+
+export const KOPRU_URL = "https://yonetici-kopru.unityclaude1.workers.dev";
+export const SLOT_STALE_MIN = 60;
+
+export type KopruJob = { id: string; type: "telegram" | "slot"; model: "opus" | "gemini"; effort: "medium" | "high"; key: string; text?: string; kind?: string; slot?: string };
+export type Starter = {
+  busy: () => Promise<boolean>;
+  startManager: (mode: "telegram" | "slot", effort: string, note: string) => void;
+  startGemini: () => Promise<void>;
+};
+
+async function secret(): Promise<string | null> {
+  try {
+    const j = JSON.parse(await fs.readFile(path.join(app.getPath("userData"), "kopru-sirlar.json"), "utf8"));
+    return typeof j.PC_SECRET === "string" ? j.PC_SECRET : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is tarihi (Istanbul) + kimlik: bulut yolu ile ayni dosya adi. */
+export function gelenPath(repo: string, job: KopruJob, now = Date.now()): string {
+  const date = new Date(now + 3 * 3600_000).toISOString().slice(0, 10);
+  return path.join(repo, "board", "telegram", "gelen", `${date}-${job.id}.md`);
+}
+
+export function gelenText(job: KopruJob, now = Date.now()): string {
+  return `---\nid: ${job.id}\ntur: ${job.kind ?? "mesaj"}\nmodel: ${job.key}\nat: ${new Date(now).toISOString()}\nyer: pc\n---\n${job.text ?? ""}\n`;
+}
+
+/** Saf karar: bir is simdi ne yapilsin? */
+export function decideJob(job: KopruJob, busy: boolean, ageMin: number): "start" | "wait" | "skip" {
+  if (job.type === "slot" && job.model === "gemini") return "skip"; // Antigravity kendi 19:10 saatiyle calisir
+  if (job.type === "slot" && ageMin > SLOT_STALE_MIN) return "skip";
+  return busy ? "wait" : "start";
+}
+
+let first: Record<string, number> = {};
+
+export async function tick(repo: string, starter: Starter, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; started: string[] }> {
+  const key = await secret();
+  if (!key) return { ok: false, started: [] };
+  const post = (ack: string[]) => fetchImpl(`${KOPRU_URL}/pc`, {
+    method: "POST", headers: { Authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ ack }), signal: AbortSignal.timeout(15_000),
+  }).then((r) => r.json() as Promise<{ ok: boolean; jobs?: KopruJob[] }>);
+  let res: { ok: boolean; jobs?: KopruJob[] };
+  try {
+    res = await post([]);
+  } catch {
+    return { ok: false, started: [] };
+  }
+  const ack: string[] = [];
+  const started: string[] = [];
+  for (const job of res.jobs ?? []) {
+    first[job.id] ??= Date.now();
+    const what = decideJob(job, await starter.busy(), (Date.now() - first[job.id]) / 60_000);
+    if (what === "wait") break; // sira korunur
+    if (what === "start") {
+      if (job.type === "telegram") {
+        const f = gelenPath(repo, job);
+        await fs.mkdir(path.dirname(f), { recursive: true });
+        if (!existsSync(f)) await fs.writeFile(f, gelenText(job), "utf8");
+      }
+      if (job.model === "gemini") await starter.startGemini();
+      else starter.startManager(job.type, job.effort, job.type === "slot" ? `slot ${job.slot}` : path.relative(repo, gelenPath(repo, job)).replace(/\\/g, "/"));
+      started.push(job.id);
+    }
+    ack.push(job.id);
+    delete first[job.id];
+    if (what === "start") break; // bir seferde bir yonetici
+  }
+  if (ack.length) await post(ack).catch(() => undefined);
+  return { ok: !!res.ok, started };
+}
+
+/** Testler icin. */
+export function _reset(): void {
+  first = {};
+}

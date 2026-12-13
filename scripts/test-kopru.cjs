@@ -1,0 +1,52 @@
+// node scripts/test-kopru.cjs dist-test/kopru.cjs — Yonetici Telegram koprusu (electron/kopru.ts)
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const Module = require("node:module");
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), "kopru-ud-"));
+const origLoad = Module._load;
+Module._load = function (req, ...rest) { return req === "electron" ? { app: { getPath: () => userData } } : origLoad.call(this, req, ...rest); };
+const k = require(path.resolve(process.argv[2]));
+
+(async () => {
+  // decideJob
+  assert.equal(k.decideJob({ type: "slot", model: "gemini" }, false, 0), "skip");
+  assert.equal(k.decideJob({ type: "slot", model: "opus" }, false, 61), "skip");
+  assert.equal(k.decideJob({ type: "slot", model: "opus" }, true, 5), "wait");
+  assert.equal(k.decideJob({ type: "telegram", model: "opus" }, false, 500), "start");
+
+  // tick without secret file: no call
+  let calls = 0;
+  const fake = (jobs) => async (url, init) => { calls++; const b = JSON.parse(init.body); fake.acks.push(...b.ack); return { json: async () => ({ ok: true, jobs: b.ack.length ? [] : jobs }) }; };
+  fake.acks = [];
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "kopru-repo-"));
+  const started = [];
+  const starter = (busy = false) => ({ busy: async () => busy, startManager: (m, e, n) => started.push([m, e, n]), startGemini: async () => started.push(["gemini"]) });
+  let r = await k.tick(repo, starter(), fake([]));
+  assert.equal(r.ok, false); assert.equal(calls, 0);
+
+  fs.writeFileSync(path.join(userData, "kopru-sirlar.json"), JSON.stringify({ PC_SECRET: "x" }));
+  const tg = { id: "abcd1234", type: "telegram", model: "opus", effort: "high", key: "opus-high", text: "selam" };
+  // busy: waits, no ack
+  k._reset();
+  r = await k.tick(repo, starter(true), fake([tg]));
+  assert.deepEqual(r.started, []); assert.deepEqual(fake.acks, []);
+  // free: writes gelen, starts telegram manager with effort high, acks
+  r = await k.tick(repo, starter(false), fake([tg, { id: "s1", type: "slot", model: "opus", effort: "medium", key: "opus-medium", slot: "11:30" }]));
+  assert.deepEqual(r.started, ["abcd1234"]);
+  assert.deepEqual(fake.acks, ["abcd1234"]);
+  assert.equal(started[0][0], "telegram"); assert.equal(started[0][1], "high"); assert.match(started[0][2], /^board\/telegram\/gelen\/\d{4}-\d\d-\d\d-abcd1234\.md$/);
+  const gelen = fs.readdirSync(path.join(repo, "board", "telegram", "gelen"));
+  assert.equal(gelen.length, 1);
+  assert.match(fs.readFileSync(path.join(repo, "board", "telegram", "gelen", gelen[0]), "utf8"), /id: abcd1234[\s\S]*selam/);
+  // gemini slot job: acked and skipped, nothing started
+  fake.acks = []; started.length = 0;
+  r = await k.tick(repo, starter(false), fake([{ id: "g1", type: "slot", model: "gemini", effort: "high", key: "gemini", slot: "19:10" }]));
+  assert.deepEqual(r.started, []); assert.deepEqual(fake.acks, ["g1"]); assert.equal(started.length, 0);
+  // gemini telegram job: starts bridge
+  fake.acks = [];
+  r = await k.tick(repo, starter(false), fake([{ id: "g2", type: "telegram", model: "gemini", effort: "high", key: "gemini", text: "araştır" }]));
+  assert.deepEqual(started, [["gemini"]]); assert.deepEqual(fake.acks, ["g2"]);
+  console.log("kopru: all tests passed");
+})().catch((e) => { console.error(e); process.exit(1); });
