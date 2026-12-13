@@ -3,6 +3,8 @@
  * Dakikada bir: POST /pc (PC_SECRET) = "PC acik" sinyali + bekleyen isler. Isler:
  *  - telegram (opus): mesaj board/telegram/gelen/'e yazilir, yerel yonetici "telegram" kipinde, istenen effort ile baslar.
  *  - telegram (gemini): mesaj yazilir, Antigravity koprusu "manager-gemini"yi baslatir.
+ *  - slot 19:10 (gemini): Antigravity koprusu "manager-gemini"yi baslatir (Antigravity yeni otomasyon saatini
+ *    ancak yeniden acilinca okur; bu yuzden saati kopru tutar, otomasyonun kendi saati uyur).
  *  - slot (opus 11:30 / 21:30): yerel yonetici "slot" kipinde baslar. Gemini 19:10 slotunu Antigravity kendi saatiyle yapar.
  * Yonetici (yerel ya da bulut) calisiyorsa is bekler; 60 dakikadan eski slot isi atlanir (kopru sahibe "atlandi" der).
  * Sirlar %APPDATA%/Atolye/kopru-sirlar.json'da (git disi, agents repo kopru/sirlar.mjs yazar); asla kaydedilmez.
@@ -42,7 +44,6 @@ export function gelenText(job: KopruJob, now = Date.now()): string {
 
 /** Saf karar: bir is simdi ne yapilsin? */
 export function decideJob(job: KopruJob, busy: boolean, ageMin: number): "start" | "wait" | "skip" {
-  if (job.type === "slot" && job.model === "gemini") return "skip"; // Antigravity kendi 19:10 saatiyle calisir
   if (job.type === "slot" && ageMin > SLOT_STALE_MIN) return "skip";
   return busy ? "wait" : "start";
 }

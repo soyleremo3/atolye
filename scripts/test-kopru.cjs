@@ -11,7 +11,8 @@ const k = require(path.resolve(process.argv[2]));
 
 (async () => {
   // decideJob
-  assert.equal(k.decideJob({ type: "slot", model: "gemini" }, false, 0), "skip");
+  assert.equal(k.decideJob({ type: "slot", model: "gemini" }, false, 0), "start");
+  assert.equal(k.decideJob({ type: "slot", model: "gemini" }, false, 90), "skip");
   assert.equal(k.decideJob({ type: "slot", model: "opus" }, false, 61), "skip");
   assert.equal(k.decideJob({ type: "slot", model: "opus" }, true, 5), "wait");
   assert.equal(k.decideJob({ type: "telegram", model: "opus" }, false, 500), "start");
@@ -40,12 +41,12 @@ const k = require(path.resolve(process.argv[2]));
   const gelen = fs.readdirSync(path.join(repo, "board", "telegram", "gelen"));
   assert.equal(gelen.length, 1);
   assert.match(fs.readFileSync(path.join(repo, "board", "telegram", "gelen", gelen[0]), "utf8"), /id: abcd1234[\s\S]*selam/);
-  // gemini slot job: acked and skipped, nothing started
+  // gemini slot job: starts the Antigravity bridge
   fake.acks = []; started.length = 0;
   r = await k.tick(repo, starter(false), fake([{ id: "g1", type: "slot", model: "gemini", effort: "high", key: "gemini", slot: "19:10" }]));
-  assert.deepEqual(r.started, []); assert.deepEqual(fake.acks, ["g1"]); assert.equal(started.length, 0);
+  assert.deepEqual(r.started, ["g1"]); assert.deepEqual(fake.acks, ["g1"]); assert.deepEqual(started, [["gemini"]]);
   // gemini telegram job: starts bridge
-  fake.acks = [];
+  fake.acks = []; started.length = 0;
   r = await k.tick(repo, starter(false), fake([{ id: "g2", type: "telegram", model: "gemini", effort: "high", key: "gemini", text: "araştır" }]));
   assert.deepEqual(started, [["gemini"]]); assert.deepEqual(fake.acks, ["g2"]);
   console.log("kopru: all tests passed");
