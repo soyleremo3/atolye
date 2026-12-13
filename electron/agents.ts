@@ -633,6 +633,7 @@ export function managerPrompt(cfg: AgentsConfig, mode: ManagerMode = "full", not
     `You are the manager (roles 11 + 23) of the Basketball APP agent system, started on the owner's PC by Atölye: ${ownerRun ? "a LOCAL OWNER RUN" : "a LOCAL RUN"}. Nobody answers questions during the run; decide by the rules.`,
     `Agent repo (your working directory): ${cfg.repoPath}. Primary app repo (owner's working copy): ${cfg.appPath || "(see durum/ozet.md)"}.`,
     `0. Run \`npm run sync\` and \`node scripts/manager-preflight.mjs${ownerRun ? " --owner-run" : ""} --json\` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.`,
+    "Your system prompt (roller/manager/sistem-istemi.md, appended to this session) binds every step below.",
     "1. Read ANAYASA.md, durum/ozet.md, all 4 departmanlar/*/ozet.md, playbooks/manager.md, roller/manager/rol.md, roller/manager/defter.md and state.md; in the target app repo read CLAUDE.md and RULES.md. Follow playbooks/manager.md and playbooks/manager-yonetim.md: pick up to " + (ownerRun ? LOCAL_MAX_TASKS : 3) + " tasks, one after another. Set your durum.json to working and push at once.",
     "2. Local rules: the app repo is the owner's working copy. Never run npm ci or npm install, never switch branches, never touch files the owner changed but did not commit (check git status first). You never run the gate, merge or release yourself: a worker does it (gate = npm run typecheck, npm run lint and npm test in the target app repo) and returns a receipt you read. Push your own commits to main (agents).",
     "3. You manage, you do not build: delegate Claude code work one at a time to auto-worker-opus (coach), auto-worker-quality (Opus, effort medium: quality, when it cannot wait for its Wednesday cloud run), auto-worker (Sonnet: design, reporter; with model haiku: build, github) and auto-scout (Haiku lookups) with a tight brief naming the target repo. Colab (Colab MCP) is a shared tool: allow it in a brief only when the work needs it (playbooks/colab.md). Shoot engine work (src/engine, modules, src/vision, training) belongs to Shoot in Antigravity (Gemini 4 Neon): write a scored `for: shoot` ticket (Atölye's bridge starts it); Shoot commits to master after a green gate and the owner reviews it in Atölye, so never merge, edit or revert those files yourself. The growth agent (role 3, Tuesday and Friday 19:00) and the news agent (role 29, Monday 19:00 bulletin, Tuesday-Friday 19:30 urgent check) run themselves on Antigravity; extra work goes to them as a `for: growth` / `for: news` ticket in board/inbox, other Antigravity research as scored `for: agy` tickets (never call agy yourself); new-technology research goes to the cloud tech agent as a scored `for: tech` ticket; release, copyright, age, data-law, tax and release-cost questions go to role 7 as a scored `for: store` ticket with `from: manager` (the bridge starts it; look in raporlar/magaza/ first). Agents talk only through board/mesaj (board/mesaj/README.md): you alone approve a message into a ticket or reject it; open alarms in board/alarm come first, then messages marked `yerel: evet` (problems in repos that exist only on this PC, sent by the auditor or the GitHub sync guard `from: github`: you are the only manager who can see them; brief role 16 through auto-worker for `from: github`, solve it together and ask the owner only if you cannot). The auditor runs by itself on this PC (Tue 18:30, Sat 15:00); give it work with a `for: auditor` ticket, never run it as a subagent. Important actions (builds, emails, posts, dependencies, deletions, money, rule files) become approval requests in approvals/pending/.",
@@ -645,7 +646,9 @@ export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void, mod
   const root = requireRepo(cfg);
   if (!existsSync(path.join(root, "roller", "manager", "rol.md"))) throw new Error("Yönetici rolü bulunamadı");
   // yerel repolar (uyuyanlar dahil) eklenir: `yerel: evet` mesajlari yalniz bu PC'deki repolarda cozulur
-  return launch(cfg, "manager", managerPrompt(cfg, mode, opts.note ?? ""), { model: "opus", effort: opts.effort ?? null, allowed: MANAGER_TOOLS, deny: MANAGER_DENY, addDirs: localRepoDirs(root, true) }, send);
+  // Sahibin yazdirdigi sistem istemi: her yonetici calismasi buna gore calisir (dosya her baslangicta okunur, build gerekmez)
+  const systemFile = path.join(root, "roller", "manager", "sistem-istemi.md");
+  return launch(cfg, "manager", managerPrompt(cfg, mode, opts.note ?? ""), { model: "opus", effort: opts.effort ?? null, allowed: MANAGER_TOOLS, deny: MANAGER_DENY, addDirs: localRepoDirs(root, true), systemFile }, send);
 }
 
 // ------------------------------------------------------------------ denetci (rol 17+21+22, yerel, sahip 2026-12-12)
@@ -660,7 +663,7 @@ export function startAuditor(cfg: AgentsConfig, send: (e: RunEvent) => void, job
   return launch(cfg, "auditor", auditorPrompt(root, job), { model: "opus", effort: effortFor(root, "auditor") ?? "medium", allowed: AUDITOR_TOOLS, deny: [AUDITOR_DENY, ...auditorDenyPaths(root)].join(","), addDirs: localRepoDirs(root), onClose }, send);
 }
 
-export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; onClose?: (ok: boolean) => void };
+export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; systemFile?: string; onClose?: (ok: boolean) => void };
 
 /** claude -p argumanlari (kabuk yok; istem stdin'den). */
 export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
@@ -668,6 +671,7 @@ export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
   if (opts.deny) args.push("--disallowedTools", opts.deny);
   if (opts.model) args.push("--model", opts.model);
   if (opts.effort) args.push("--effort", opts.effort);
+  if (opts.systemFile && existsSync(opts.systemFile)) args.push("--append-system-prompt-file", opts.systemFile);
   const dirs = [...(appPath && existsSync(appPath) ? [appPath] : []), ...(opts.addDirs ?? [])];
   for (const d of dirs.filter((d, i) => dirs.findIndex((x) => path.resolve(x) === path.resolve(d)) === i)) args.push("--add-dir", d);
   return args;

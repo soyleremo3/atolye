@@ -19,6 +19,8 @@ check("effort: yoksa ya da gecersizse null", effortFor(repo, "coach") === null &
 const a = claudeArgs({ model: "opus", effort: "medium", allowed: "Read" });
 check("claude argumanlari --model opus --effort medium", a.join(" ").includes("--model opus --effort medium"), a.join(" "));
 check("effort yoksa --effort eklenmez", !claudeArgs({ model: "opus", allowed: "Read" }).includes("--effort"));
+check("sistem istemi dosyasi varsa eklenir", claudeArgs({ model: "opus", allowed: "Read", systemFile: __filename }).join(" ").includes("--append-system-prompt-file " + __filename));
+check("sistem istemi dosyasi yoksa eklenmez", !claudeArgs({ model: "opus", allowed: "Read", systemFile: __filename + ".yok" }).includes("--append-system-prompt-file"));
 const cfg = { repoPath: repo, appPath: "" };
 check("yonetici posta kipi istemi: yalniz alarm + mesaj", /MAIL-ONLY RUN/.test(managerPrompt(cfg, "mail")) && !/MAIL-ONLY RUN/.test(managerPrompt(cfg)));
 check("yonetici istemi kaliteyi auto-worker-quality'ye verir", /auto-worker-quality/.test(managerPrompt(cfg)) && !/Sonnet: quality/.test(managerPrompt(cfg)));
