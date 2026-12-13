@@ -24,6 +24,7 @@ check("sistem istemi dosyasi yoksa eklenmez", !claudeArgs({ model: "opus", allow
 const cfg = { repoPath: repo, appPath: "" };
 check("yonetici posta kipi istemi: yalniz alarm + mesaj", /MAIL-ONLY RUN/.test(managerPrompt(cfg, "mail")) && !/MAIL-ONLY RUN/.test(managerPrompt(cfg)));
 check("yonetici istemi kaliteyi auto-worker-quality'ye verir", /auto-worker-quality/.test(managerPrompt(cfg)) && !/Sonnet: quality/.test(managerPrompt(cfg)));
+check("yonetici istemi yan ekibi kendi iscilerine verir", ["yan-raporcu", "yan-tasarim", "yan-build", "yan-github", "sistem-istemi.md"].every((w) => managerPrompt(cfg).includes(w)) && !/auto-worker \(Sonnet: design, reporter/.test(managerPrompt(cfg)));
 
 ayar("pc");
 ring("eski");
