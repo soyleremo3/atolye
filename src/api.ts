@@ -12,7 +12,7 @@ export type AgentsSnapshot = {
   repoPath: string;
   appPath: string;
   roles: AgentRole[];
-  approvals: { pending: AgentItem[]; decided: AgentItem[] };
+  approvals: { pending: AgentItem[]; decided: (AgentItem & { correct?: { block?: string; warn?: string } })[] };
   board: { inbox: AgentItem[]; doing: AgentItem[]; done: AgentItem[]; results: string[] };
   reports: { kind: string; name: string }[];
   state: string;
@@ -198,6 +198,7 @@ type AtolyeApi = {
     read(rel: string): Promise<string>;
     sync(): Promise<string>;
     decide(name: string, decision: "approved" | "rejected", note: string): Promise<string>;
+    correctDecision(name: string, from: string, decision: string, note: string): Promise<string>;
     newTask(title: string, body: string, forWho: "claude" | "agy"): Promise<string>;
     note(text: string, roles: string): Promise<string>;
     run(role: string, task: string): Promise<string>;

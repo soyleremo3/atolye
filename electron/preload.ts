@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("atolye", {
     read: (rel: string) => invoke("agents:read", rel),
     sync: () => invoke("agents:sync"),
     decide: (name: string, decision: string, note: string) => invoke("agents:decide", name, decision, note),
+    correctDecision: (name: string, from: string, decision: string, note: string) => invoke("agents:correctDecision", name, from, decision, note),
     newTask: (title: string, body: string, forWho: string) => invoke("agents:newTask", title, body, forWho),
     note: (text: string, roles: string) => invoke("agents:note", text, roles),
     run: (role: string, task: string) => invoke("agents:run", role, task),

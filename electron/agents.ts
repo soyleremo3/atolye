@@ -281,7 +281,7 @@ export async function snapshot(cfg: AgentsConfig) {
     appPath: cfg.appPath,
     roles,
     // Tasarim onerisi (rol 19): yonetici bakmadan sahibe gosterilmez (sahip 2026-12-12: ikisi de onaylar)
-    approvals: { pending: (await items("approvals/pending")).filter((a) => !waitsForManager(a.name, a.fm)), decided: (await items("approvals/decided")).slice(0, 20) },
+    approvals: { pending: (await items("approvals/pending")).filter((a) => !waitsForManager(a.name, a.fm)), decided: await Promise.all((await items("approvals/decided")).slice(0, 20).map(async (a) => ({ ...a, correct: await correctionInfo(root, a.name, a.fm).catch(() => ({} as { block?: string; warn?: string })) }))) },
     board: { inbox: await items("board/inbox"), doing: await items("board/doing"), done: (await items("board/done")).slice(0, 20), results: (await listMd(path.join(root, "board", "results"))).slice(0, 20) },
     reports,
     state: await readText(path.join(root, "state.md")),
@@ -400,6 +400,69 @@ async function decideNow(root: string, name: string, decision: "approved" | "rej
   // Ayni anda Telegram'dan gelen karar once ulastiysa bizimki birakildi
   if (!(await readText(to)).includes(extra.trimEnd())) throw await alreadyDecided(to);
   return result;
+}
+
+// ------------------------------------------------------------------ Karar duzeltme (sahip 2026-12-13)
+const CORRECT_DAYS = 7;
+type Decision = "approved" | "rejected" | "revise";
+const DECISIONS: Decision[] = ["approved", "rejected", "revise"];
+const DECISION_TR: Record<string, string> = { approved: "onaylandı", rejected: "reddedildi", revise: "düzeltme istendi" };
+
+/**
+ * Verilmis bir karar duzeltilebilir mi? `block` = kesinlikle olmaz (is yapilmis); `warn` = emin degiliz, uyar.
+ * Sponsor maili: roller/sponsor/gonderilen.jsonl (scripts/sponsor/run.mjs) `sonuc: "ok"` + `dosya` = onay dosyasi (+ `ozet`).
+ */
+export async function correctionInfo(root: string, name: string, fm: Record<string, string>): Promise<{ block?: string; warn?: string }> {
+  const at = Date.parse(String(fm.decided ?? ""));
+  if (!Number.isFinite(at) || Date.now() - at > CORRECT_DAYS * 86_400_000) return { block: `Karar ${CORRECT_DAYS} günden eski, düzeltilemez.` };
+  const decision = String(fm.decision ?? "");
+  if (fm.from === "sponsor" && fm.action === "email") {
+    const sent = (await readText(path.join(root, "roller", "sponsor", "gonderilen.jsonl")).catch(() => ""))
+      .split("\n").flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } })
+      .some((e) => e && e.sonuc === "ok" && e.dosya === name && (!e.ozet || !fm.ozet || e.ozet === fm.ozet));
+    if (sent) return { block: "Bu mail zaten gönderildi, geri alınamaz." };
+    return decision === "approved" ? { warn: "Onaylı mail sıradaki gönderimde gidebilir; düzeltmeden önce Eşitle'ye basmış olman iyi olur (gönderim kaydı bu PC'de güncel olmayabilir)." } : {};
+  }
+  if (decision === "approved") return { warn: "Bu onayın işi zaten yapılmış olabilir. Düzeltme yalnız kaydı değiştirir, yapılanı geri almaz." };
+  return {};
+}
+
+export async function correctDecision(cfg: AgentsConfig, name: string, from: string, decision: string, note: string): Promise<string> {
+  if (!NAME.test(name) || !DECISIONS.includes(decision as Decision) || !DECISIONS.includes(from as Decision)) throw new Error("Geçersiz karar");
+  const root = requireRepo(cfg);
+  return withGitLock(() => correctNow(root, name, from as Decision, decision as Decision, note));
+}
+
+async function correctNow(root: string, name: string, from: Decision, decision: Decision, note: string): Promise<string> {
+  const file = path.join(root, "approvals", "decided", name);
+  if (!existsSync(file)) throw new Error("Bu karar dosyası bulunamadı");
+  // Once buluta bak: Telegram'dan ya da gonderici betikten yeni kayit gelmis olabilir
+  await run("git", ["fetch", "--quiet"], root, 30_000);
+  if (!isRunning()) await pullRebase(root);
+  const text = await fs.readFile(file, "utf8");
+  const fm = frontMatter(text).fm;
+  const current = String(fm.decision ?? "");
+  if (current !== from) throw new Error(`Karar bu arada değişmiş (şimdi: ${DECISION_TR[current] ?? current}). Listeyi yenile.`);
+  if (decision === "revise" && !/^\d{4}-\d{2}-\d{2}-design-.+\.md$/.test(name)) throw new Error("Düzelt yalnız tasarım önerilerinde var.");
+  const info = await correctionInfo(root, name, fm);
+  if (info.block) throw new Error(info.block);
+  const clean = String(note ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 400);
+  const noteChanged = clean !== String(fm.note ?? "");
+  if (decision === current && !noteChanged) throw new Error("Değişen bir şey yok.");
+  const what = decision === current ? "note edited" : `${current} -> ${decision}`;
+  const corrected = `corrected: ${nowIso()} (owner in Atölye: ${what})`;
+  const nl = text.includes("\r\n") ? "\r\n" : "\n";
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?=\r?\n|$)/.exec(text);
+  if (!m) throw new Error("Karar dosyasının başlığı okunamadı");
+  const keep = m[1].split(/\r?\n/).filter((l) => !/^(decision|corrected):/.test(l) && !(noteChanged && /^note:/.test(l)));
+  const at = keep.findIndex((l) => /^decided:/.test(l));
+  const head = [`decision: ${decision}`, ...(at >= 0 ? keep.slice(0, at + 1) : []), corrected];
+  const rest = at >= 0 ? keep.slice(at + 1) : keep;
+  const noteLine = noteChanged && clean ? [`note: ${clean}`] : [];
+  const lines = [...head, ...noteLine, ...rest];
+  const next = `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`;
+  await fs.writeFile(file, next, "utf8");
+  return commitPushNow(root, [`approvals/decided/${name}`], `chore(approvals): correct ${name.replace(/\.md$/, "")}`);
 }
 
 export async function newTask(cfg: AgentsConfig, title: string, body: string, forWho: "claude" | "agy"): Promise<string> {

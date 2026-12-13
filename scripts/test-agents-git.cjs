@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, readDoc, isSafePath, waitsForManager, bridgeLive } = require(path.resolve(process.argv[2]));
+const { decide, correctionInfo, readDoc, isSafePath, waitsForManager, bridgeLive } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -42,7 +42,8 @@ function telegramDecides(bot) {
 }
 const clean = (pc) => !fs.existsSync(path.join(pc, ".git", "rebase-merge")) && !fs.existsSync(path.join(pc, ".git", "rebase-apply"));
 const onGithub = (pc) => { git(pc, "fetch", "-q"); return git(pc, "show", `origin/main:approvals/decided/${NAME}`); };
-const attempt = async (f) => { try { return { text: await f() }; } catch (e) { return { error: e.message }; } };
+const onGithubFile = (pc, n) => { git(pc, "fetch", "-q"); return git(pc, "show", `origin/main:approvals/decided/${n}`).replace(/\r/g, ""); };
+const attempt =async (f) => { try { return { text: await f() }; } catch (e) { return { error: e.message }; } };
 
 (async () => {
   {
@@ -90,6 +91,48 @@ const attempt = async (f) => { try { return { text: await f() }; } catch (e) { r
   check("tasarim onerisi yonetici onayi olmadan sahibe gosterilmez", waitsForManager("2026-12-20-design-x.md", { yonetici: "bekliyor" }) && !waitsForManager("2026-12-20-design-x.md", { yonetici: "onay" }) && !waitsForManager("2026-12-20-store-x.md", {}));
   for (const p of ["roller/shoot/durum.json", "roller/shoot/defter.md", "roller/shoot/pc/2026-12-11-etiket.md", "board/results/critic-2026-12-10.md", "roller/tech/durum.json", "roller/store/plan.json", "roller/store/is.json", "roller/store/liste.md", "roller/store/taslak/tr-a.md", "roller/store/kaynak/tr-a.json", "roller/store/denetim/tr-a.json", "raporlar/magaza/01-a.md", "approvals/pending/2026-12-14-store-tr-a.md", "board/mesaj/2026-12-14-shoot-build-hakem-modeli.md", "board/zil/bulut/2026-12-14-shoot-build-hakem-modeli.json", "tasarim/2026-12-20-yavas-telefon/once.png", "tasarim/2026-12-20-yavas-telefon/sonra.png", "roller/growth/is.json", "roller/growth/durum.json", "roller/growth/defter.md", "roller/growth/taslak/2026-12-11.md", "roller/growth/kaynak/2026-12-11.json", "raporlar/buyume/2026-12-11.md", "approvals/pending/2026-12-11-growth-meta-reklam.md", "roller/news/is.json", "roller/news/gecmis.json", "roller/news/durum.json", "roller/news/taslak/2026-12-15-acil.md", "roller/news/kaynak/2026-12-14.json", "raporlar/haberler/2026-12-14.md", "raporlar/haberler/2026-12-15-acil.md"]) check(`otomatik kaydedilir: ${p}`, isSafePath(p));
   for (const p of ["roller/shoot/rol.md", "roller/coach/durum.json", "scripts/check.mjs", "approvals/decided/x.md", "roller/tech/pc/x.md", "roller/store/rol.md", "roller/store/bolumler.json", "scripts/store/akis.mjs", "approvals/pending/2026-12-14-build.md", "approvals/decided/2026-12-14-store-tr-a.md", "board/mesaj/README.md", "board/zil/ayar.json", "tasarim/2026-12-20-yavas-telefon/sonra.html", "tasarim/tur.json", "tasarim/x/../../a.png", "roller/growth/rol.md", "roller/growth/kaynaklar.json", "scripts/growth/akis.mjs", "roller/marketing/durum.json", "roller/growth/taslak/x/y.md", "roller/news/rol.md", "roller/news/kaynaklar.json", "scripts/news/akis.mjs"]) check(`otomatik kaydedilmez: ${p}`, !isSafePath(p));
+  {
+    // Karar duzeltme
+    const { correctDecision } = require(path.resolve(process.argv[2]));
+    const { pc, cfg } = setup("duzelt");
+    const iso = new Date().toISOString();
+    const DN = "2026-12-13-sponsor-mail-x-ilk.md";
+    const dec = (extra = "") => `---\ndecision: approved\ndecided: ${iso}\n${extra}from: sponsor\naction: email\nozet: abc123\n---\n# Mail\n\nGovde\n`;
+    const put = (n, t) => { fs.writeFileSync(path.join(pc, "approvals", "decided", n), t); git(pc, "add", "-A"); git(pc, "commit", "-qm", "x"); git(pc, "push", "-q"); };
+    put(DN, dec("note: eski\n"));
+    const r1 = await attempt(() => correctDecision(cfg, DN, "approved", "rejected", "Resmi dil olsun"));
+    const t1 = onGithubFile(pc, DN);
+    check("duzeltme gonderilir", /gönderildi/.test(r1.text || ""), JSON.stringify(r1));
+    check("karar degisir, decided kalir, corrected eklenir, not guncellenir", /^decision: rejected$/m.test(t1) && t1.includes(`decided: ${iso}`) && /^corrected: \S+ \(owner in Atölye: approved -> rejected\)$/m.test(t1) && /^note: Resmi dil olsun$/m.test(t1) && !t1.includes("note: eski") && t1.includes("# Mail\n\nGovde") && t1.includes("ozet: abc123"), t1);
+    check("duzeltme yalniz o dosyayi commit'ler", git(pc, "show", "--name-only", "--format=%s", "HEAD").trim() === `chore(approvals): correct ${DN.replace(/\.md$/, "")}\n\napprovals/decided/${DN}`, git(pc, "show", "--name-only", "--format=%s", "HEAD"));
+    const r2 = await attempt(() => correctDecision(cfg, DN, "approved", "rejected", ""));
+    check("karar bu arada degistiyse reddedilir", /değişmiş/.test(r2.error || ""), JSON.stringify(r2));
+    const r3 = await attempt(() => correctDecision(cfg, DN, "rejected", "rejected", "Resmi dil olsun"));
+    check("degisiklik yoksa reddedilir", /Değişen bir şey yok/.test(r3.error || ""), JSON.stringify(r3));
+    const r4 = await attempt(() => correctDecision(cfg, DN, "rejected", "approved", ""));
+    const t4 = onGithubFile(pc, DN);
+    check("ikinci duzeltme corrected'i yeniler (tek satir), not temizlenir", /rejected -> approved/.test(t4) && (t4.match(/^corrected:/gm) || []).length === 1 && !/^note:/m.test(t4), t4);
+    const r5 = await attempt(() => correctDecision(cfg, DN, "approved", "revise", ""));
+    check("Duzelt yalniz tasarimda", /yalnız tasarım/.test(r5.error || ""), JSON.stringify(r5));
+    // Sponsor maili gonderilmisse engellenir
+    const SENT = path.join(pc, "roller", "sponsor");
+    fs.mkdirSync(SENT, { recursive: true });
+    fs.writeFileSync(path.join(SENT, "gonderilen.jsonl"), `${JSON.stringify({ zaman: iso, kime: "a@b.c", konu: "k", dosya: DN, ozet: "abc123", sonuc: "ok" })}\n`);
+    git(pc, "add", "-A"); git(pc, "commit", "-qm", "sent"); git(pc, "push", "-q");
+    const r6 = await attempt(() => correctDecision(cfg, DN, "approved", "rejected", ""));
+    check("gonderilmis sponsor maili duzeltilemez", /zaten gönderildi/.test(r6.error || "") && /^decision: approved$/m.test(onGithubFile(pc, DN)), JSON.stringify(r6));
+    // Sponsor: baska dosyanin / hata kaydinin gonderim sayilmamasi, eski karar
+    const DN2 = "2026-12-13-sponsor-mail-y-ilk.md";
+    put(DN2, dec());
+    fs.appendFileSync(path.join(SENT, "gonderilen.jsonl"), `${JSON.stringify({ zaman: iso, dosya: DN2, ozet: "abc123", sonuc: "hata" })}\n`);
+    const i2 = await correctionInfo(pc, DN2, { decision: "approved", decided: iso, from: "sponsor", action: "email", ozet: "abc123" });
+    check("hata kaydi gonderim sayilmaz, uyari verilir", !i2.block && !!i2.warn, JSON.stringify(i2));
+    const i3 = await correctionInfo(pc, "2026-12-01-x.md", { decision: "approved", decided: "2026-12-01T10:00:00+03:00" });
+    check("7 gunden eski karar engellenir", /7 günden eski/.test(i3.block || ""), JSON.stringify(i3));
+    const i4 = await correctionInfo(pc, "2026-12-13-tech-x.md", { decision: "approved", decided: iso, from: "tech" });
+    check("diger turlerde onayli karar uyari alir", !i4.block && !!i4.warn, JSON.stringify(i4));
+    check("duzeltme sonrasi repo temiz", clean(pc) && git(pc, "rev-list", "--count", "@{u}..HEAD") === "0");
+  }
   fs.rmSync(T, { recursive: true, force: true });
   console.log(failed ? `${failed} hata` : "hepsi yesil");
   // Kopru (rol 10): ofiste canli durum (sahip 2026-12-12)

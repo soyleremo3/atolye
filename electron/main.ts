@@ -718,7 +718,8 @@ function registerIpc(): void {
     openExternalSafe(String(url));
     return true;
   });
-  handle("agents:decide", (name: string, decision: "approved" | "rejected", note: string) => agents.decide(agentsCfg(), String(name), decision, String(note ?? "")));
+  handle("agents:correctDecision", (name: string, from: string, decision: string, note: string) => agents.correctDecision(agentsCfg(), String(name), String(from), String(decision), String(note ?? "")));
+  handle("agents:decide",(name: string, decision: "approved" | "rejected", note: string) => agents.decide(agentsCfg(), String(name), decision, String(note ?? "")));
   handle("agents:newTask", (title: string, body: string, forWho: "claude" | "agy") => agents.newTask(agentsCfg(), String(title), String(body ?? ""), forWho));
   handle("agents:note", (text: string, roles: string) => agents.ownerNote(agentsCfg(), String(text), String(roles ?? "")));
   handle("agents:run", (role: string, task: string) =>

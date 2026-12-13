@@ -334,6 +334,16 @@ function Approvals({ snap, onDone }: { snap: AgentsSnapshot; onDone: () => void 
     await act(api.agents.decide(a.name, d, notes[a.name] ?? ""), onDone);
     setBusy(null);
   };
+  const [fix, setFix] = useState<Record<string, { pick: string; note: string }>>({});
+  const correct = async (a: AgentItem, pick: string, note: string) => {
+    setBusy(a.name);
+    await act(api.agents.correctDecision(a.name, a.fm.decision, pick, note), () => {
+      const { [a.name]: _x, ...rest } = fix;
+      setFix(rest);
+      onDone();
+    });
+    setBusy(null);
+  };
   return (
     <div className="ag-list">
       <p className="ag-hint">Ajanlar önemli işleri (build, mail, paylaşım, bağımlılık, silme, para, kural dosyaları) burada sorar. Gerisine yönetici karar verir.</p>
@@ -354,12 +364,35 @@ function Approvals({ snap, onDone }: { snap: AgentsSnapshot; onDone: () => void 
       {snap.approvals.decided.length > 0 && (
         <>
           <h3 className="ag-sub">Karar verilenler</h3>
-          {snap.approvals.decided.map((a) => (
-            <div key={a.name} className="ag-row">
-              <span className={`ag-pill ${a.fm.decision === "approved" ? "ok" : "no"}`}>{a.fm.decision === "approved" ? "onaylandı" : "reddedildi"}</span>
-              {a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name} <span className="muted">· {ago(a.fm.decided)}</span>
-            </div>
-          ))}
+          {snap.approvals.decided.map((a) => {
+            const cur = a.fm.decision;
+            const isDesign = /^\d{4}-\d{2}-\d{2}-design-/.test(a.name);
+            const opts = (["approved", "rejected", ...(isDesign ? ["revise"] : [])] as string[]);
+            const label: Record<string, string> = { approved: "Onayla", rejected: "Reddet", revise: "Düzelt" };
+            const draft = fix[a.name];
+            const note = draft?.note ?? a.fm.note ?? "";
+            const pick = draft?.pick ?? cur;
+            const changed = pick !== cur || note.trim() !== (a.fm.note ?? "");
+            return (
+              <div key={a.name} className="ag-row" style={{ flexWrap: "wrap" }}>
+                <span className={`ag-pill ${cur === "approved" ? "ok" : "no"}`}>{cur === "approved" ? "onaylandı" : cur === "revise" ? "düzeltme istendi" : "reddedildi"}</span>
+                {a.body.match(/^#\s+(.+)$/m)?.[1] ?? a.name} <span className="muted">· {ago(a.fm.decided)}{a.fm.corrected ? " · düzeltildi" : ""}</span>
+                {!a.correct?.block && !draft && <button className="link-btn" onClick={() => setFix({ ...fix, [a.name]: { pick: cur, note: a.fm.note ?? "" } })}>Kararı düzelt</button>}
+                {a.correct?.block && !/günden eski/.test(a.correct.block) && <span className="muted" title={a.correct.block}> · {a.correct.block}</span>}
+                {draft && (
+                  <div className="ag-approval-actions" style={{ flexBasis: "100%" }}>
+                    {a.correct?.warn && <span className="muted">{a.correct.warn}</span>}
+                    {opts.map((o) => (
+                      <button key={o} className={`btn ${pick === o ? "primary" : ""}`} disabled={busy === a.name} onClick={() => setFix({ ...fix, [a.name]: { pick: o, note } })}>{label[o]}{o === cur ? " (şimdiki)" : ""}</button>
+                    ))}
+                    <input className="text-input" placeholder="Notun (isteğe bağlı)" value={note} onChange={(e) => setFix({ ...fix, [a.name]: { pick, note: e.target.value } })} />
+                    <button className="btn primary" disabled={busy === a.name || !changed} onClick={() => void correct(a, pick, note)}>Kaydet</button>
+                    <button className="btn" disabled={busy === a.name} onClick={() => { const { [a.name]: _x, ...rest } = fix; setFix(rest); }}>Vazgeç</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </>
       )}
     </div>
