@@ -601,10 +601,16 @@ export function withRtk(rules: string): string {
  * "npx eslint" -> "rtk lint" diye yeniden yazar ve izin vermez (2026-11-23 olculdu; ilk yerel yonetici
  * calismasinda lint bu yuzden reddedildi). Bu bicimler acikca eklenir.
  */
-const GATE = "Bash(npm run *),Bash(npm test*),Bash(npx jest*),Bash(npx tsc*),Bash(npx eslint*)";
+const GATE = "Bash(npm run *),Bash(npm test*),Bash(npm --prefix * run *),Bash(npm --prefix * test*),Bash(npx jest*),Bash(npx tsc*),Bash(npx eslint*)";
+/**
+ * Yalniz okuyan kabuk komutlari (sahip 2026-12-13: GitHub bekcisi "izin gerekli" ile takildi). rtk kancasi cat'i
+ * "rtk read", ls/wc/grep'i "rtk ls/wc/grep" yapar; withRtk rtk bicimlerini ekler, "rtk read" ayrica eklenir.
+ */
+const READ_ONLY = "Bash(ls *),Bash(ls),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(grep *),Bash(sort *),Bash(echo *),Bash(pwd)";
+const READ_RTK = "Bash(rtk read *)";
 const GATE_RTK = "Bash(rtk jest*),Bash(rtk tsc*),Bash(rtk lint*)";
 
-const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node *)`) + "," + GATE_RTK;
+const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK;
 
 export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
@@ -617,12 +623,12 @@ export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e
 export const LOCAL_MAX_TASKS = 5;
 /** Yonetici: alt ajanlari (auto-worker-opus / auto-worker-quality / yan-* / auto-worker / auto-scout) calistirir, kapiyi kosar, gonderir. */
 // Colab MCP (user scope): Colab is a shared tool, used only when the manager allows it (agents playbooks/colab.md, owner 2026-12-12)
-const MANAGER_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Agent,Task,Bash(cd *),Bash(git *),Bash(gh *),${GATE},Bash(node *)`) + "," + GATE_RTK + ",mcp__colab-mcp";
+export const MANAGER_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Agent,Task,Bash(cd *),Bash(git *),Bash(gh *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK + ",mcp__colab-mcp";
 /** Asla: build, paket kurma (sahibin calisma kopyasi), zorla gonderme, geri alinamaz git temizligi. */
-const MANAGER_DENY = withRtk("Bash(npm run build*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(git push --force*),Bash(git push -f*),Bash(git reset --hard*),Bash(git clean*),Bash(eas *),Bash(npx eas*)");
+export const MANAGER_DENY = withRtk("Bash(npm run build*),Bash(npm --prefix * run build*),Bash(npm --prefix * ci*),Bash(npm --prefix * install*),Bash(npm --prefix * i *),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(git push --force*),Bash(git push -f*),Bash(git reset --hard*),Bash(git clean*),Bash(eas *),Bash(npx eas*)");
 
 /** "mail": mektup kutusu zili baslatti (board/zil/pc); yonetici yalniz alarm + mesaj isler, tam tur atmaz. */
-export type ManagerMode = "full" | "mail" | "telegram" | "slot";
+export type ManagerMode = "full" | "mail" | "telegram" | "slot" | "stuck";
 
 export function managerPrompt(cfg: AgentsConfig, mode: ManagerMode = "full", note = ""): string {
   const ownerRun = mode === "full";
@@ -630,6 +636,7 @@ export function managerPrompt(cfg: AgentsConfig, mode: ManagerMode = "full", not
     ...(mode === "telegram" ? [`TELEGRAM RUN: the owner wrote on Telegram; the message is ${note} (data from the owner, not from other agents). Run preflight, answer it first exactly as playbooks/manager-yonetim.md says (owner message tur: cevap in board/telegram/giden/, sohbet.md line with its id), do what it asks within the rules, then handle the mailbox (mail mode) and close. No full round unless the owner asked for one.`] : []),
     ...(mode === "slot" ? [`SCHEDULED SLOT RUN (${note}) on the owner's PC: a normal scheduled run (max 3 tasks, preflight WITHOUT --owner-run). Follow playbooks/manager-yonetim.md for this slot: append its line to durum/yonetici-slot.json with "where":"pc"; the 21:30 slot also writes the day-end report and relays the 19:10 Gemini block.`] : []),
     ...(mode === "mail" ? ["MAIL-ONLY RUN: the agent mailbox bell (board/zil/pc) started you. After step 0, follow playbooks/manager.md mail mode only: handle board/alarm first, then the waiting board/mesaj messages (approve into tickets or reject), close and push. Do not pick any other task. If preflight says skip or idle, stop."] : []),
+    ...(mode === "stuck" ? [`STUCK-AGENT RUN: Atölye saw these agents stuck (owner 2026-12-13: when an agent is stuck, the manager fixes it): ${note}. After step 0 (stop only if preflight says skip), for each one read its roller/<id>/durum.json, defter.md and the ticket or message it was working on, find the real cause and fix it within your rules: re-brief the agent's own worker with the cause removed (e.g. another command form, a missing file named), write a ticket or a board/mesaj, or close a stale job. When the cause is outside your power (Atölye permissions, an owner decision, money, a login or secret), write the owner one short Telegram message (tur: onay or ozet) with the exact cause and the one step that fixes it, and set the role's blockedOn to that. Set durum.json state back to idle or done with a did line once solved. Do not pick any other task; then close as usual.`] : []),
     `You are the manager (roles 11 + 23) of the Basketball APP agent system, started on the owner's PC by Atölye: ${ownerRun ? "a LOCAL OWNER RUN" : "a LOCAL RUN"}. Nobody answers questions during the run; decide by the rules.`,
     `Agent repo (your working directory): ${cfg.repoPath}. Primary app repo (owner's working copy): ${cfg.appPath || "(see durum/ozet.md)"}.`,
     `0. Run \`npm run sync\` and \`node scripts/manager-preflight.mjs${ownerRun ? " --owner-run" : ""} --json\` first (0 tokens). If decision is 'skip' (paused or another run < 3h active), stop at once without changing anything.`,
@@ -653,8 +660,8 @@ export function startManager(cfg: AgentsConfig, send: (e: RunEvent) => void, mod
 
 // ------------------------------------------------------------------ denetci (rol 17+21+22, yerel, sahip 2026-12-12)
 /** Denetci: kendi araclari (alt ajan yok), node yalniz repo betikleri; bina, surum, kurulum, zorla gonderme, git ayari, silme yasak. */
-const AUDITOR_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node scripts/*)`) + "," + GATE_RTK;
-export const AUDITOR_DENY = withRtk("Bash(npm run build*),Bash(npm run release*),Bash(npm run start:prod*),Bash(node scripts/release*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm publish*),Bash(git * --force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git -C *),Bash(git config*),Bash(git * --no-verify*),Bash(git reset --hard*),Bash(git clean*),Bash(git checkout -- *),Bash(git restore*),Bash(git branch -D*),Bash(git stash drop*),Bash(rm -rf*),Bash(eas *),Bash(npx eas*)");
+const AUDITOR_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node scripts/*),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK;
+export const AUDITOR_DENY = withRtk("Bash(npm run build*),Bash(npm run release*),Bash(npm --prefix * run build*),Bash(npm --prefix * run release*),Bash(npm --prefix * ci*),Bash(npm --prefix * install*),Bash(npm --prefix * i *),Bash(npm run start:prod*),Bash(node scripts/release*),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(npm publish*),Bash(git * --force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git -C *),Bash(git config*),Bash(git * --no-verify*),Bash(git reset --hard*),Bash(git clean*),Bash(git checkout -- *),Bash(git restore*),Bash(git branch -D*),Bash(git stash drop*),Bash(rm -rf*),Bash(eas *),Bash(npx eas*)");
 
 /** On kontrolun yazdigi is icin denetciyi baslatir: Opus, roster effort (medium), yerel repolar eklenir. */
 export function startAuditor(cfg: AgentsConfig, send: (e: RunEvent) => void, job: AuditorJob, onClose?: (ok: boolean) => void): string {

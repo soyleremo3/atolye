@@ -2,7 +2,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { effortFor, claudeArgs, managerPrompt, pendingBells, pendingLocal, markBellsSeen } = require(path.resolve(process.argv[2]));
+const { effortFor, claudeArgs, managerPrompt, pendingBells, pendingLocal, markBellsSeen, stuckAgents, takeStuckSlot, STUCK_DAILY_MAX, MANAGER_TOOLS, MANAGER_DENY } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-bell-"));
 let failed = 0;
@@ -47,6 +47,32 @@ check("yerel mesaj: zil bulutta da bulunur, ilk calismada da", JSON.stringify(pe
 markBellsSeen(ys, w);
 check("yerel mesaj: goruldu yazilinca tekrar baslatmaz", pendingLocal(ys, w).length === 0);
 check("yerel mesaj: yenisi bulunur", pendingLocal(ys, [...w, "board/mesaj/x.md"]).join() === "board/mesaj/x.md");
+
+// Takilan ajan -> yonetici (sahip 2026-12-13)
+const S = path.join(T, "stuck");
+const durum = (id, d) => { fs.mkdirSync(path.join(S, "roller", id), { recursive: true }); fs.writeFileSync(path.join(S, "roller", id, "durum.json"), JSON.stringify(d)); };
+fs.mkdirSync(S, { recursive: true });
+fs.writeFileSync(path.join(S, "roster.json"), JSON.stringify({ roles: [{ id: "manager" }, { id: "github" }, { id: "design" }, { id: "build" }, { id: "news" }, { id: "bridge", agent: false }, { id: "reporter" }] }));
+const now = Date.parse("2026-12-14T12:00:00Z");
+durum("manager", { state: "blocked", blockedOn: "npm izni" });
+durum("github", { state: "blocked", blockedOn: "Worker shell permission for npm in vision-classic", lastRun: "2026-12-13T21:30:00+03:00" });
+durum("design", { state: "blocked", blockedOn: "owner: Onayla / Düzelt / Reddet" });
+durum("build", { state: "blocked", blockedOn: "sahip cevabı bekleniyor" });
+durum("news", { state: "working", lastRun: "2026-12-14T03:00:00Z", did: "bülten" });
+durum("bridge", { state: "blocked", blockedOn: "kurulu değil" });
+durum("reporter", { state: "working", lastRun: "2026-12-14T10:00:00Z" });
+const st = stuckAgents(S, now);
+check("takilan ajan: teknik engel ve 6 saatlik calisma bulunur", st.map((s) => s.key.split("|")[0]).join() === "github,news", JSON.stringify(st));
+check("takilan ajan: sahibi bekleyen, yonetici, ajan olmayan, yeni calisan haric", !st.some((s) => /^(design|build|manager|bridge|reporter)\|/.test(s.key)));
+check("takilan ajan: neden yonetici notunda", /vision-classic/.test(st[0].line));
+const cf = path.join(T, "takilma-gun.json");
+const takes = Array.from({ length: STUCK_DAILY_MAX + 1 }, () => takeStuckSlot(cf, "2026-12-14"));
+check("takilma: gunde en cok 3 yonetici calismasi", takes.filter(Boolean).length === STUCK_DAILY_MAX && !takes[STUCK_DAILY_MAX]);
+check("takilma: ertesi gun sayac sifirlanir", takeStuckSlot(cf, "2026-12-15"));
+const sp = managerPrompt({ repoPath: repo, appPath: "" }, "stuck", "github blocked: x");
+check("yonetici takilma kipi: duzeltir, gucunun disindaysa sahibe yazar", /STUCK-AGENT RUN/.test(sp) && /github blocked: x/.test(sp) && /outside your power/.test(sp));
+check("izinler: npm --prefix kapisi ve salt okunur komutlar (rtk bicimiyle)", ["Bash(npm --prefix * run *)", "Bash(tail *)", "Bash(rtk read *)", "Bash(rtk ls *)", "Bash(rtk wc *)"].every((r) => MANAGER_TOOLS.split(",").includes(r)), MANAGER_TOOLS);
+check("izinler: npm --prefix ile build ve kurulum yasak", ["Bash(npm --prefix * run build*)", "Bash(npm --prefix * install*)"].every((r) => MANAGER_DENY.split(",").includes(r)));
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(failed ? `${failed} hata` : "hepsi yesil");

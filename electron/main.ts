@@ -587,15 +587,26 @@ function registerIpc(): void {
     const fresh = bell.pendingBells(repo, seenFile);
     const localSeen = path.join(app.getPath("userData"), "yerel-seen.json");
     const local = bell.pendingLocal(localSeen, auditor.localManagerNeeded(repo));
-    if (!fresh.length && !local.length) return;
+    // Takilan ajan (sahip 2026-12-13): yonetici "stuck" kipinde baslar ve duzeltir; ayni takilma bir kez, gunde en cok 3.
+    const stuckSeen = path.join(app.getPath("userData"), "takilma-seen.json");
+    const stuck = bell.stuckAgents(repo).filter((s) => bell.pendingLocal(stuckSeen, [s.key]).length);
+    if (!fresh.length && !local.length && !stuck.length) return;
     const st = await manager.status(cfg).catch(() => null);
     if (st && (st.phase === "running" || st.phase === "starting")) return;
-    bell.markBellsSeen(seenFile, fresh);
-    bell.markBellsSeen(localSeen, local);
-    agents.startManager(cfg, (e) => {
+    const after = (e: agents.RunEvent) => {
       win?.webContents.send("agents:event", e);
       if (e.kind === "end") setTimeout(() => void background(), 2_000);
-    }, "mail");
+    };
+    if (fresh.length || local.length) {
+      bell.markBellsSeen(seenFile, fresh);
+      bell.markBellsSeen(localSeen, local);
+      agents.startManager(cfg, after, "mail");
+      return; // takilma bir sonraki bakista (yonetici bitince) ele alinir
+    }
+    bell.markBellsSeen(stuckSeen, stuck.map((s) => s.key));
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Istanbul" });
+    if (!bell.takeStuckSlot(path.join(app.getPath("userData"), "takilma-gun.json"), today)) return;
+    agents.startManager(cfg, after, "stuck", { note: stuck.map((s) => s.line).join(" | ") });
   };
   // Denetci (rol 17+21+22, sahip 2026-12-12): Sali 18:30 + Cumartesi 15:00, kacan yuva acilinca bir kez, yonetici bileti hemen.
   // Karar 0 tokenli on kontrolde (scripts/auditor/onkontrol.mjs); is yoksa model acilmaz. Yonetici (yerel ya da bulut) calisirken beklenir.

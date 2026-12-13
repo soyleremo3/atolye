@@ -54,3 +54,54 @@ export function pendingLocal(seenFile: string, waiting: string[]): string[] {
   const seen = readSeen(seenFile) ?? [];
   return waiting.filter((m) => !seen.includes(m));
 }
+
+/** Calisiyor gorunup bu kadar suredir ses vermeyen ajan takilmis sayilir. */
+export const STUCK_WORKING_MS = 6 * 60 * 60_000;
+/** Bir gunde takilma yuzunden en cok bu kadar yonetici calismasi (dongu olmasin). */
+export const STUCK_DAILY_MAX = 3;
+
+/**
+ * Takilan ajanlar (sahip 2026-12-13): durum.json "blocked" (sahibi bekleyenler haric: blockedOn "owner"/"sahip" ile
+ * baslar) ya da 6 saattir "working". Anahtar `rol|durum|neden`: ayni takilma bir kez, nedeni degisirse yeniden.
+ * Yonetici ve ajan olmayan roller (kopru, bilgi) haric.
+ */
+export function stuckAgents(repo: string, now = Date.now()): { key: string; line: string }[] {
+  let roles: { id: string; agent?: boolean }[] = [];
+  try {
+    roles = JSON.parse(readFileSync(path.join(repo, "roster.json"), "utf8")).roles ?? [];
+  } catch {
+    return [];
+  }
+  const out: { key: string; line: string }[] = [];
+  for (const r of roles) {
+    if (r.id === "manager" || r.agent === false) continue;
+    let d: Record<string, unknown>;
+    try {
+      d = JSON.parse(readFileSync(path.join(repo, "roller", r.id, "durum.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const why = String(d.blockedOn ?? "").trim();
+    const last = Date.parse(String(d.lastRun ?? "")) || 0;
+    if (d.state === "blocked" && why && !/^(owner|sahip)\b/i.test(why)) {
+      out.push({ key: `${r.id}|blocked|${why.slice(0, 120)}`, line: `${r.id} blocked: ${why.slice(0, 200)}` });
+    } else if (d.state === "working" && last > 0 && now - last >= STUCK_WORKING_MS) {
+      out.push({ key: `${r.id}|working|${String(d.lastRun)}`, line: `${r.id} working since ${String(d.lastRun)} without finishing: ${String(d.did ?? "").slice(0, 160)}` });
+    }
+  }
+  return out;
+}
+
+/** Bugun kac takilma calismasi basladi; sinira geldiyse false. Basladiysa sayaci artirir. */
+export function takeStuckSlot(countFile: string, today: string): boolean {
+  let j: { day?: string; n?: number } = {};
+  try {
+    j = JSON.parse(readFileSync(countFile, "utf8"));
+  } catch {
+    /* ilk */
+  }
+  const n = j.day === today ? Number(j.n) || 0 : 0;
+  if (n >= STUCK_DAILY_MAX) return false;
+  writeFileSync(countFile, JSON.stringify({ day: today, n: n + 1 }));
+  return true;
+}
