@@ -75,6 +75,8 @@ const sp = managerPrompt({ repoPath: repo, appPath: "" }, "stuck", "github block
 check("yonetici takilma kipi: duzeltir, gucunun disindaysa sahibe yazar", /STUCK-AGENT RUN/.test(sp) && /github blocked: x/.test(sp) && /outside your power/.test(sp));
 check("izinler: npm --prefix kapisi ve salt okunur komutlar (rtk bicimiyle)", ["Bash(npm --prefix * run *)", "Bash(tail *)", "Bash(rtk read *)", "Bash(rtk ls *)", "Bash(rtk wc *)"].every((r) => MANAGER_TOOLS.split(",").includes(r)), MANAGER_TOOLS);
 check("izinler: npm --prefix ile build ve kurulum yasak", ["Bash(npm --prefix * run build*)", "Bash(npm --prefix * install*)"].every((r) => MANAGER_DENY.split(",").includes(r)));
+check("izinler: yonetici start:prod, zorla push, hook atlama ve dal silmeyi de yapamaz (sahip 2026-12-15)", ["Bash(npm run start:prod*)", "Bash(npm --prefix * run start:prod*)", "Bash(git push *+*)", "Bash(git * --force*)", "Bash(git * --no-verify*)", "Bash(git branch -D*)", "Bash(git checkout -- *)"].every((r) => MANAGER_DENY.split(",").includes(r)) && !MANAGER_DENY.split(",").some((r) => /release|git pull|git push\)|git push \*\)/.test(r)));
+check("yonetici istemi: kilit kurali (working + lastRun, her cikista kapat)", /state working with lastRun now/.test(managerPrompt(cfg)) && /section 10/.test(managerPrompt(cfg)));
 
 fs.rmSync(T, { recursive: true, force: true });
 console.log(failed ? `${failed} hata` : "hepsi yesil");
