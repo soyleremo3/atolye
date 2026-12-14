@@ -656,7 +656,7 @@ function registerIpc(): void {
     try {
       const cfg = agentsCfg();
       const repo = agents.requireRepo(cfg);
-      await kopru.tick(repo, {
+      const tickRes = await kopru.tick(repo, {
         busy: async (job) => {
           // Gemini Antigravity'de calisir: yerelde baska bir ajan (magaza, denetci) calisirken beklemez, yalniz yoneticiyi bekler
           if (job.model === "gemini" ? agents.isRunning("manager") : agents.isRunning()) return true;
@@ -673,6 +673,9 @@ function registerIpc(): void {
           await agyBridge.requestRun(repo, "manager-gemini");
         },
       });
+      // Ofis "Kopru" karti icin: Telegram koprusune en son ne zaman ulasildi ("PC acik" sinyali gitti mi)
+      await fs.mkdir(path.join(repo, ".atolye"), { recursive: true }).catch(() => undefined);
+      await fs.writeFile(path.join(repo, ".atolye", "kopru-tick.json"), JSON.stringify({ at: new Date().toISOString(), ok: tickRes.ok, started: tickRes.started.length }), "utf8").catch(() => undefined);
     } catch {
       /* ajan reposu secilmemis ya da kopru kapali */
     } finally {

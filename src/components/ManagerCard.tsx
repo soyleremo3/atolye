@@ -11,9 +11,22 @@ import { AlertTriangle, Cloud, ExternalLink, KeyRound, Laptop, ListChecks, Loade
 import { api, type AgentRun, type ManagerStatus } from "../api";
 import { takeManagerRun, useManagerRun } from "../lib/managerRunState";
 import { toast } from "../store";
+import { interrupted, slotChips, slotDetail, SLOT_TONE_TR } from "../lib/managerSlots";
 
 const errText = (e: unknown) => String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 const hm = (t: string | number | null | undefined) => (t ? new Date(t).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "—");
+
+/** "bugün 22:30" / "dün 22:30" / "12 Ara 22:30": eski bir zaman yalniz saat olarak yaniltmasin. */
+const whenDay = (t: string | number | null | undefined) => {
+  if (!t) return "—";
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return "—";
+  const day0 = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day0(d) - day0(new Date())) / 86_400_000);
+  const h = hm(t);
+  return diff === 0 ? `bugün ${h}` : diff === -1 ? `dün ${h}` : `${d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })} ${h}`;
+};
+const STATE_NOTE: Record<string, string> = { failed: "hata verdi", blocked: "takıldı" };
 
 type Mode = "local" | "cloud";
 
@@ -94,17 +107,37 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
   const localNewer = !!local?.ended && (!st?.managerLastRun || local.ended >= (Date.parse(st.managerLastRun) || 0));
   let line: React.ReactNode = "Panoya, raporlara ve yapılacaklara bakar; en önemli 5 işi seçip ajanlara dağıtır.";
   if (localRunning) line = <>Bu PC'de çalışıyor · başladı {hm(local!.started)} · {steps} adım{lastTool ? ` · son: ${lastTool}` : ""}</>;
-  else if (cloudRunning) line = <>Bulutta çalışıyor · başlatıldı {hm(st?.last?.at ?? st?.managerLastRun)}{st?.managerState === "working" && st.managerDid ? ` · ${st.managerDid}` : ""}</>;
-  else if (local?.ended && localNewer) line = <>Son yerel çalışma {local.ok ? "bitti" : "hata verdi"} {hm(local.ended)}{local.summary ? ` · ${local.summary.split("\n")[0].slice(0, 140)}` : ""}</>;
-  else if (st?.phase === "done") line = <>Son bulut çalışması bitti {hm(st.managerLastRun)}{st.managerDid ? ` · ${st.managerDid}` : ""}</>;
-  else if (local?.ended) line = <>Son yerel çalışma {local.ok ? "bitti" : "hata verdi"} {hm(local.ended)}{local.summary ? ` · ${local.summary.split("\n")[0].slice(0, 140)}` : ""}</>;
+  else if (cloudRunning) line = <>Bulutta çalışıyor · başlatıldı {whenDay(st?.last?.at ?? st?.managerLastRun)}{st?.managerState === "working" && st.managerDid ? ` · ${st.managerDid}` : ""}</>;
+  else if (local?.ended && localNewer) line = <>Son yerel çalışma {local.ok ? "bitti" : "hata verdi"} {whenDay(local.ended)}{local.summary ? ` · ${local.summary.split("\n")[0].slice(0, 140)}` : ""}</>;
+  else if (st?.managerLastRun) {
+    // Son kayit durum.json'dan: bulut, bu PC (kopru/zamanlayici) ya da elle olabilir; "bulut" diye yanlis etiket yok
+    const cut = interrupted(st.managerDid);
+    const note = cut ? "yarıda kaldı" : STATE_NOTE[st.managerState ?? ""] ?? "bitti";
+    line = <>Son çalışma {note} · {whenDay(st.managerLastRun)}{st.managerDid ? ` · ${st.managerDid.slice(0, 160)}` : ""}</>;
+  } else if (local?.ended) line = <>Son yerel çalışma {local.ok ? "bitti" : "hata verdi"} {whenDay(local.ended)}{local.summary ? ` · ${local.summary.split("\n")[0].slice(0, 140)}` : ""}</>;
+  const chips = st ? slotChips(st.slots ?? [], Date.now()) : [];
+  const lineWarn = !localRunning && !cloudRunning && !(local?.ended && localNewer) && !!st && (interrupted(st.managerDid) || st.managerState === "failed" || st.managerState === "blocked");
 
   return (
     <section className={`hub-card hub-manager${anyRunning ? " is-running" : ""}`}>
       <div className="hub-manager-row">
         <div className="hub-manager-text">
           <h3><UserCog size={16} /> Yönetici <span className="muted">en fazla 5 iş</span></h3>
-          <div className="muted small hub-manager-line">{st ? line : "Durum okunuyor…"}</div>
+          <div className={`small hub-manager-line${lineWarn ? " warn" : " muted"}`}>{st ? line : "Durum okunuyor…"}</div>
+          {chips.length > 0 && (
+            <div className="hub-slots" aria-label="Bugünkü yönetici turları">
+              {chips.map((c) => (
+                <span
+                  key={c.slot}
+                  className={`hub-slot ${c.state === "done" ? `tone-${c.tone}` : c.state}`}
+                  title={c.run ? `${c.run.where === "cloud" ? "Bulutta" : "Bu PC'de"} · ${c.run.result}` : c.state === "waiting" ? "Henüz saati gelmedi" : "Saati geçti, kayıt yok (atlanmış ya da başlamamış olabilir)"}
+                >
+                  <b>{c.label}</b>
+                  {c.run ? <> {c.run.where === "cloud" ? "bulut" : "bu PC"} · {SLOT_TONE_TR[c.tone!]}{slotDetail(c.run.result) ? ` · ${slotDetail(c.run.result).slice(0, 60)}` : ""}</> : c.state === "waiting" ? " bekliyor" : " kayıt yok"}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="hub-manager-actions">
           {localRunning && (

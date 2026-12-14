@@ -13,6 +13,7 @@ import { app, safeStorage } from "electron";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { closeStaleWorking, isRunning, lastManagerRun, readJson, requireRepo, type AgentsConfig } from "./agents";
+import type { SlotRun } from "../src/lib/managerSlots";
 
 export const MAX_TASKS = 5;
 /** Rutin istemi bu satiri arar (playbooks/manager.md "Owner run"). */
@@ -35,6 +36,8 @@ export type ManagerStatus = {
   managerState: string | null;
   managerDid: string;
   managerLastRun: string | null;
+  /** durum/yonetici-slot.json: son tur kayitlari (en yeni sonda). */
+  slots: SlotRun[];
 };
 
 const dir = () => app.getPath("userData");
@@ -101,6 +104,7 @@ export async function status(cfg: AgentsConfig): Promise<ManagerStatus> {
     managerState: live?.state ?? null,
     managerDid: live?.did ?? "",
     managerLastRun: live?.lastRun ?? null,
+    slots: ((await readJson<{ runs?: SlotRun[] } | null>(path.join(root, "durum", "yonetici-slot.json"), null))?.runs ?? []).slice(-12),
   };
 }
 

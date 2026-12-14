@@ -14,6 +14,7 @@ import { renderMarkdown, type RenderEnv } from "../lib/markdown";
 import { toast, useStore } from "../store";
 import { AgentsOffice3D } from "./AgentsOffice3D";
 import { useManagerRun } from "../lib/managerRunState";
+import { interrupted } from "../lib/managerSlots";
 import { DEPTS, deptBriefPath, deptOf, modelLabel, provider, type DeptId } from "../lib/departments";
 
 type TabId = "hub" | "office" | "approvals" | "board" | "reports" | "notes" | "runs";
@@ -26,7 +27,7 @@ const TABS: { id: TabId; label: string; icon: ReactNode }[] = [
   { id: "notes", label: "Notlar", icon: <MessageSquarePlus size={15} /> },
   { id: "runs", label: "Çalıştır", icon: <Play size={15} /> },
 ];
-const STATE_LABEL: Record<string, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitti", failed: "Hata", blocked: "Takıldı" };
+const STATE_LABEL: Record<string, string> = { idle: "Hazır", working: "Çalışıyor", done: "Bitti", failed: "Hata", blocked: "Takıldı", planned: "Planlı" };
 const REFRESH_EVERY_MS = 20_000;
 
 // Ajan dosyalari kasanin disinda: [[baglanti]] cozulmez, duz metin kalir
@@ -286,7 +287,11 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
                   <div className="ag-card-top">
                     <span className="ag-num">{r.number}</span>
                     <span className="ag-name" title={r.name}>{r.ad ?? r.name}</span>
-                    <span className={`ag-dot st-${st}`} title={st === "planned" ? "Planlı" : STATE_LABEL[st]}>
+                    {(() => {
+                      const cut = st === "done" && interrupted(r.live?.did);
+                      return <span className={`ag-pill st-${cut ? "blocked" : st}`}>{cut ? "Yarıda kaldı" : STATE_LABEL[st] ?? st}</span>;
+                    })()}
+                    <span className={`ag-dot st-${st}`} title={STATE_LABEL[st] ?? st}>
                       {st === "idle" || st === "planned" ? <Moon size={12} /> : st === "working" ? <Loader2 size={12} className="spin" /> : <CircleDot size={12} />}
                     </span>
                   </div>

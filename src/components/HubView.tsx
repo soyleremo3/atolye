@@ -179,6 +179,11 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, onOpenDept, syncin
   const gateBad = !!gate && !gate.ok;
   const gateTitle = !gate ? "Uygulamanın kontrolü (node scripts/ci-local.mjs) bu bilgisayarda henüz çalışmadı." : `Son kontrol: ${gate.commit}${gate.behind ? ` · sonra ${gate.behind} değişiklik geldi (yönetici kendi kontrolünü yapar)` : ""}${gate.ok ? "" : `
 Kalan adım: ${gate.step}`}`;
+  // Eşitleme: arka planda 3 dk'da bir; 12 dk'dır yenilenmediyse takılmış demektir. "N yabancı dosya kayıt dışı" uyarısı
+  // (başka bir oturum ajan klasöründe dosya düzenliyor) başarılı eşitlemede de görünsün.
+  const foreign = /(\d+) yabancı dosya kayıt dışı/.exec(status?.agents.text ?? "")?.[0] ?? "";
+  const syncStale = !!status && Date.now() - Date.parse(status.at) > 12 * 60_000;
+  const syncWarn = !!status && (!status.agents.ok || syncStale || !!foreign);
   const pendingReports = reports.filter((r) => r.pending).length;
   const staleItems = truth?.canli?.staleItems ?? [];
   const highStale = staleItems.filter((s) => s.severity === "high").length;
@@ -222,9 +227,9 @@ Kalan adım: ${gate.step}`}`;
     <div className="hub">
       {/* --- ust ozet: tek bakista durum */}
       <section className="hub-strip">
-        <div className={`hub-pill ${status && !status.agents.ok ? "warn" : "ok"}`} title={status ? `Ajanlar: ${status.agents.text}${status.app ? `\nUygulama: ${status.app.text}` : ""}` : ""}>
-          {status && !status.agents.ok ? <CloudOff size={15} /> : <Cloud size={15} />}
-          <span>{!status ? "Eşitleme bekleniyor" : status.agents.ok ? `Eşitlendi ${when(status.at)}` : `Eşitlenemedi (${when(status.at)}) · yeniden denenecek`}</span>
+        <div className={`hub-pill ${syncWarn ? "warn" : "ok"}`} title={status ? `Ajanlar: ${status.agents.text}${status.app ? `\nUygulama: ${status.app.text}` : ""}` : ""}>
+          {syncWarn ? <CloudOff size={15} /> : <Cloud size={15} />}
+          <span>{!status ? "Eşitleme bekleniyor" : !status.agents.ok ? `Eşitlenemedi (${when(status.at)}) · yeniden denenecek` : syncStale ? `Eşitleme gecikti (son: ${when(status.at)})` : foreign ? `Eşitlendi ${when(status.at)} · ${foreign}` : `Eşitlendi ${when(status.at)}`}</span>
           <button className="btn small" onClick={onSync} disabled={syncing}>{syncing ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Şimdi</button>
         </div>
         <button className={`hub-pill ${working.length ? "live" : "ok"}`} onClick={() => onTab("office")}>
@@ -333,7 +338,7 @@ Kalan adım: ${gate.step}`}`;
             </tbody>
           </table>
           <div className="hub-sync">
-            <div><b>Ajan klasörü:</b> {status?.agents.text ?? "—"}</div>
+            <div className={status && (!status.agents.ok || foreign) ? "hub-sync-warn" : undefined}><b>Ajan klasörü:</b> {status?.agents.text ?? "—"}</div>
             <div><b>Uygulama ({activeAppName}):</b> {status?.app?.text ?? "—"}</div>
             <div className="hub-bridge">
               <b>Antigravity'yi buradan başlatma:</b>{" "}

@@ -1,5 +1,7 @@
 import type { DogSoundSettings } from "./lib/office/soundSettings";
 export type { DogSoundSettings };
+import type { SlotRun } from "./lib/managerSlots";
+export type { SlotRun };
 export type FileEntry = { path: string; name: string; ext: string; dir: boolean; mtime: number; size: number };
 export type ViewMode = "edit" | "split" | "read" | "board";
 export type AgentLive = { role: string; number: string; model: string; state: "idle" | "working" | "done" | "failed" | "blocked"; lastRun: string | null; did: string; next: string; blockedOn: string; source?: "antigravity" };
@@ -31,7 +33,7 @@ export type BridgeStatus = {
 };
 export type RobotView = { id: string; ad: string; where: "cloud" | "pc"; cron: string; model: string; what: string; sidecar?: string; next: string | null; last: string | null; live: AgyRun | null };
 export type ManagerFire = { at: string; url: string };
-export type ManagerStatus = { hasToken: boolean; canEncrypt: boolean; routine: string | null; last: ManagerFire | null; phase: "idle" | "starting" | "running" | "done"; managerState: string | null; managerDid: string; managerLastRun: string | null };
+export type ManagerStatus = { hasToken: boolean; canEncrypt: boolean; routine: string | null; last: ManagerFire | null; phase: "idle" | "starting" | "running" | "done"; managerState: string | null; managerDid: string; managerLastRun: string | null; slots: SlotRun[] };
 export type AgyRun = { sidecar: string; name: string; state: "running" | "done" | "failed"; started: string; updated: string; model: string | null; note: string };
 export type LiveRepoInfo = {
   id: string;

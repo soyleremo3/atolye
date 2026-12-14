@@ -256,3 +256,4 @@
 @media (max-width: 640px) { .hub-input.chat { flex: 1 1 100%; } .hub-repo { grid-template-columns: 1fr; } .hub-repo-side { justify-content: flex-start; } }
 /* kart ici kucuk dugmeler: satir yuksekligini sisirmesin */
 .hub-quota .btn.small, .hub-dept .btn.small, .hub-repo .btn.small, .ag-dept-head .btn.small { padding: 2px 9px; font-size: 12px; line-height: 1.5; }
+.ag-card-top .ag-pill { flex: none; white-space: nowrap; }

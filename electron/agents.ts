@@ -229,10 +229,14 @@ export async function bridgeLive(root: string): Promise<Record<string, unknown>>
   const when = last ? new Date(last.at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
   const son = last ? `son başlattığı: ${BRIDGE_AD[last.who] ?? last.who} (${when})` : "henüz bir iş başlatmadı";
   const base = { role: "bridge", number: "10", model: "none", lastRun: last?.at ?? null, next: "Dakikada bir bakar; iş yoksa model kullanmaz" };
+  // Telegram koprusu (Cloudflare): Atolye dakikada bir "PC acik" sinyali yollar; en son ulasilan zaman
+  const tg = await readJson<{ at?: string; ok?: boolean } | null>(path.join(root, ".atolye", "kopru-tick.json"), null);
+  const tgAge = tg?.at ? Math.round((Date.now() - Date.parse(tg.at)) / 60_000) : NaN;
+  const tgText = !tg?.at || Number.isNaN(tgAge) ? "" : tg.ok === false ? ` · Telegram köprüsüne ulaşılamıyor (${tgAge} dk önce denendi)` : tgAge > 5 ? ` · Telegram köprüsü ${tgAge} dk önce yoklandı (Atölye duruyor olabilir)` : " · Telegram köprüsü: PC açık görünüyor";
   if (!st.installed) return { ...base, state: "blocked", did: "Köprü kurulu değil", blockedOn: "Merkez → Köprüyü kur" };
   if (!st.enabled) return { ...base, state: "blocked", did: "Köprü kapalı", blockedOn: "Antigravity → Automations → 'Atölye: şimdi çalıştır' → aç" };
-  if (last && !last.ok) return { ...base, state: "blocked", did: `Kurulu ve açık · ${son} · BAŞLATAMADI`, blockedOn: String(last.error || "Antigravity işi başlatamadı").slice(0, 160) };
-  return { ...base, state: "done", did: `Kurulu ve açık · ${son}`, blockedOn: "" };
+  if (last && !last.ok) return { ...base, state: "blocked", did: `Kurulu ve açık · ${son} · BAŞLATAMADI${tgText}`, blockedOn: String(last.error || "Antigravity işi başlatamadı").slice(0, 160) };
+  return { ...base, state: "done", did: `Kurulu ve açık · ${son}${tgText}`, blockedOn: "" };
 }
 
 const STALE_WORKING_MS = 3 * 60 * 60_000;

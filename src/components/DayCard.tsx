@@ -96,7 +96,7 @@ export function DayCard({ active, onOpen }: { active: boolean; onOpen: (title: s
       {!data ? (
         <div className="muted small">{busy ? "Okunuyor…" : "Okunamadı."}</div>
       ) : data.empty ? (
-        <div className="muted small">{day === today ? "Bugün henüz bir iş kaydı yok. Yönetici 17:00 ve 20:00'de, Antigravity işleri hafta içi akşam çalışır." : "Bu gün hiçbir ajan iş yapmamış."}</div>
+        <div className="muted small">{day === today ? "Bugün henüz bir iş kaydı yok. Yönetici günde üç tur çalışır (11:30, 19:10, 21:30); Antigravity işleri hafta içi akşam çalışır." : "Bu gün hiçbir ajan iş yapmamış."}</div>
       ) : (
         <div className="hub-day-grid">
           {SECTIONS.filter((s) => data[s.key].length).map((s) => (

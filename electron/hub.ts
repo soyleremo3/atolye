@@ -12,6 +12,7 @@ import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { isRunning, listMd, postsCommits, pullRebase, readJson, requireRepo, run, withGitLock, type AgentsConfig } from "./agents";
 import { robotRuns, type AgyRun } from "./antigravity";
+import { lastSlotAt, type SlotRun } from "../src/lib/managerSlots";
 
 // ---------------------------------------------------------------- otomatik esitleme
 /** Antigravity rolleri (Shoot dahil: PC'de git calistiramaz, kaydi buradan gider) ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz;
@@ -218,20 +219,25 @@ function field(spec: string, min: number, max: number): Set<number> {
   return out;
 }
 
-/** 5 alanli cron'un (dakika saat gun ay haftagunu) bu PC saatine gore bir sonraki zamani. */
+/**
+ * 5 alanli cron'un (dakika saat gun ay haftagunu) bir sonraki zamani. schedule.json saatleri Europe/Istanbul'dur
+ * (sabit +03:00); hesap bu PC'nin saat dilimine bagli degil. Gun ve haftagunu ikisi de kisitliysa cron gibi "ya da".
+ */
 export function nextRun(cron: string, from = new Date()): Date | null {
   const parts = cron.replace(/^CRON_TZ=\S+\s+/, "").trim().split(/\s+/);
   if (parts.length !== 5) return null;
   const [m, h, dom, mon, dow] = parts;
   const M = field(m, 0, 59), H = field(h, 0, 23), D = field(dom, 1, 31), Mo = field(mon, 1, 12), W = field(dow, 0, 7);
   if (W.has(7)) W.add(0);
-  const d = new Date(from);
-  d.setSeconds(0, 0);
-  d.setMinutes(d.getMinutes() + 1);
+  const OFFSET = 3 * 3600_000;
+  // d'nin UTC alanlari Istanbul duvar saatini tasir
+  const d = new Date(from.getTime() + OFFSET);
+  d.setUTCSeconds(0, 0);
+  d.setUTCMinutes(d.getUTCMinutes() + 1);
   for (let i = 0; i < 60 * 24 * 9; i++) {
-    const dayOk = dom === "*" && dow === "*" ? true : dom === "*" ? W.has(d.getDay()) : dow === "*" ? D.has(d.getDate()) : D.has(d.getDate()) || W.has(d.getDay());
-    if (Mo.has(d.getMonth() + 1) && dayOk && H.has(d.getHours()) && M.has(d.getMinutes())) return d;
-    d.setMinutes(d.getMinutes() + 1);
+    const dayOk = dom === "*" && dow === "*" ? true : dom === "*" ? W.has(d.getUTCDay()) : dow === "*" ? D.has(d.getUTCDate()) : D.has(d.getUTCDate()) || W.has(d.getUTCDay());
+    if (Mo.has(d.getUTCMonth() + 1) && dayOk && H.has(d.getUTCHours()) && M.has(d.getUTCMinutes())) return new Date(d.getTime() - OFFSET);
+    d.setUTCMinutes(d.getUTCMinutes() + 1);
   }
   return null;
 }
@@ -289,12 +295,21 @@ export async function robots(cfg: AgentsConfig): Promise<RobotView[]> {
     const at = new Date(mgrAt).toISOString();
     runs.manager = { sidecar: "", name: "Claude yönetici", state: "running", started: at, updated: at, model: null, note: mgr.did || "işleri dağıtıyor" };
   }
+  const slotRuns = (await readJson<{ runs?: SlotRun[] } | null>(path.join(root, "durum", "yonetici-slot.json"), null))?.runs ?? [];
   return Promise.all(list.map(async (r) => {
     const run = runs[r.id] ?? null;
     let last = await lastOf(root, r.last);
     if (r.id === "manager" && mgr?.lastRun && (!last || (Date.parse(mgr.lastRun) || 0) > (Date.parse(last) || 0))) last = mgr.lastRun;
     // Antigravity'nin kendi kaydi daha yeniyse son calisma odur (rapor dosyasi yazilmasa da)
     if (run && run.state !== "running" && (!last || (Date.parse(run.updated) || 0) > (Date.parse(last) || 0))) last = run.updated;
+    // Yonetici tur satirlari (19:10 Gemini PC, 20:00 Gemini bulut, 21:30): son calisma kendi turunun kaydidir
+    // (yoksa hepsi ayni dosya saatini ya da en yeni yonetici commit'ini gosterirdi)
+    const slotKey = r.id === "manager-gemini" ? (["19:10", "pc"] as const) : r.id === "manager-gemini-cloud" ? (["19:10", "cloud"] as const) : r.id === "manager-night" ? (["21:30", undefined] as const) : null;
+    if (slotKey) {
+      const at = lastSlotAt(slotRuns, slotKey[0], slotKey[1]);
+      if (at) last = at;
+      else if (r.last?.file === "durum/yonetici-slot.json") last = null;
+    }
     // Bulut robotu su an bu PC'de calisiyorsa (yonetici tusu) "Nerede" o anki yeri gostersin
     const where = r.id === "manager" && isRunning("manager") ? "pc" : r.where;
     return { id: r.id, ad: r.ad, where, cron: r.cron, model: r.model, what: r.what, sidecar: r.sidecar, next: nextRun(r.cron)?.toISOString() ?? null, last, live: run };
