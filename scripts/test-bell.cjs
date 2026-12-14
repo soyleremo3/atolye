@@ -52,7 +52,7 @@ check("yerel mesaj: yenisi bulunur", pendingLocal(ys, [...w, "board/mesaj/x.md"]
 const S = path.join(T, "stuck");
 const durum = (id, d) => { fs.mkdirSync(path.join(S, "roller", id), { recursive: true }); fs.writeFileSync(path.join(S, "roller", id, "durum.json"), JSON.stringify(d)); };
 fs.mkdirSync(S, { recursive: true });
-fs.writeFileSync(path.join(S, "roster.json"), JSON.stringify({ roles: [{ id: "manager" }, { id: "github" }, { id: "design" }, { id: "build" }, { id: "news" }, { id: "bridge", agent: false }, { id: "reporter" }] }));
+fs.writeFileSync(path.join(S, "roster.json"), JSON.stringify({ roles: [{ id: "manager" }, { id: "github" }, { id: "design" }, { id: "build" }, { id: "news" }, { id: "bridge", agent: false }, { id: "reporter" }, { id: "tech" }, { id: "store" }] }));
 const now = Date.parse("2026-12-14T12:00:00Z");
 durum("manager", { state: "blocked", blockedOn: "npm izni" });
 durum("github", { state: "blocked", blockedOn: "Worker shell permission for npm in vision-classic", lastRun: "2026-12-13T21:30:00+03:00" });
@@ -60,10 +60,12 @@ durum("design", { state: "blocked", blockedOn: "owner: Onayla / Düzelt / Reddet
 durum("build", { state: "blocked", blockedOn: "sahip cevabı bekleniyor" });
 durum("news", { state: "working", lastRun: "2026-12-14T03:00:00Z", did: "bülten" });
 durum("bridge", { state: "blocked", blockedOn: "kurulu değil" });
+durum("tech", { state: "blocked", blockedOn: "Sahibin onayı bekleniyor (sponsor taslakları)" });
+durum("store", { state: "blocked", blockedOn: "waiting for owner answer" });
 durum("reporter", { state: "working", lastRun: "2026-12-14T10:00:00Z" });
 const st = stuckAgents(S, now);
 check("takilan ajan: teknik engel ve 6 saatlik calisma bulunur", st.map((s) => s.key.split("|")[0]).join() === "github,news", JSON.stringify(st));
-check("takilan ajan: sahibi bekleyen, yonetici, ajan olmayan, yeni calisan haric", !st.some((s) => /^(design|build|manager|bridge|reporter)\|/.test(s.key)));
+check("takilan ajan: sahibi bekleyen, yonetici, ajan olmayan, yeni calisan haric", !st.some((s) => /^(design|build|manager|bridge|reporter|tech|store)\|/.test(s.key)));
 check("takilan ajan: neden yonetici notunda", /vision-classic/.test(st[0].line));
 const cf = path.join(T, "takilma-gun.json");
 const takes = Array.from({ length: STUCK_DAILY_MAX + 1 }, () => takeStuckSlot(cf, "2026-12-14"));

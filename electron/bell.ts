@@ -55,6 +55,9 @@ export function pendingLocal(seenFile: string, waiting: string[]): string[] {
   return waiting.filter((m) => !seen.includes(m));
 }
 
+/** Sahibi bekleyen "blocked" (takilma degil): `owner: ...`, `sahibin onayi ...`, `waiting for owner ...`, `sahip cevabi bekleniyor`. */
+const OWNER_WAIT = /^(owner\b|sahip|sahib|(waiting|awaiting|bekle\w*)\W+(for\W+)?(the\W+)?(owner\b|sahip|sahib))/i;
+
 /** Calisiyor gorunup bu kadar suredir ses vermeyen ajan takilmis sayilir. */
 export const STUCK_WORKING_MS = 6 * 60 * 60_000;
 /** Bir gunde takilma yuzunden en cok bu kadar yonetici calismasi (dongu olmasin). */
@@ -83,7 +86,7 @@ export function stuckAgents(repo: string, now = Date.now()): { key: string; line
     }
     const why = String(d.blockedOn ?? "").trim();
     const last = Date.parse(String(d.lastRun ?? "")) || 0;
-    if (d.state === "blocked" && why && !/^(owner|sahip)\b/i.test(why)) {
+    if (d.state === "blocked" && why && !OWNER_WAIT.test(why)) {
       out.push({ key: `${r.id}|blocked|${why.slice(0, 120)}`, line: `${r.id} blocked: ${why.slice(0, 200)}` });
     } else if (d.state === "working" && last > 0 && now - last >= STUCK_WORKING_MS) {
       out.push({ key: `${r.id}|working|${String(d.lastRun)}`, line: `${r.id} working since ${String(d.lastRun)} without finishing: ${String(d.did ?? "").slice(0, 160)}` });
