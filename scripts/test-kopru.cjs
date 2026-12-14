@@ -58,5 +58,12 @@ const k = require(path.resolve(process.argv[2]));
   r = await k.tick(repo, starter(false), fake([old]));
   Date.now = realNow;
   assert.deepEqual(fake.acks, ["s9"]); assert.deepEqual(fake.starts, []); assert.deepEqual(started, []);
+  // ack failed earlier: the bridge sends the same job again; it is acked, not started twice
+  fake.acks = []; fake.starts = []; started.length = 0;
+  const again = { id: "r1", type: "telegram", model: "opus", effort: "medium", key: "opus-medium", text: "bir" };
+  r = await k.tick(repo, starter(false), fake([again]));
+  assert.equal(started.length, 1);
+  r = await k.tick(repo, starter(false), fake([again]));
+  assert.equal(started.length, 1); assert.deepEqual(r.started, []); assert.deepEqual(fake.acks, ["r1", "r1"]);
   console.log("kopru: all tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -50,6 +50,8 @@ export function decideJob(job: KopruJob, busy: boolean, ageMin: number): "start"
 }
 
 let first: Record<string, number> = {};
+/** Ids already started here: if the ack post failed, the bridge sends the job again and it must not start twice. */
+const handled = new Set<string>();
 
 export async function tick(repo: string, starter: Starter, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; started: string[] }> {
   const key = await secret();
@@ -68,6 +70,7 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
   const ack: string[] = [];
   const started: string[] = [];
   for (const job of res.jobs ?? []) {
+    if (handled.has(job.id)) { ack.push(job.id); continue; }
     first[job.id] ??= Date.now();
     const what = decideJob(job, await starter.busy(job), (Date.now() - first[job.id]) / 60_000);
     if (what === "wait") break; // sira korunur
@@ -80,6 +83,8 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
       if (job.model === "gemini") await starter.startGemini();
       else starter.startManager(job.type, job.effort, job.type === "slot" ? `slot ${job.slot}` : path.relative(repo, gelenPath(repo, job)).replace(/\\/g, "/"));
       started.push(job.id);
+      handled.add(job.id);
+      if (handled.size > 200) handled.delete(handled.values().next().value as string);
     }
     ack.push(job.id);
     delete first[job.id];
@@ -92,4 +97,5 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
 /** Testler icin. */
 export function _reset(): void {
   first = {};
+  handled.clear();
 }
