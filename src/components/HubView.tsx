@@ -15,6 +15,7 @@ import { ManagerCard } from "./ManagerCard";
 import { DayCard } from "./DayCard";
 import { NotifyCard } from "./NotifyCard";
 import { toast, updateSettings, useStore } from "../store";
+import { waitsForOwner } from "../lib/ownerWait";
 
 const when = (iso: string | null) => {
   if (!iso) return "—";
@@ -208,7 +209,7 @@ Kalan adım: ${gate.step}`}`;
       const working = roles.filter((r) => r.live?.state === "working");
       const recent = roles.filter((r) => r.live?.lastRun && now - (Date.parse(r.live.lastRun) || 0) < 24 * 60 * 60_000);
       const last = [...roles].filter((r) => r.live?.lastRun).sort((a, b) => (Date.parse(b.live!.lastRun!) || 0) - (Date.parse(a.live!.lastRun!) || 0))[0] ?? null;
-      const blocked = roles.filter((r) => r.live?.state === "blocked" || r.live?.state === "failed").length;
+      const blocked = roles.filter((r) => (r.live?.state === "blocked" && !waitsForOwner(r.live)) || r.live?.state === "failed").length;
       return { dept: d, total: roles.length, working, recent: recent.length, last, blocked };
     });
   }, [snap.roles]);

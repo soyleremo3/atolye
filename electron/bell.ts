@@ -55,8 +55,8 @@ export function pendingLocal(seenFile: string, waiting: string[]): string[] {
   return waiting.filter((m) => !seen.includes(m));
 }
 
-/** Sahibi bekleyen "blocked" (takilma degil): `owner: ...`, `sahibin onayi ...`, `waiting for owner ...`, `sahip cevabi bekleniyor`. */
-const OWNER_WAIT = /^(owner\b|sahip|sahib|(waiting|awaiting|bekle\w*)\W+(for\W+)?(the\W+)?(owner\b|sahip|sahib))/i;
+/** Sahibi bekleyen "blocked" takilma degil: tek tanim src/lib/ownerWait.ts (arayuz de kullanir). */
+import { OWNER_WAIT } from "../src/lib/ownerWait";
 
 /** Calisiyor gorunup bu kadar suredir ses vermeyen ajan takilmis sayilir. */
 export const STUCK_WORKING_MS = 6 * 60 * 60_000;

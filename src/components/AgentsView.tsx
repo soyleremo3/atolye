@@ -12,6 +12,7 @@ import { api, type AgentItem, type AgentRole, type AgentRun, type AgentRunEvent,
 import { HubView } from "./HubView";
 import { renderMarkdown, type RenderEnv } from "../lib/markdown";
 import { toast, useStore } from "../store";
+import { waitsForOwner } from "../lib/ownerWait";
 import { AgentsOffice3D } from "./AgentsOffice3D";
 import { useManagerRun } from "../lib/managerRunState";
 import { interrupted } from "../lib/managerSlots";
@@ -247,10 +248,11 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
     return DEPTS.filter((d) => m.has(d.id)).map((d) => ({ dept: d, roles: m.get(d.id)! }));
   }, [snap.roles]);
   const counts = useMemo(() => {
-    const c = { working: 0, blocked: 0, failed: 0, planned: 0 };
+    const c = { working: 0, blocked: 0, owner: 0, failed: 0, planned: 0 };
     for (const r of snap.roles) {
       if (r.status === "planned") c.planned++;
       else if (r.live?.state === "working") c.working++;
+      else if (waitsForOwner(r.live)) c.owner++;
       else if (r.live?.state === "blocked") c.blocked++;
       else if (r.live?.state === "failed") c.failed++;
     }
@@ -262,6 +264,7 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
         <span><b>{snap.roles.length}</b> rol</span>
         <span className="st-working"><b>{counts.working}</b> çalışıyor</span>
         <span className="st-blocked"><b>{counts.blocked}</b> takıldı</span>
+        {counts.owner > 0 && <span className="muted"><b>{counts.owner}</b> senin kararını bekliyor</span>}
         <span className="st-failed"><b>{counts.failed}</b> hata</span>
         <span className="muted"><b>{counts.planned}</b> planlı</span>
         <span className="ag-spacer" />
@@ -289,7 +292,7 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
                     <span className="ag-name" title={r.name}>{r.ad ?? r.name}</span>
                     {(() => {
                       const cut = st === "done" && interrupted(r.live?.did);
-                      return <span className={`ag-pill st-${cut ? "blocked" : st}`}>{cut ? "Yarıda kaldı" : STATE_LABEL[st] ?? st}</span>;
+                      return <span className={`ag-pill st-${cut ? "blocked" : st}`}>{cut ? "Yarıda kaldı" : st === "blocked" && waitsForOwner(r.live) ? "Kararını bekliyor" : STATE_LABEL[st] ?? st}</span>;
                     })()}
                     <span className={`ag-dot st-${st}`} title={STATE_LABEL[st] ?? st}>
                       {st === "idle" || st === "planned" ? <Moon size={12} /> : st === "working" ? <Loader2 size={12} className="spin" /> : <CircleDot size={12} />}

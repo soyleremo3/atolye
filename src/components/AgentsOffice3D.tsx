@@ -22,6 +22,7 @@ import {
 } from "../lib/office/feed";
 import type { OfficeAgent, OfficeFilter, OfficeState, OfficeTheme } from "../lib/office/types";
 import { toast, useStore } from "../store";
+import { waitsForOwner } from "../lib/ownerWait";
 import { DEPTS, deptBriefPath, deptInfo, deptOf, provider, tierOf, type DeptId } from "../lib/departments";
 
 type Props = {
@@ -219,7 +220,7 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
         const line =
           state === "planned" ? "yakında"
           : state === "working" ? `çalışıyor: ${clip(running?.role === r.id && running.tool ? running.tool : live?.did || live?.next || "iş yapıyor", 40)}`
-          : state === "blocked" ? `takıldı: ${clip(live?.blockedOn || "—", 40)}`
+          : state === "blocked" ? (waitsForOwner(live) ? `senin kararını bekliyor: ${clip(live?.blockedOn || "—", 34)}` : `takıldı: ${clip(live?.blockedOn || "—", 40)}`)
           : state === "failed" ? `hata · ${ago(live?.lastRun)}`
           : tier === "side" ? "yönetici iş verince"
           : mainDoneFresh ? `bitti · ${ago(live?.lastRun)}`

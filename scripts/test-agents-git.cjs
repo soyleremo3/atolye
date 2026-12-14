@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary } = require(path.resolve(process.argv[2]));
+const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary, isOwnerWait, waitsForOwner } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -209,6 +209,9 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
     canli("version9");
     check("bilinmeyen ana repo dokunmaz", followPrimary(ag, cfg, "version7") === null);
   }
+  // Ofis "takıldı" yerine "senin kararını bekliyor" (2026-12-15, Shoot lisans karari)
+  check("sahip karari bekleyen blocked takilma sayilmaz", waitsForOwner({ state: "blocked", blockedOn: "Owner decision on approvals/pending/2026-12-15-shoot-mobilenetv4-licence.md" }) && isOwnerWait("sahibin onayı bekleniyor") && isOwnerWait("waiting for the owner"));
+  check("gercek takilma sahip beklemesi sayilmaz", !waitsForOwner({ state: "blocked", blockedOn: "git pull failed" }) && !waitsForOwner({ state: "done", blockedOn: "owner" }));
   check("yonetici durum.json otomatik kaydedilir", isSafePath("roller/manager/durum.json") && !isSafePath("roller/manager/rol.md"));
   process.exitCode = failed ? 1 : 0;
 })();

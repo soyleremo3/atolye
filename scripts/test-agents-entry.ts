@@ -3,3 +3,4 @@ export { decide, correctDecision, correctionInfo,readDoc, effortFor, claudeArgs,
 export { isSafePath, autoSync, nextRun } from "../electron/hub";
 export { pendingBells, pendingLocal, markBellsSeen, bellMode, stuckAgents, takeStuckSlot, STUCK_DAILY_MAX } from "../electron/bell";
 export { preflight, markDone, markStarted, ruleRoot, auditorDenyPaths, auditorPrompt, localRepoDirs, localManagerNeeded } from "../electron/auditor";
+export { isOwnerWait, waitsForOwner } from "../src/lib/ownerWait";
