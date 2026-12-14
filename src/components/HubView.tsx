@@ -317,7 +317,7 @@ Kalan adım: ${gate.step}`}`;
                   </td>
                   <td>{r.where === "cloud" ? <span className="hub-tag cloud"><Cloud size={12} /> Bulut</span> : <span className="hub-tag pc"><Laptop size={12} /> Bu PC</span>}</td>
                   <td>
-                    {when(r.next)}
+                    {r.cron === "0 4 1 1 *" ? <span className="muted small">iş gelince</span> : when(r.next)}
                     {r.sidecar && bridge?.installed && bridge.enabled && r.live?.state !== "running" && !waiting(r.sidecar) && (
                       ask === r.sidecar ? (
                         <span className="hub-now-ask"> Şimdi başlasın mı? <button className="btn small primary" onClick={() => void agyNow(r.sidecar!)}>Evet</button> <button className="btn small" onClick={() => setAsk(null)}>Hayır</button></span>

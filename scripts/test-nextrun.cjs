@@ -22,6 +22,8 @@ const sched = path.resolve(process.argv[3] || path.join(__dirname, "..", "..", "
 if (fs.existsSync(sched)) {
   const robots = JSON.parse(fs.readFileSync(sched, "utf8")).robots;
   for (const r of robots) {
+    // "0 4 1 1 *" = uyuyan cron (Antigravity sidecar'i kapali, robot bilet/kopru ile baslar): sonraki saati yok sayilir
+    if (r.cron === "0 4 1 1 *") { check(`schedule.json ${r.id} uyuyan cron cokmez`, nextRun(r.cron, new Date(mon10)) === null || nextRun(r.cron, new Date(mon10)) instanceof Date); continue; }
     const n = nextRun(r.cron, new Date(mon10));
     check(`schedule.json ${r.id} (${r.cron}) sonraki var`, !!n && n.getTime() > Date.parse(mon10) && n.getTime() - Date.parse(mon10) <= 8 * 86400_000, String(n));
   }
