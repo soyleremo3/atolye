@@ -562,10 +562,15 @@ function registerIpc(): void {
   // Arka planda 3 dakikada bir: Antigravity sonuclarini kaydet/gonder, bulutu ajan ve uygulama reposuna indir.
   // Testte gercek repolara dokunulmaz (ATOLYE_SMOKE varken yalniz gecici ATOLYE_AGENTS reposu).
   const backgroundOk = !process.env.ATOLYE_SMOKE || !!process.env.ATOLYE_AGENTS;
+  let backgroundBusy = 0; // baslangic zamani; 0 = bos. 20 dk'dan uzun "mesgul" takili sayilir
+  let backgroundAgain = false;
   const background = async () => {
     if (!backgroundOk) return;
     // Bu PC'de ajan/yonetici calisirken git'e dokunulmaz (yarim isini "Antigravity sonucu" diye kaydetmeyelim)
     if (agents.isRunning()) return;
+    // Yavas bir esitleme (internet, push) ustune ikinci tur binmesin; istenen tur kaybolmaz, bitince yapilir
+    if (backgroundBusy && Date.now() - backgroundBusy < 20 * 60_000) { backgroundAgain = true; return; }
+    const mine = (backgroundBusy = Date.now());
     try {
       const st = await hub.autoSync(agentsCfg());
       win?.webContents.send("hub:synced", st);
@@ -574,6 +579,9 @@ function registerIpc(): void {
       await auditorTick();
     } catch {
       /* ajan reposu secilmemis */
+    } finally {
+      if (backgroundBusy === mine) backgroundBusy = 0;
+      if (backgroundAgain) { backgroundAgain = false; setTimeout(() => void background(), 2_000); }
     }
   };
   // Mektup kutusu zili (board/zil/pc): yeni mesaj/alarm gelince yerel yonetici yalniz posta kipinde baslar.
@@ -597,16 +605,21 @@ function registerIpc(): void {
       win?.webContents.send("agents:event", e);
       if (e.kind === "end") setTimeout(() => void background(), 2_000);
     };
+    // "Goruldu" yalniz yonetici gercekten basladiktan sonra yazilir: arada baska bir calisma (Telegram, denetci) girerse
+    // startManager atar ve zil/takilma kaybolmaz, sonraki bakista yeniden denenir.
     if (fresh.length || local.length) {
+      agents.startManager(cfg, after, "mail");
       bell.markBellsSeen(seenFile, fresh);
       bell.markBellsSeen(localSeen, local);
-      agents.startManager(cfg, after, "mail");
       return; // takilma bir sonraki bakista (yonetici bitince) ele alinir
     }
-    bell.markBellsSeen(stuckSeen, stuck.map((s) => s.key));
     const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Istanbul" });
-    if (!bell.takeStuckSlot(path.join(app.getPath("userData"), "takilma-gun.json"), today)) return;
+    if (!bell.takeStuckSlot(path.join(app.getPath("userData"), "takilma-gun.json"), today)) {
+      bell.markBellsSeen(stuckSeen, stuck.map((s) => s.key)); // gunluk sinir doldu: ayni takilma her 3 dakikada yeniden sayilmasin
+      return;
+    }
     agents.startManager(cfg, after, "stuck", { note: stuck.map((s) => s.line).join(" | ") });
+    bell.markBellsSeen(stuckSeen, stuck.map((s) => s.key));
   };
   // Denetci (rol 17+21+22, sahip 2026-12-12): Sali 18:30 + Cumartesi 15:00, kacan yuva acilinca bir kez, yonetici bileti hemen.
   // Karar 0 tokenli on kontrolde (scripts/auditor/onkontrol.mjs); is yoksa model acilmaz. Yonetici (yerel ya da bulut) calisirken beklenir.

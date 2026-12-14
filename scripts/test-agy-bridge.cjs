@@ -117,6 +117,10 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   fs.writeFileSync(path.join(REPO, "board", "inbox", "2026-12-09-engine2.md"), "---\nfor: shoot\n---\n# e2\n");
   bridge();
   check("Shoot: günde en fazla 6 kez başlar", shootCalls() === 2);
+  // Eski bilet inbox'ta kaldi (Shoot yapamadi): son calismadan sonra degismedikce tekrar baslatmaz
+  resetAuto(); durum({ state: "done", lastRun: new Date(Date.now() + 60000).toISOString() });
+  bridge();
+  check("Shoot: son çalışmadan eski bilet yüzünden yeniden başlamaz", shootCalls() === 2, JSON.stringify(calls().slice(-1)));
 
   // --- Mağaza (rol 7): is.json'daki iş, saati gelince ---
   const HOUR = 3600000;
