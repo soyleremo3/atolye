@@ -65,5 +65,17 @@ const k = require(path.resolve(process.argv[2]));
   assert.equal(started.length, 1);
   r = await k.tick(repo, starter(false), fake([again]));
   assert.equal(started.length, 1); assert.deepEqual(r.started, []); assert.deepEqual(fake.acks, ["r1", "r1"]);
+  // PC kapaliyken bekleyen dunku slot isi: ilk goruldugu an yeni sayilmaz, saati gectigi icin atlanir (sabah baslamaz)
+  fake.acks = []; fake.starts = []; started.length = 0; k._reset();
+  const ist = (ms) => new Date(ms + 3 * 3600_000).toISOString();
+  const slotId = (ms) => `slot-${ist(ms).slice(0, 10)}-${ist(ms).slice(11, 13)}${ist(ms).slice(14, 16)}`;
+  assert.equal(k.slotBornAt("slot-2026-12-14-2130"), Date.parse("2026-12-14T21:30:00+03:00"));
+  assert.equal(k.slotBornAt("s1"), null);
+  const yesterday = { id: slotId(Date.now() - 11 * 3600_000), type: "slot", model: "opus", effort: "high", key: "opus-high", slot: "21:30" };
+  r = await k.tick(repo, starter(false), fake([yesterday]));
+  assert.deepEqual(started, []); assert.deepEqual(fake.starts, []); assert.deepEqual(fake.acks, [yesterday.id]);
+  const fresh = { ...yesterday, id: slotId(Date.now() - 10 * 60_000) };
+  r = await k.tick(repo, starter(false), fake([fresh]));
+  assert.equal(started.length, 1); assert.deepEqual(fake.starts, [fresh.id]);
   console.log("kopru: all tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

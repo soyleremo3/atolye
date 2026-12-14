@@ -49,6 +49,17 @@ export function decideJob(job: KopruJob, busy: boolean, ageMin: number): "start"
   return busy ? "wait" : "start";
 }
 
+/**
+ * Slot isinin saati: kimlik `slot-YYYY-MM-DD-HHMM` (Istanbul, kopru cron'u yazar). PC kapanip acilinca dunku bekleyen slot
+ * ilk gorulus aninda "yeni" sayilip ertesi sabah baslamasin: yas, slot saatinden de olculur.
+ */
+export function slotBornAt(id: string): number | null {
+  const m = /^slot-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})$/.exec(id);
+  if (!m) return null;
+  const t = Date.parse(`${m[1]}T${m[2]}:${m[3]}:00+03:00`);
+  return Number.isFinite(t) ? t : null;
+}
+
 let first: Record<string, number> = {};
 /** Ids already started here: if the ack post failed, the bridge sends the job again and it must not start twice. */
 const handled = new Set<string>();
@@ -72,7 +83,9 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
   for (const job of res.jobs ?? []) {
     if (handled.has(job.id)) { ack.push(job.id); continue; }
     first[job.id] ??= Date.now();
-    const what = decideJob(job, await starter.busy(job), (Date.now() - first[job.id]) / 60_000);
+    const born = job.type === "slot" ? slotBornAt(job.id) : null;
+    const since = born != null ? Math.min(first[job.id], born) : first[job.id];
+    const what = decideJob(job, await starter.busy(job), (Date.now() - since) / 60_000);
     if (what === "wait") break; // sira korunur
     if (what === "start") {
       if (job.type === "telegram") {
