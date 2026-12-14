@@ -28,6 +28,23 @@ check("dunun 21:30'u bugune sayilmaz", chips[2].run === null);
 check("lastSlotAt yer filtresi", m.lastSlotAt(runs, "11:30", "cloud") === "2026-12-14T11:30:00+03:00" && m.lastSlotAt(runs, "11:30", "pc") === null && m.lastSlotAt(runs, "21:30") === "2026-12-13T21:30:00+03:00");
 check("gece yarisi: 21:30Z (00:30 ertesi gun) yeni gun", m.istanbulDay(Date.parse("2026-12-14T21:30:00Z")) === "2026-12-15");
 
+// calisan tur: kaydi tur bitince yazilir; durum.json "working" + lastRun tur saatinden sonra => "calisiyor"
+const work = (state, lastRun) => ({ state, lastRun });
+const runsNoNight = runs.filter((r) => r.slot !== "11:30");
+let w = m.slotChips(runsNoNight, now, work("working", "2026-12-14T19:12:00+03:00"));
+check("working + lastRun 19:12: 19:10 turu calisiyor, 11:30 hala kayit yok", w[1].state === "running" && w[0].state === "missed" && w[2].state === "waiting", w.map((c) => c.state).join());
+w = m.slotChips(runsNoNight, now, work("done", "2026-12-14T19:12:00+03:00"));
+check("done ise calisiyor denmez", w[1].state === "missed");
+w = m.slotChips(runsNoNight, now, work("working", "2026-12-14T15:00:00+03:00"));
+check("3 saatten eski working kilidi calisiyor sayilmaz", w[1].state === "missed" && w[0].state === "missed", w.map((c) => c.state).join());
+w = m.slotChips(runsNoNight, now, work("working", "2026-12-13T19:12:00+03:00"));
+check("dunun working kaydi bugunun turunu calisiyor yapmaz", w.every((c) => c.state !== "running"));
+w = m.slotChips(runs, now, work("working", "2026-12-14T19:12:00+03:00"));
+check("kaydi olan tur calisiyor olmaz (kayit onceliklidir)", w[0].state === "done" && w[1].state === "running");
+w = m.slotChips(runsNoNight, now, work("working", "2026-12-14T19:05:00+03:00"));
+check("lastRun 19:10 turundan once ise o tur calisiyor sayilmaz, 11:30 sayilir", w[1].state === "missed" && w[0].state === "running", w.map((c) => c.state).join());
+check("work verilmezse eski davranis", m.slotChips(runsNoNight, now)[1].state === "missed");
+
 const real = path.resolve(process.argv[3] || path.join(__dirname, "..", "..", "..", "Basketball APP", "basketball-agents"), "durum", "yonetici-slot.json");
 if (fs.existsSync(real)) {
   const runsReal = JSON.parse(fs.readFileSync(real, "utf8")).runs;

@@ -154,6 +154,7 @@ button.hub-pill:hover { background: var(--bg-hover); }
 .hub-slot.tone-ok { border-color: color-mix(in srgb, var(--success) 50%, var(--border)); }
 .hub-slot.tone-part, .hub-slot.tone-skip, .hub-slot.missed { border-color: color-mix(in srgb, #f59e0b 60%, var(--border)); }
 .hub-slot.tone-fail { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.hub-slot.running { border-color: color-mix(in srgb, var(--accent, #3b82f6) 60%, var(--border)); }
 .hub-slot.waiting { opacity: 0.7; }
 .hub-manager-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hub-manager-go { font-size: 14px; padding: 8px 14px; gap: 8px; }

@@ -61,10 +61,15 @@ export function todaySlots(runs: SlotRun[], nowMs: number): SlotRun[] {
   return runs.filter((r) => r.date === day).sort((a, b) => (Date.parse(slotAt(a) ?? "") || 0) - (Date.parse(slotAt(b) ?? "") || 0));
 }
 
-export type SlotChip = { slot: string; label: string; state: "done" | "waiting" | "missed"; run: SlotRun | null; tone: SlotTone | null };
+export type SlotChip = { slot: string; label: string; state: "done" | "waiting" | "missed" | "running"; run: SlotRun | null; tone: SlotTone | null };
+
+/** Turun kaydi tur BITINCE yazilir. Yonetici durum.json "working" ise ve lastRun bir turun saatinden sonraysa, kaydi olmayan en yeni
+ *  bu tur "calisiyor" gorunur ("kayit yok" degil). 3 saatten eski "working" kilit sayilmaz (bayat kilit). */
+export const WORKING_MAX_MS = 3 * 3600_000;
+export type ManagerWork = { state?: string | null; lastRun?: string | null };
 
 /** Bugunku 3 planli tur + varsa ekstra (Telegram) turlar icin rozet listesi. */
-export function slotChips(runs: SlotRun[], nowMs: number): SlotChip[] {
+export function slotChips(runs: SlotRun[], nowMs: number, work?: ManagerWork | null): SlotChip[] {
   const today = todaySlots(runs, nowMs);
   const nowHm = istanbulHm(nowMs);
   const chips: SlotChip[] = PLANNED_SLOTS.map((slot) => {
@@ -74,6 +79,13 @@ export function slotChips(runs: SlotRun[], nowMs: number): SlotChip[] {
     const state = run ? "done" : nowHm >= slot ? "missed" : "waiting";
     return { slot, label: slot, state, run, tone: run ? slotTone(run.result) : null };
   });
+  const lastRunMs = work && work.state === "working" ? Date.parse(String(work.lastRun ?? "")) : NaN;
+  if (Number.isFinite(lastRunMs) && nowMs - lastRunMs < WORKING_MAX_MS && istanbulDay(lastRunMs) === istanbulDay(nowMs)) {
+    const hmRun = istanbulHm(lastRunMs);
+    let pick: SlotChip | null = null;
+    for (const c of chips) if (c.state === "missed" && c.slot <= hmRun) pick = c; // en yeni, kaydi olmayan, saati lastRun oncesi tur
+    if (pick) pick.state = "running";
+  }
   for (const r of today) {
     if ((PLANNED_SLOTS as readonly string[]).includes(r.slot)) continue;
     chips.push({ slot: r.slot, label: slotLabel(r.slot), state: "done", run: r, tone: slotTone(r.result) });

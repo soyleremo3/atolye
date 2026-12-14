@@ -115,7 +115,7 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
     const note = cut ? "yarıda kaldı" : STATE_NOTE[st.managerState ?? ""] ?? "bitti";
     line = <>Son çalışma {note} · {whenDay(st.managerLastRun)}{st.managerDid ? ` · ${st.managerDid.slice(0, 160)}` : ""}</>;
   } else if (local?.ended) line = <>Son yerel çalışma {local.ok ? "bitti" : "hata verdi"} {whenDay(local.ended)}{local.summary ? ` · ${local.summary.split("\n")[0].slice(0, 140)}` : ""}</>;
-  const chips = st ? slotChips(st.slots ?? [], Date.now()) : [];
+  const chips = st ? slotChips(st.slots ?? [], Date.now(), { state: st.managerState, lastRun: st.managerLastRun }) : [];
   const lineWarn = !localRunning && !cloudRunning && !(local?.ended && localNewer) && !!st && (interrupted(st.managerDid) || st.managerState === "failed" || st.managerState === "blocked");
 
   return (
@@ -130,10 +130,10 @@ export function ManagerCard({ active, onAfterRun, onWatch }: { active: boolean; 
                 <span
                   key={c.slot}
                   className={`hub-slot ${c.state === "done" ? `tone-${c.tone}` : c.state}`}
-                  title={c.run ? `${c.run.where === "cloud" ? "Bulutta" : "Bu PC'de"} · ${c.run.result}` : c.state === "waiting" ? "Henüz saati gelmedi" : "Saati geçti, kayıt yok (atlanmış ya da başlamamış olabilir)"}
+                  title={c.run ? `${c.run.where === "cloud" ? "Bulutta" : "Bu PC'de"} · ${c.run.result}` : c.state === "running" ? "Bu tur şu an çalışıyor; kaydı tur bitince yazılır" : c.state === "waiting" ? "Henüz saati gelmedi" : "Saati geçti, kayıt yok (atlanmış ya da başlamamış olabilir)"}
                 >
                   <b>{c.label}</b>
-                  {c.run ? <> {c.run.where === "cloud" ? "bulut" : "bu PC"} · {SLOT_TONE_TR[c.tone!]}{slotDetail(c.run.result) ? ` · ${slotDetail(c.run.result).slice(0, 60)}` : ""}</> : c.state === "waiting" ? " bekliyor" : " kayıt yok"}
+                  {c.run ? <> {c.run.where === "cloud" ? "bulut" : "bu PC"} · {SLOT_TONE_TR[c.tone!]}{slotDetail(c.run.result) ? ` · ${slotDetail(c.run.result).slice(0, 60)}` : ""}</> : c.state === "running" ? " çalışıyor…" : c.state === "waiting" ? " bekliyor" : " kayıt yok"}
                 </span>
               ))}
             </div>

@@ -33,7 +33,11 @@ export const JOB_AGENTS = { growth: "growth", news: "news-and-learning" } as con
 export const JOB_MAX_TRIES = 2;
 export const JOB_RETRY_MIN = 60;
 export const JOB_DAILY_MAX = 6;
-export type BridgeTarget = (typeof BRIDGE_TARGETS)[number];
+/** Gorev alici (google-task-taker): cron yok; panoda `for: agy` bileti varsa baslar. Bilet basina en cok 2 deneme, 60 dk arayla, gunde 4. */
+export const TASK_MAX_TRIES = 2;
+export const TASK_RETRY_MIN = 60;
+export const TASK_DAILY_MAX = 4;
+export type BridgeTarget= (typeof BRIDGE_TARGETS)[number];
 /** Antigravity kapaliyken basilan istek, sonradan acilinca beklenmedik is baslatmasin. */
 const STALE_MIN = 10;
 
@@ -81,6 +85,9 @@ const JOB_AGENTS = ${JSON.stringify(JOB_AGENTS)};
 const JOB_MAX_TRIES = ${JOB_MAX_TRIES};
 const JOB_RETRY_MS = ${JOB_RETRY_MIN} * 60 * 1000;
 const JOB_DAILY_MAX = ${JOB_DAILY_MAX};
+const TASK_MAX_TRIES = ${TASK_MAX_TRIES};
+const TASK_RETRY_MS = ${TASK_RETRY_MIN} * 60 * 1000;
+const TASK_DAILY_MAX = ${TASK_DAILY_MAX};
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
 const home = process.env.ATOLYE_AGY_HOME || path.join(os.homedir(), ".gemini");
 const exe = process.env.ATOLYE_AGENTAPI_EXE || path.join(process.env.LOCALAPPDATA || "", "Programs", "Antigravity", "resources", "bin", "language_server.exe");
@@ -215,8 +222,39 @@ function jobAuto(role, sidecar) {
   if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= JOB_DAILY_MAX) return;
   jobStart(role, job);
 }
+// 5) Gorev alici (sahip karari 2026-12-15, bos yere calismasin): eskiden hafta ici 19:00 cron her gun Gemini aciyordu, oysa
+//    16 gundur "for: agy" bileti yoktu. Simdi yalniz panoda "for: agy" bileti (role: tech degil) varsa baslar. Is yoksa model kullanmaz.
+const taskF = () => path.join(REPO, ".atolye", "task-auto.json");
+const taskStarts = () => { const a = read(taskF()); return (a && Array.isArray(a.starts) ? a.starts : []); };
+function taskAuto() {
+  const inbox = path.join(REPO, "board", "inbox");
+  let names = [];
+  try { names = fs.readdirSync(inbox).filter((f) => f.endsWith(".md")); } catch { return; }
+  const tickets = names.filter((f) => {
+    try {
+      const m = /^---\\r?\\n([\\s\\S]*?)\\r?\\n---/.exec(fs.readFileSync(path.join(inbox, f), "utf8"));
+      const head = m ? m[1] : "";
+      return /^for:\\s*agy\\s*$/m.test(head) && !/^role:\\s*tech\\s*$/m.test(head);
+    } catch { return false; }
+  }).map((f) => f + "@" + Math.floor(fs.statSync(path.join(inbox, f)).mtimeMs));
+  if (!tickets.length) return; // is yok: model acilmaz
+  const key = tickets.sort().join("|");
+  const now = Date.now();
+  const starts = taskStarts().map((s) => ({ k: s.anahtar, t: Date.parse(s.at) || 0 }));
+  const mine = starts.filter((s) => s.k === key);
+  if (mine.length >= TASK_MAX_TRIES) return;
+  if (mine.some((s) => now - s.t < TASK_RETRY_MS)) return; // hala calisiyor olabilir
+  if (starts.some((s) => now - s.t < STORE_GAP_MS)) return;
+  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= TASK_DAILY_MAX) return;
+  const at = new Date().toISOString();
+  const save = (o) => fs.writeFileSync(taskF(), JSON.stringify({ starts: taskStarts().filter((s) => s.at !== at).concat([Object.assign({ anahtar: key, at }, o)]).slice(-60) }));
+  fs.mkdirSync(path.dirname(taskF()), { recursive: true });
+  save({ ok: false, state: "starting" }); // once kaydet: ayni dakikada ikinci kez baslamasin
+  save(start("google-task-taker"));
+}
 manual();
 shootAuto();
+taskAuto();
 storeAuto();
 jobAuto("growth", "growth");
 jobAuto("news", "news-and-learning");
@@ -243,7 +281,7 @@ export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentP
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme ve Haberler ajanlarını işleri gelince başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda for: agy bileti varsa görev alıcıyı, panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme ve Haberler ajanlarını işleri gelince başlatır.",
     // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
     agent_permissions: { workspace_uris: ws, access_grants: grants },
   };
