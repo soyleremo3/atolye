@@ -340,7 +340,10 @@ function commitPush(root: string, files: string[], message: string): Promise<str
 
 async function commitPushNow(root: string, files: string[], message: string): Promise<string> {
   for (const f of files) {
-    const a = await run("git", ["add", "--", f], root, 15_000);
+    // Hic commit'lenmemis ve silinmis dosya (or. henuz esitlenmemis bir pending onayi tasinirken) git add'i
+    // "pathspec did not match" ile durdurur; karar dosyasi commit'siz kalir ve esitleme takilirdi. Yalniz var olan ya da izlenen yollar eklenir.
+    if (!existsSync(path.join(root, f)) && (await run("git", ["ls-files", "--error-unmatch", "--", f], root, 10_000)).code !== 0) continue;
+    const a = await run("git", ["add", "-A", "--", f], root, 15_000);
     if (a.code !== 0) throw new Error(`git add: ${a.out.slice(-200)}`);
   }
   const c = await run("git", ["commit", "-m", message], root, 15_000);

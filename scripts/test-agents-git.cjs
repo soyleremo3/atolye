@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, correctionInfo, readDoc, isSafePath, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso } = require(path.resolve(process.argv[2]));
+const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -81,6 +81,31 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
     git(pc, "remote", "set-url", "origin", path.join(T, "yok.git"));
     const r = await attempt(() => decide(cfg, NAME, "approved", ""));
     check("internet yokken karar yerelde kalir", /Sonraki eşitlemede/.test(r.text || "") && fs.existsSync(path.join(pc, "approvals", "decided", NAME)) && clean(pc), JSON.stringify(r));
+  }
+  {
+    // Pending onay hic commit'lenmemisken (esitleme henuz almamis) karar verilir: karar dosyasi commit'siz kalmamali
+    const { pc, cfg } = setup("pending-izlenmiyor");
+    const N2 = "2026-12-16-store-yeni.md";
+    fs.writeFileSync(path.join(pc, "approvals", "pending", N2), BODY);
+    const r = await attempt(() => decide(cfg, N2, "approved", ""));
+    check("hic commit'lenmemis pending onayina karar verilir", /gönderildi/.test(r.text || ""), JSON.stringify(r));
+    check("karar GitHub'da, repo temiz", onGithubFile(pc, N2).includes("decision: approved") && git(pc, "status", "--porcelain").trim() === "", git(pc, "status", "--porcelain"));
+  }
+  {
+    // Yabanci (guvenli liste disi) eski dosya esitlemeyi dondurmaz; taze olan dondurur
+    const { pc, cfg } = setup("yabanci-dosya");
+    fs.mkdirSync(path.join(pc, "board", "results"), { recursive: true });
+    fs.writeFileSync(path.join(pc, "board", "results", "a.md"), "sonuc\n");
+    const foreign = path.join(pc, "yabanci.txt");
+    fs.writeFileSync(foreign, "x\n");
+    let s = await autoSync(cfg);
+    check("taze yabanci dosya varken guvenli dosya bekler", s.saved === 0 && /başka oturum düzenliyor/.test(s.agents.text), JSON.stringify(s.agents));
+    const old = new Date(Date.now() - 2 * 3600_000);
+    fs.utimesSync(foreign, old, old);
+    s = await autoSync(cfg);
+    check("eski yabanci dosya varken guvenli dosya kaydedilir ve gonderilir", s.saved === 1 && /yabancı dosya/.test(s.agents.text) , JSON.stringify(s.agents));
+    git(pc, "fetch", "-q");
+    check("yabanci dosya commit'e girmedi, guvenli dosya GitHub'da", git(pc, "ls-tree", "-r", "--name-only", "origin/main").split("\n").includes("board/results/a.md") && !git(pc, "ls-tree", "-r", "--name-only", "origin/main").includes("yabanci.txt"));
   }
   {
     const { cfg } = setup("liste");

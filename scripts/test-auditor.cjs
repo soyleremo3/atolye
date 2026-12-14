@@ -59,6 +59,8 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   } else {
     const real = path.join(T, "real");
     fs.cpSync(path.join(src, "scripts"), path.join(real, "scripts"), { recursive: true });
+    // scripts/ artik kopru/src/core.mjs (ortak mantik) icinden de import ediyor
+    if (fs.existsSync(path.join(src, "kopru", "src"))) fs.cpSync(path.join(src, "kopru", "src"), path.join(real, "kopru", "src"), { recursive: true });
     w(real, "package.json", { type: "module" });
     w(real, "state.md", "- paused: no\n");
     w(real, ".atolye/denetci/takip.json", { slots: {}, starts: [], lastFindings: [], heads: {}, mesaj: {} });

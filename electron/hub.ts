@@ -43,6 +43,17 @@ function porcelainPaths(out: string): string[] {
   return paths;
 }
 
+/** Son 30 dk icinde degisen guvenli-liste disi dosyalar (canli bir harici oturumun isareti). */
+const EXTERNAL_FRESH_MS = 30 * 60_000;
+async function activeExternal(root: string, files: string[]): Promise<string[]> {
+  const fresh: string[] = [];
+  for (const p of files) {
+    const st = await fs.stat(path.join(root, p)).catch(() => null);
+    if (st && Date.now() - st.mtimeMs < EXTERNAL_FRESH_MS) fresh.push(p);
+  }
+  return fresh;
+}
+
 async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }> {
   const at = new Date().toISOString();
   if (isRunning()) return { r: { ok: true, text: "Bu PC'de ajan çalışıyor; bitince eşitlenecek", at }, saved: 0 };
@@ -50,8 +61,10 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
   if (st.code !== 0) return { r: { ok: false, text: `git okunamadı: ${st.out.slice(-160)}`, at }, saved: 0 };
   const allDirty = [...new Set(porcelainPaths(st.out))];
   const externalEdits = allDirty.filter((p) => !SAFE.test(p));
-  // Harici bir oturum (or. terminaldeki Claude Code) baska dosyalari duzenliyorsa otomatik commit'i ertele
-  const mine = externalEdits.length ? [] : allDirty.filter((p) => SAFE.test(p));
+  // Harici bir oturum (or. terminaldeki Claude Code) baska dosyalari duzenliyorsa otomatik commit'i ertele;
+  // yabanci dosya eskiyse (unutulmus) esitleme sonsuza dek donmasin: guvenli dosyalar yine yalniz kendi yollariyla kaydedilir.
+  const active = await activeExternal(root, externalEdits);
+  const mine = active.length ? [] : allDirty.filter((p) => SAFE.test(p));
   let saved = 0;
   if (mine.length) {
     const add = await run("git", ["add", "-A", "--", ...mine], root, 20_000);
@@ -60,7 +73,8 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
       const msg = onlyTruth
         ? "chore(sync): refresh live truth, quotas and department briefs"
         : "chore(board): save Antigravity results from the owner's PC";
-      const c = await run("git", ["commit", "-m", msg], root, 20_000);
+      // Yol listesiyle: baska bir oturumun kendi staged ettigi dosyalar bu commit'e girmez
+      const c = await run("git", ["commit", "-m", msg, "--", ...mine], root, 20_000);
       if (c.code === 0) saved = mine.length;
     }
   }
@@ -73,7 +87,11 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
     const push = await run("git", ["push"], root, 90_000);
     if (push.code !== 0) return { r: { ok: false, text: "Kaydedildi ama gönderilemedi (internet?); sonra yeniden denenecek", at }, saved };
   }
-  return { r: { ok: true, text: saved ? `${saved} dosya buluta gönderildi, bulut indirildi` : "Bulutla aynı", at }, saved };
+  const base = saved ? `${saved} dosya buluta gönderildi, bulut indirildi` : "Bulutla aynı";
+  const note = externalEdits.length
+    ? ` · ${externalEdits.length} yabancı dosya kayıt dışı (${active.length ? "başka oturum düzenliyor, kayıtlar bekliyor" : "eski; kayıtlar yine gönderildi"}): ${externalEdits.slice(0, 2).join(", ")}`
+    : "";
+  return { r: { ok: true, text: base + note, at }, saved };
 }
 
 async function syncApp(root: string): Promise<RepoSync> {
