@@ -121,6 +121,22 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   resetAuto(); durum({ state: "done", lastRun: new Date(Date.now() + 60000).toISOString() });
   bridge();
   check("Shoot: son çalışmadan eski bilet yüzünden yeniden başlamaz", shootCalls() === 2, JSON.stringify(calls().slice(-1)));
+  // "İşe devam": doing'deki bilete son başlatmadan beri dokunulmadıysa ilerleme yok, boşuna başlamaz
+  fs.rmSync(path.join(REPO, "board", "inbox", "2026-12-09-engine2.md"), { force: true });
+  fs.rmSync(path.join(REPO, "approvals", "decided", "2026-12-09-shoot-q.md"), { force: true });
+  const doingF = path.join(REPO, "board", "doing", "2026-12-09-engine3.md");
+  fs.writeFileSync(doingF, "---\nfor: shoot\nrole: shoot\n---\n# e3\n");
+  const ago = (ms) => new Date(Date.now() - ms);
+  const setAuto = () => fs.writeFileSync(path.join(REPO, ".atolye", "shoot-auto.json"), JSON.stringify({ lastStart: ago(3600000).toISOString(), day: new Date().toISOString().slice(0, 10), count: 1 }));
+  durum({ state: "done", lastRun: ago(1800000).toISOString() });
+  setAuto();
+  fs.utimesSync(doingF, ago(7200000), ago(7200000));
+  bridge();
+  check("Shoot: doing bileti son başlatmadan beri değişmediyse 'işe devam' başlatmaz", shootCalls() === 2, JSON.stringify(auto()));
+  fs.utimesSync(doingF, new Date(), new Date());
+  bridge();
+  check("Shoot: doing biletine dokunulduysa 'işe devam' başlar", shootCalls() === 3 && auto().why === "işe devam", JSON.stringify(auto()));
+  fs.rmSync(doingF, { force: true });
 
   // --- Mağaza (rol 7): is.json'daki iş, saati gelince ---
   const HOUR = 3600000;
