@@ -700,13 +700,14 @@ export function istanbulIso(ms: number): string {
 
 /**
  * Yerel yonetici calismasi bitti ama durum.json "working" kaldi (kapanis yazilmadi): bu isaret o calismaya aitse
- * (lastRun calisma basindan en cok 5 dk once ya da sonra) "idle"a cekilmis hali doner, degilse null.
+ * (lastRun calisma basindan en cok 5 dk once ile calisma bitisinden en cok 30 dk sonra arasinda; yonetici bazen ileri
+ * saat yazar) "idle"a cekilmis hali doner, degilse null. Bitisten cok sonraki isaret baska (bulut) calismanindir.
  * Kilit kalirsa Atolye 3 saat "yonetici calisiyor" sanar: Telegram/slot isleri bekler, 19:10 atlanir (2026-12-14).
  */
-export function closeStaleWorking<T extends { state?: string; lastRun?: string | null; did?: string }>(durum: T | null, runStarted: number, now: number): T | null {
+export function closeStaleWorking<T extends { state?: string; lastRun?: string | null; did?: string }>(durum: T | null, runStarted: number, now: number, runEnded = now, afterEndMs = 30 * 60_000): T | null {
   if (!durum || durum.state !== "working") return null;
   const t = Date.parse(durum.lastRun ?? "");
-  if (!Number.isFinite(t) || t < runStarted - 5 * 60_000) return null;
+  if (!Number.isFinite(t) || t < runStarted - 5 * 60_000 || t > runEnded + afterEndMs) return null;
   return { ...durum, state: "idle", lastRun: istanbulIso(now), did: `Yarıda kaldı (kapanış yazılmadan bitti, Atölye kapattı): ${durum.did ?? ""}`.slice(0, 400) };
 }
 

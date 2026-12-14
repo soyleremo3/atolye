@@ -188,6 +188,11 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
   check("bitmis calismanin working isareti idle olur", fixed && fixed.state === "idle" && fixed.next === "19:10" && /Yarıda kaldı/.test(fixed.did) && fixed.lastRun === "2026-12-14T18:52:29+03:00", JSON.stringify(fixed));
   check("baska (eski/bulut) calismanin isaretine dokunulmaz", closeStaleWorking({ ...w, lastRun: "2026-12-14T16:00:00+03:00" }, runStart, end) === null);
   check("kapanmis durum.json'a dokunulmaz", closeStaleWorking({ ...w, state: "idle" }, runStart, end) === null && closeStaleWorking(null, runStart, end) === null);
+  // 20:00 bulut Gemini yonetici, 18:52'de biten yerel calismadan sonra "working" yazdi: o gercek kilittir, bayat sayilmaz
+  const cloudMark = { ...w, lastRun: "2026-12-14T20:00:00+03:00", did: "Gemini cloud run" };
+  check("yerel calisma bittikten sonra baslayan bulut isareti bayat sayilmaz (durum ekrani)", closeStaleWorking(cloudMark, runStart, Date.parse("2026-12-14T17:05:00Z"), end, 5 * 60_000) === null);
+  check("yerel calisma bittikten sonra baslayan bulut isareti kapanista da ezilmez", closeStaleWorking(cloudMark, runStart, end) === null);
+  check("ileri saat yazilmis kendi isareti (bitis + 17 dk) yine kapanir", !!closeStaleWorking({ ...w, lastRun: "2026-12-14T19:09:00+03:00" }, runStart, end));
   check("istanbulIso +03:00", istanbulIso(Date.parse("2026-12-14T19:13:38.488Z")) === "2026-12-14T22:13:38+03:00");
   check("yonetici durum.json otomatik kaydedilir", isSafePath("roller/manager/durum.json") && !isSafePath("roller/manager/rol.md"));
   process.exitCode = failed ? 1 : 0;

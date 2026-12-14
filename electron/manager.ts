@@ -91,7 +91,8 @@ export async function status(cfg: AgentsConfig): Promise<ManagerStatus> {
   const finishedAfter = !!live?.lastRun && new Date(live.lastRun).getTime() > firedAt;
   // Bitmis yerel calismanin kapanmamis isareti "calisiyor" sayilmaz (kilit 3 saat isleri durduruyordu)
   const local = lastManagerRun(root);
-  const staleLocal = !isRunning("manager") && !!local?.ended && !!closeStaleWorking(live, local.started, now);
+  // Yerel calisma bittikten 5 dk'dan sonra baslayan isaret (or. 20:00 bulut Gemini) bu PC'nin degildir: gercek kilit, beklenir
+  const staleLocal = !isRunning("manager") && !!local?.ended && !!closeStaleWorking(live, local.started, now, local.ended, 5 * 60_000);
   if (live?.state === "working" && !staleLocal && now - changed < RUN_WINDOW) phase = "running";
   else if (last && now - firedAt < RUN_WINDOW) phase = finishedAfter ? "done" : now - firedAt < COOLDOWN ? "starting" : "running";
   else if ((last && finishedAfter) || live?.lastRun) phase = "done";
