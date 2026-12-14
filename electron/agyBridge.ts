@@ -147,8 +147,10 @@ function shootAuto() {
   // "Yeni is": Shoot'un son calismasindan sonra gelen/degisen bilet. Eski bilet inbox'ta kalmissa (Shoot yapamayip Buluta
   // devretti) her 15 dakikada yeniden baslatilmaz: 2026-12-14'te boylece gunluk 6 baslatma bosa harcandi.
   // "Ise devam" da ilerleme ister: doing biletine son baslatmadan beri dokunulmadiysa (Shoot bir sey yapamadi) tekrar baslamaz.
+  // Shoot inbox'a son basladiginda bakar: calisirken gelen bilet (son baslatmadan sonra, kapanistan once) da yeni istir.
+  const seenAt = lastStart ? Math.min(last, lastStart) : last;
   const answered = mds("approvals/decided").some((f) => /^from:\\s*shoot\\s*$/m.test(fm(f)) && fs.statSync(f).mtimeMs > last);
-  const why = answered ? "sahip cevapladı" : st.state === "blocked" ? "" : mds("board/inbox").some((f) => forShoot(f) && fs.statSync(f).mtimeMs > last) ? "yeni iş" : st.state === "done" && mds("board/doing").some((f) => forShoot(f) && fs.statSync(f).mtimeMs > lastStart) ? "işe devam" : "";
+  const why = answered ? "sahip cevapladı" : st.state === "blocked" ? "" : mds("board/inbox").some((f) => forShoot(f) && fs.statSync(f).mtimeMs > seenAt) ? "yeni iş" : st.state === "done" && mds("board/doing").some((f) => forShoot(f) && fs.statSync(f).mtimeMs > lastStart) ? "işe devam" : "";
   if (!why) return;
   fs.mkdirSync(path.dirname(autoF), { recursive: true });
   const rec = { lastStart: new Date(now).toISOString(), day, count: count + 1, why };

@@ -137,6 +137,15 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   bridge();
   check("Shoot: doing biletine dokunulduysa 'işe devam' başlar", shootCalls() === 3 && auto().why === "işe devam", JSON.stringify(auto()));
   fs.rmSync(doingF, { force: true });
+  // Shoot çalışırken gelen bilet (son başlatmadan sonra, Shoot kapanış yazmadan önce): Shoot onu görmedi, bitince başlar
+  const midF = path.join(REPO, "board", "inbox", "2026-12-09-engine4.md");
+  fs.writeFileSync(midF, "---\nfor: shoot\n---\n# e4\n");
+  fs.utimesSync(midF, ago(2700000), ago(2700000));
+  durum({ state: "done", lastRun: ago(1800000).toISOString() });
+  setAuto();
+  bridge();
+  check("Shoot: çalışırken gelen bilet bitince Shoot'u başlatır", shootCalls() === 4 && auto().why === "yeni iş", JSON.stringify(auto()));
+  fs.rmSync(midF, { force: true });
 
   // --- Mağaza (rol 7): is.json'daki iş, saati gelince ---
   const HOUR = 3600000;
