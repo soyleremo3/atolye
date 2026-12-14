@@ -5,7 +5,7 @@
  * siki regex ile dogrulanir; git ve claude kabuksuz argumanlarla cagrilir, istem stdin'den verilir.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, promises as fs, readFileSync } from "node:fs";
+import { existsSync, promises as fs, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runningRoles } from "./antigravity";
 import { bridgeStatus } from "./agyBridge";
@@ -684,6 +684,43 @@ export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
   return args;
 }
 
+
+// ------------------------------------------------------------------ bayat "working" kilidi (2026-12-14)
+/** Istanbul saatiyle ISO (+03:00), durum.json bicimi. */
+export function istanbulIso(ms: number): string {
+  return new Date(ms + 3 * 3600_000).toISOString().replace(/\.\d{3}Z$/, "+03:00");
+}
+
+/**
+ * Yerel yonetici calismasi bitti ama durum.json "working" kaldi (kapanis yazilmadi): bu isaret o calismaya aitse
+ * (lastRun calisma basindan en cok 5 dk once ya da sonra) "idle"a cekilmis hali doner, degilse null.
+ * Kilit kalirsa Atolye 3 saat "yonetici calisiyor" sanar: Telegram/slot isleri bekler, 19:10 atlanir (2026-12-14).
+ */
+export function closeStaleWorking<T extends { state?: string; lastRun?: string | null; did?: string }>(durum: T | null, runStarted: number, now: number): T | null {
+  if (!durum || durum.state !== "working") return null;
+  const t = Date.parse(durum.lastRun ?? "");
+  if (!Number.isFinite(t) || t < runStarted - 5 * 60_000) return null;
+  return { ...durum, state: "idle", lastRun: istanbulIso(now), did: `Yarıda kaldı (kapanış yazılmadan bitti, Atölye kapattı): ${durum.did ?? ""}`.slice(0, 400) };
+}
+
+/** Son yerel yonetici calismasi (bitmis ya da suren). */
+export function lastManagerRun(root?: string): RunInfo | null {
+  loadSavedRuns(root);
+  for (let i = runs.length - 1; i >= 0; i--) if (runs[i].role === "manager") return runs[i];
+  return null;
+}
+
+function releaseManagerLock(root: string, runStarted: number): void {
+  const file = path.join(root, "roller", "manager", "durum.json");
+  try {
+    const raw = readFileSync(file, "utf8");
+    const fixed = closeStaleWorking(JSON.parse(raw), runStarted, Date.now());
+    if (fixed) writeFileSync(file, JSON.stringify(fixed, null, 1) + "\n", "utf8");
+  } catch {
+    /* dosya yok ya da bozuk: dokunulmaz */
+  }
+}
+
 function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpts, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
   loadSavedRuns(root);
@@ -739,6 +776,7 @@ function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpt
     info.ok = code === 0;
     emit("end", code === 0 ? "bitti" : `hata (çıkış ${code})`);
     current = null;
+    if (role === "manager") releaseManagerLock(root, info.started);
     void saveRuns(root);
     try {
       opts.onClose?.(code === 0);

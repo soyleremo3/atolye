@@ -644,8 +644,9 @@ function registerIpc(): void {
       const cfg = agentsCfg();
       const repo = agents.requireRepo(cfg);
       await kopru.tick(repo, {
-        busy: async () => {
-          if (agents.isRunning()) return true;
+        busy: async (job) => {
+          // Gemini Antigravity'de calisir: yerelde baska bir ajan (magaza, denetci) calisirken beklemez, yalniz yoneticiyi bekler
+          if (job.model === "gemini" ? agents.isRunning("manager") : agents.isRunning()) return true;
           const st = await manager.status(cfg).catch(() => null);
           return !!st && (st.phase === "running" || st.phase === "starting");
         },

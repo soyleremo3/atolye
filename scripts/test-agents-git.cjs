@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, correctionInfo, readDoc, isSafePath, waitsForManager, bridgeLive } = require(path.resolve(process.argv[2]));
+const { decide, correctionInfo, readDoc, isSafePath, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -155,5 +155,15 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
   b = await bridgeLive(BR);
   check("kopru isi baslatamadiysa ofiste uyari", b.state === "blocked" && /Mağaza/.test(b.did) && /BAŞLATAMADI/.test(b.did) && /başlatamadı/.test(b.blockedOn), JSON.stringify(b));
   delete process.env.ATOLYE_AGY_HOME;
+  // Bayat "working" kilidi (2026-12-14): 18:47 posta turu kapanis yazmadan bitti, Atolye 3 saat yoneticiyi "calisiyor" sandi
+  const runStart = Date.parse("2026-12-14T15:47:00Z");
+  const end = Date.parse("2026-12-14T15:52:29Z");
+  const w = { state: "working", lastRun: "2026-12-14T18:48:00+03:00", did: "Local mail run started", next: "19:10" };
+  const fixed = closeStaleWorking(w, runStart, end);
+  check("bitmis calismanin working isareti idle olur", fixed && fixed.state === "idle" && fixed.next === "19:10" && /Yarıda kaldı/.test(fixed.did) && fixed.lastRun === "2026-12-14T18:52:29+03:00", JSON.stringify(fixed));
+  check("baska (eski/bulut) calismanin isaretine dokunulmaz", closeStaleWorking({ ...w, lastRun: "2026-12-14T16:00:00+03:00" }, runStart, end) === null);
+  check("kapanmis durum.json'a dokunulmaz", closeStaleWorking({ ...w, state: "idle" }, runStart, end) === null && closeStaleWorking(null, runStart, end) === null);
+  check("istanbulIso +03:00", istanbulIso(Date.parse("2026-12-14T19:13:38.488Z")) === "2026-12-14T22:13:38+03:00");
+  check("yonetici durum.json otomatik kaydedilir", isSafePath("roller/manager/durum.json") && !isSafePath("roller/manager/rol.md"));
   process.exitCode = failed ? 1 : 0;
 })();

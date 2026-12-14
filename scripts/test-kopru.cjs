@@ -19,8 +19,8 @@ const k = require(path.resolve(process.argv[2]));
 
   // tick without secret file: no call
   let calls = 0;
-  const fake = (jobs) => async (url, init) => { calls++; const b = JSON.parse(init.body); fake.acks.push(...b.ack); return { json: async () => ({ ok: true, jobs: b.ack.length ? [] : jobs }) }; };
-  fake.acks = [];
+  const fake = (jobs) => async (url, init) => { calls++; const b = JSON.parse(init.body); fake.acks.push(...b.ack); fake.starts.push(...(b.started ?? [])); return { json: async () => ({ ok: true, jobs: b.ack.length ? [] : jobs }) }; };
+  fake.acks = []; fake.starts = [];
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "kopru-repo-"));
   const started = [];
   const starter = (busy = false) => ({ busy: async () => busy, startManager: (m, e, n) => started.push([m, e, n]), startGemini: async () => started.push(["gemini"]) });
@@ -37,6 +37,7 @@ const k = require(path.resolve(process.argv[2]));
   r = await k.tick(repo, starter(false), fake([tg, { id: "s1", type: "slot", model: "opus", effort: "medium", key: "opus-medium", slot: "11:30" }]));
   assert.deepEqual(r.started, ["abcd1234"]);
   assert.deepEqual(fake.acks, ["abcd1234"]);
+  assert.deepEqual(fake.starts, ["abcd1234"]); // kopru "basladi" bilgisini alir
   assert.equal(started[0][0], "telegram"); assert.equal(started[0][1], "high"); assert.match(started[0][2], /^board\/telegram\/gelen\/\d{4}-\d\d-\d\d-abcd1234\.md$/);
   const gelen = fs.readdirSync(path.join(repo, "board", "telegram", "gelen"));
   assert.equal(gelen.length, 1);
@@ -49,5 +50,13 @@ const k = require(path.resolve(process.argv[2]));
   fake.acks = []; started.length = 0;
   r = await k.tick(repo, starter(false), fake([{ id: "g2", type: "telegram", model: "gemini", effort: "high", key: "gemini", text: "araştır" }]));
   assert.deepEqual(started, [["gemini"]]); assert.deepEqual(fake.acks, ["g2"]);
+  // eski slot isi: atlanir, ack'lenir ama "basladi" denmez (kopru "atlandi" der)
+  fake.acks = []; fake.starts = []; started.length = 0; k._reset();
+  const old = { id: "s9", type: "slot", model: "opus", effort: "high", key: "opus-high", slot: "21:30" };
+  r = await k.tick(repo, starter(true), fake([old]));
+  const realNow = Date.now; Date.now = () => realNow() + 61 * 60_000;
+  r = await k.tick(repo, starter(false), fake([old]));
+  Date.now = realNow;
+  assert.deepEqual(fake.acks, ["s9"]); assert.deepEqual(fake.starts, []); assert.deepEqual(started, []);
   console.log("kopru: all tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

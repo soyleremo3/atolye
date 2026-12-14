@@ -12,7 +12,7 @@
 import { app, safeStorage } from "electron";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
-import { readJson, requireRepo, type AgentsConfig } from "./agents";
+import { closeStaleWorking, isRunning, lastManagerRun, readJson, requireRepo, type AgentsConfig } from "./agents";
 
 export const MAX_TASKS = 5;
 /** Rutin istemi bu satiri arar (playbooks/manager.md "Owner run"). */
@@ -86,7 +86,10 @@ export async function status(cfg: AgentsConfig): Promise<ManagerStatus> {
   let phase: ManagerStatus["phase"] = "idle";
   const firedAt = last ? new Date(last.at).getTime() : 0;
   const finishedAfter = !!live?.lastRun && new Date(live.lastRun).getTime() > firedAt;
-  if (live?.state === "working" && now - changed < RUN_WINDOW) phase = "running";
+  // Bitmis yerel calismanin kapanmamis isareti "calisiyor" sayilmaz (kilit 3 saat isleri durduruyordu)
+  const local = lastManagerRun(root);
+  const staleLocal = !isRunning("manager") && !!local?.ended && !!closeStaleWorking(live, local.started, now);
+  if (live?.state === "working" && !staleLocal && now - changed < RUN_WINDOW) phase = "running";
   else if (last && now - firedAt < RUN_WINDOW) phase = finishedAfter ? "done" : now - firedAt < COOLDOWN ? "starting" : "running";
   else if ((last && finishedAfter) || live?.lastRun) phase = "done";
   return {

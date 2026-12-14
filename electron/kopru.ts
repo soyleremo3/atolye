@@ -18,7 +18,8 @@ export const SLOT_STALE_MIN = 60;
 
 export type KopruJob = { id: string; type: "telegram" | "slot"; model: "opus" | "gemini"; effort: "medium" | "high"; key: string; text?: string; kind?: string; slot?: string };
 export type Starter = {
-  busy: () => Promise<boolean>;
+  /** Gemini isi Antigravity'de calisir: yalniz yonetici calisiyorsa bekler; Opus isi yerelde herhangi bir ajan calisirken de bekler. */
+  busy: (job: KopruJob) => Promise<boolean>;
   startManager: (mode: "telegram" | "slot", effort: string, note: string) => void;
   startGemini: () => Promise<void>;
 };
@@ -53,9 +54,10 @@ let first: Record<string, number> = {};
 export async function tick(repo: string, starter: Starter, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; started: string[] }> {
   const key = await secret();
   if (!key) return { ok: false, started: [] };
-  const post = (ack: string[]) => fetchImpl(`${KOPRU_URL}/pc`, {
+  // started: kopru slot kontrolu "basladi" bilgisini buradan alir (yonetici kaydini ancak bitince yazar)
+  const post = (ack: string[], started: string[] = []) => fetchImpl(`${KOPRU_URL}/pc`, {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ ack }), signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ ack, started }), signal: AbortSignal.timeout(15_000),
   }).then((r) => r.json() as Promise<{ ok: boolean; jobs?: KopruJob[] }>);
   let res: { ok: boolean; jobs?: KopruJob[] };
   try {
@@ -67,7 +69,7 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
   const started: string[] = [];
   for (const job of res.jobs ?? []) {
     first[job.id] ??= Date.now();
-    const what = decideJob(job, await starter.busy(), (Date.now() - first[job.id]) / 60_000);
+    const what = decideJob(job, await starter.busy(job), (Date.now() - first[job.id]) / 60_000);
     if (what === "wait") break; // sira korunur
     if (what === "start") {
       if (job.type === "telegram") {
@@ -83,7 +85,7 @@ export async function tick(repo: string, starter: Starter, fetchImpl: typeof fet
     delete first[job.id];
     if (what === "start") break; // bir seferde bir yonetici
   }
-  if (ack.length) await post(ack).catch(() => undefined);
+  if (ack.length) await post(ack, started).catch(() => undefined);
   return { ok: !!res.ok, started };
 }
 
