@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso } = require(path.resolve(process.argv[2]));
+const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -194,6 +194,21 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
   check("yerel calisma bittikten sonra baslayan bulut isareti kapanista da ezilmez", closeStaleWorking(cloudMark, runStart, end) === null);
   check("ileri saat yazilmis kendi isareti (bitis + 17 dk) yine kapanir", !!closeStaleWorking({ ...w, lastRun: "2026-12-14T19:09:00+03:00" }, runStart, end));
   check("istanbulIso +03:00", istanbulIso(Date.parse("2026-12-14T19:13:38.488Z")) === "2026-12-14T22:13:38+03:00");
+  {
+    // Ana uygulama reposu izleme (2026-12-15): Atolye version6'yi esitliyordu, ana repo version7'ydi
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ws-"));
+    const ag = path.join(ws, "basketball-agents");
+    for (const d of ["version6", "version7"]) fs.mkdirSync(path.join(ws, d, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(ag, "durum"), { recursive: true });
+    const canli = (id) => fs.writeFileSync(path.join(ag, "durum", "canli.json"), JSON.stringify({ primaryApp: { id }, repos: ["version6", "version7"].map((r) => ({ id: r, kind: "app", isGit: true, relPath: `../${r}` })) }));
+    canli("version7");
+    const cfg = { repoPath: ag, appPath: path.join(ws, "version6") };
+    const f = followPrimary(ag, cfg, undefined);
+    check("ana repo degisince aktif uygulama reposu ona gecer", f && f.followed === "version7" && f.appPath === path.join(ws, "version7"), JSON.stringify(f));
+    check("sahibin elle secimi ana repo degismedikce korunur", followPrimary(ag, cfg, "version7") === null);
+    canli("version9");
+    check("bilinmeyen ana repo dokunmaz", followPrimary(ag, cfg, "version7") === null);
+  }
   check("yonetici durum.json otomatik kaydedilir", isSafePath("roller/manager/durum.json") && !isSafePath("roller/manager/rol.md"));
   process.exitCode = failed ? 1 : 0;
 })();

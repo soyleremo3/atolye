@@ -58,6 +58,8 @@ type Settings = {
   };
   window: { x?: number; y?: number; width: number; height: number; maximized: boolean };
   agents?: agents.AgentsConfig;
+  /** Son izlenen ana uygulama reposu (durum/canli.json primaryApp.id) */
+  agentsPrimary?: string;
   /** Bilgisayar acilinca Atolye arka planda baslasin (otomatik esitleme icin). Varsayilan: acik. */
   openAtLogin?: boolean;
   /** Terminal icin elle eklenen proje klasorleri. */
@@ -564,6 +566,21 @@ function registerIpc(): void {
   const backgroundOk = !process.env.ATOLYE_SMOKE || !!process.env.ATOLYE_AGENTS;
   let backgroundBusy = 0; // baslangic zamani; 0 = bos. 20 dk'dan uzun "mesgul" takili sayilir
   let backgroundAgain = false;
+  // Ana uygulama reposu degisince (durum/canli.json primaryApp) aktif uygulama reposu ona gecer
+  const followPrimaryApp = () => {
+    try {
+      const cfg = agentsCfg();
+      const f = agents.followPrimary(agents.requireRepo(cfg), cfg, settings.agentsPrimary);
+      if (!f) return;
+      const moved = f.appPath !== cfg.appPath;
+      settings.agents = { ...cfg, appPath: f.appPath };
+      settings.agentsPrimary = f.followed;
+      saveSettingsSoon();
+      if (moved) hub.resetGithubCache();
+    } catch {
+      /* ajan reposu secilmemis */
+    }
+  };
   const background = async () => {
     if (!backgroundOk) return;
     // Bu PC'de ajan/yonetici calisirken git'e dokunulmaz (yarim isini "Antigravity sonucu" diye kaydetmeyelim)
@@ -572,6 +589,7 @@ function registerIpc(): void {
     if (backgroundBusy && Date.now() - backgroundBusy < 20 * 60_000) { backgroundAgain = true; return; }
     const mine = (backgroundBusy = Date.now());
     try {
+      followPrimaryApp();
       const st = await hub.autoSync(agentsCfg());
       win?.webContents.send("hub:synced", st);
       await notify.deliverNow(agentsCfg(), win).catch(() => undefined);

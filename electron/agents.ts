@@ -77,6 +77,24 @@ export function appRepos(repoRoot: string): AppRepo[] {
 }
 
 /** "Aktif yap": yalniz canli.json'daki bir uygulama reposunun kimligi kabul edilir (keyfi yol yok). */
+/**
+ * Ana uygulama reposunu izleme (2026-12-15): durum/canli.json `primaryApp` degisince Atolye'nin aktif uygulama
+ * reposu ona gecer (eskiden ana repo version7 iken Atolye version6'yi esitliyordu). Sahibin elle secimi, ana repo
+ * yeniden degisene kadar korunur: `followed` son izlenen ana repo kimligidir. Degisiklik yoksa null.
+ */
+export function followPrimary(repoRoot: string, cfg: AgentsConfig, followed: string | undefined): { appPath: string; followed: string } | null {
+  let id = "";
+  try {
+    id = String(JSON.parse(readFileSync(path.join(repoRoot, "durum", "canli.json"), "utf8"))?.primaryApp?.id ?? "");
+  } catch {
+    return null;
+  }
+  if (!id || id === followed) return null;
+  const hit = appRepos(repoRoot).find((r) => r.id === id);
+  if (!hit) return null;
+  return { appPath: path.resolve(cfg.appPath || "") === hit.path ? cfg.appPath : hit.path, followed: id };
+}
+
 export function resolveAppRepo(repoRoot: string, id: string): string {
   if (!REPO_ID.test(String(id))) throw new Error("Geçersiz repo adı");
   const hit = appRepos(repoRoot).find((r) => r.id === id);
