@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary, isOwnerWait, waitsForOwner } = require(path.resolve(process.argv[2]));
+const { pullRebase, resolveAutoBlockConflicts, decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary, isOwnerWait, waitsForOwner } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -213,5 +213,45 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
   check("sahip karari bekleyen blocked takilma sayilmaz", waitsForOwner({ state: "blocked", blockedOn: "Owner decision on approvals/pending/2026-12-15-shoot-mobilenetv4-licence.md" }) && isOwnerWait("sahibin onayı bekleniyor") && isOwnerWait("waiting for the owner"));
   check("gercek takilma sahip beklemesi sayilmaz", !waitsForOwner({ state: "blocked", blockedOn: "git pull failed" }) && !waitsForOwner({ state: "done", blockedOn: "owner" }));
   check("yonetici durum.json otomatik kaydedilir", isSafePath("roller/manager/durum.json") && !isSafePath("roller/manager/rol.md"));
+  // Truth-sync ciktilari cakisinca rebase kendi cozulur (2026-12-16); baska dosya cakisirsa temiz iptal
+  {
+    const AUTO = (n) => `# Dept\nhand text\n<!-- AUTO:START -->\nline ${n}\n<!-- AUTO:END -->\nmore hand text\n`;
+    const mk = (id, files) => {
+      const base = path.join(T, id);
+      fs.mkdirSync(base);
+      const origin = path.join(base, "origin.git");
+      git(base, "init", "-q", "--bare", "-b", "main", origin);
+      const a = path.join(base, "a"), b = path.join(base, "b");
+      git(base, "clone", "-q", origin, a); ident(a);
+      for (const [f, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(a, f)), { recursive: true }); fs.writeFileSync(path.join(a, f), c(0)); }
+      git(a, "add", "-A"); git(a, "commit", "-qm", "base"); git(a, "push", "-q", "origin", "main");
+      git(base, "clone", "-q", origin, b); ident(b);
+      const edit = (dir, n, msg) => { for (const [f, c] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), c(n)); git(dir, "commit", "-qam", msg); };
+      return { a, b, edit };
+    };
+    const gen = { "durum/canli.json": (n) => `{"n":${n}}\n`, "durum/usage.json": (n) => `{"u":${n}}\n`, "departmanlar/x/ozet.md": AUTO };
+    const w = mk("conf1", gen);
+    w.edit(w.a, 1, "chore(sync): cloud"); git(w.a, "push", "-q", "origin", "main");
+    w.edit(w.b, 2, "chore(sync): pc");
+    const r = await pullRebase(w.b);
+    check("yalniz uretilmis dosyalar cakisinca rebase biter", r.code === 0, r.out.slice(-200));
+    check("... 0 geride, rebase yok", git(w.b, "rev-list", "--count", "HEAD..origin/main") === "0" && !fs.existsSync(path.join(w.b, ".git", "rebase-merge")) && !fs.existsSync(path.join(w.b, ".git", "rebase-apply")));
+    check("... elle yazilmis metin korunur", fs.readFileSync(path.join(w.b, "departmanlar/x/ozet.md"), "utf8") === AUTO(1) || fs.readFileSync(path.join(w.b, "departmanlar/x/ozet.md"), "utf8") === AUTO(2));
+
+    const w2 = mk("conf2", { ...gen, "state.md": (n) => `s${n}\n` });
+    w2.edit(w2.a, 1, "chore(sync): cloud"); git(w2.a, "push", "-q", "origin", "main");
+    w2.edit(w2.b, 2, "chore(sync): pc");
+    const headB = git(w2.b, "rev-parse", "HEAD");
+    const r2 = await pullRebase(w2.b);
+    check("state.md cakismasi temiz iptal eder", r2.code !== 0 && !fs.existsSync(path.join(w2.b, ".git", "rebase-merge")) && !fs.existsSync(path.join(w2.b, ".git", "rebase-apply")) && git(w2.b, "rev-parse", "HEAD") === headB && git(w2.b, "status", "--porcelain") === "", r2.out.slice(-200));
+
+    const w3 = mk("conf3", { "departmanlar/x/ozet.md": AUTO });
+    const hand = (n) => AUTO(0).replace("hand text", `hand ${n}`);
+    fs.writeFileSync(path.join(w3.a, "departmanlar/x/ozet.md"), hand(1)); git(w3.a, "commit", "-qam", "cloud"); git(w3.a, "push", "-q", "origin", "main");
+    fs.writeFileSync(path.join(w3.b, "departmanlar/x/ozet.md"), hand(2)); git(w3.b, "commit", "-qam", "pc");
+    const r3 = await pullRebase(w3.b);
+    check("AUTO blogu disindaki elle yazilmis cakisma iptal eder (metin kaybolmaz)", r3.code !== 0 && fs.readFileSync(path.join(w3.b, "departmanlar/x/ozet.md"), "utf8") === hand(2) && !fs.existsSync(path.join(w3.b, ".git", "rebase-merge")));
+    check("resolveAutoBlockConflicts: blok ici cozulur, blok disi null", resolveAutoBlockConflicts("a\n<!-- AUTO:START -->\n<<<<<<< x\nU\n=======\nP\n>>>>>>> y\n<!-- AUTO:END -->\nb\n") === "a\n<!-- AUTO:START -->\nU\n<!-- AUTO:END -->\nb\n" && resolveAutoBlockConflicts("a\n<<<<<<< x\nU\n=======\nP\n>>>>>>> y\n") === null && resolveAutoBlockConflicts("temiz\n") === null);
+  }
   process.exitCode = failed ? 1 : 0;
 })();

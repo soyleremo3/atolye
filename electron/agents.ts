@@ -9,6 +9,7 @@ import { existsSync, promises as fs, readFileSync, writeFileSync } from "node:fs
 import path from "node:path";
 import { runningRoles } from "./antigravity";
 import { bridgeStatus } from "./agyBridge";
+import { isFullyGenerated, isGeneratedPath, resolveAutoBlockConflicts } from "./syncConflict";
 import { auditorDenyPaths, auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
@@ -337,16 +338,48 @@ const DECISION_COMMIT = /^chore\(approvals\): (approve|reject) /;
 export async function pullRebase(root: string): Promise<{ code: number; out: string; dropped: number }> {
   let r = await run("git", ["pull", "--rebase", "--autostash"], root, 90_000);
   let dropped = 0;
+  let resolved = 0;
   while (r.code !== 0) {
     const stopped = await run("git", ["log", "-1", "--format=%s", "REBASE_HEAD"], root, 10_000);
-    if (stopped.code !== 0 || !DECISION_COMMIT.test(stopped.out) || dropped >= 20) {
-      await run("git", ["rebase", "--abort"], root, 20_000);
-      return { ...r, dropped: 0 };
+    if (stopped.code === 0 && DECISION_COMMIT.test(stopped.out) && dropped < 20) {
+      r = await run("git", ["rebase", "--skip"], root, 60_000);
+      dropped++;
+      continue;
     }
-    r = await run("git", ["rebase", "--skip"], root, 60_000);
-    dropped++;
+    if (stopped.code === 0 && resolved < 20 && (await resolveGeneratedConflicts(root))) {
+      r = await run("git", ["-c", "core.editor=true", "rebase", "--continue"], root, 60_000);
+      resolved++;
+      continue;
+    }
+    await run("git", ["rebase", "--abort"], root, 20_000);
+    return { ...r, dropped: 0 };
   }
   return { ...r, dropped };
+}
+
+/** Cakisan dosyalarin HEPSI truth-sync ciktisiysa cozer ve add eder; biri bile degilse hicbir sey yapmaz (false). */
+async function resolveGeneratedConflicts(root: string): Promise<boolean> {
+  const u = await run("git", ["diff", "--name-only", "--diff-filter=U"], root, 15_000);
+  const files = u.out.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (u.code !== 0 || !files.length || !files.every(isGeneratedPath)) return false;
+  const fixes: { rel: string; text: string | null }[] = [];
+  for (const rel of files) {
+    if (isFullyGenerated(rel)) {
+      fixes.push({ rel, text: null });
+      continue;
+    }
+    const text = resolveAutoBlockConflicts(await readText(path.join(root, rel)));
+    if (text === null) return false;
+    fixes.push({ rel, text });
+  }
+  for (const f of fixes) {
+    if (f.text === null) {
+      // rebase'de --ours = yukaridan gelen taraf; silinip degisen dosya durumunda checkout basarisiz olabilir
+      if ((await run("git", ["checkout", "--ours", "--", f.rel], root, 15_000)).code !== 0) return false;
+    } else await fs.writeFile(path.join(root, f.rel), f.text);
+    if ((await run("git", ["add", "--", f.rel], root, 15_000)).code !== 0) return false;
+  }
+  return true;
 }
 
 export async function sync(cfg: AgentsConfig): Promise<string> {
