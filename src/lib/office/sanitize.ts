@@ -76,7 +76,7 @@ export function sanitizeAgent(raw: Partial<OfficeAgent> | null | undefined): Off
 }
 
 /**
- * Canonical hero prop registry for all 9 main rooms (docs/ofis-v4-oda-ve-sistem.md Section B).
+ * Canonical hero prop registry for all 10 main rooms (docs/ofis-v4-oda-ve-sistem.md Section B).
  * Tested by npm run test:office so every main room is guaranteed an unmistakable hero prop.
  */
 export const ROOM_HERO_PROPS: Record<RoomPropKind, string> = {
@@ -89,4 +89,5 @@ export const ROOM_HERO_PROPS: Record<RoomPropKind, string> = {
   sponsor: "envelope-rack-and-standing-mailbox",
   store: "glass-vitrine-and-badge-wall",
   tech: "brass-telescope-and-research-bookshelf",
+  video: "film-camera-with-reels-and-clapperboard",
 };

@@ -1,5 +1,5 @@
 /**
- * Abstract procedural Canvas screen textures for each of the 9 main rooms (Section A.4 & B).
+ * Abstract procedural Canvas screen textures for each of the 10 main rooms (Section A.4 & B).
  * No real logos, brands, faces, or copied text — pure abstract geometric indicators of each role's craft.
  * Screens glow alive when the agent is working and dim when idle.
  */
@@ -180,6 +180,41 @@ export function makeRoomScreenTexture(kind: RoomPropKind): THREE.CanvasTexture {
         g.arc(cx + 28, cy - 22, 4, 0, Math.PI * 2);
         g.arc(cx - 20, cy + 16, 3.5, 0, Math.PI * 2);
         g.fill();
+        break;
+      }
+
+      case "video": {
+        // 3D view: ground, a round character, a ball on its arc, and a keyframe timeline below
+        g.fillStyle = "#2a3a54";
+        g.fillRect(14, 26, 228, 88);
+        g.fillStyle = "#5f7f3c";
+        g.fillRect(14, 92, 228, 22);
+        g.strokeStyle = "#d7e6b8";
+        g.lineWidth = 2;
+        g.setLineDash([5, 5]);
+        g.beginPath();
+        g.moveTo(84, 74);
+        g.quadraticCurveTo(140, 14, 200, 66);
+        g.stroke();
+        g.setLineDash([]);
+        g.fillStyle = "#e23b2e";
+        g.fillRect(62, 72, 22, 26);
+        g.fillStyle = "#f2c29b";
+        g.beginPath();
+        g.arc(73, 60, 14, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "#f08a3c";
+        g.beginPath();
+        g.arc(146, 41, 8, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "#33435e";
+        g.fillRect(14, 122, 228, 6);
+        g.fillRect(14, 136, 228, 6);
+        g.fillStyle = "#a9cf6a";
+        for (const x of [26, 58, 96, 120, 168, 214]) g.fillRect(x, 120, 6, 10);
+        for (const x of [40, 84, 150, 196]) g.fillRect(x, 134, 6, 10);
+        g.fillStyle = "#ff8c5a";
+        g.fillRect(132, 116, 2, 32);
         break;
       }
 

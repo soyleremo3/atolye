@@ -4,7 +4,7 @@
  *
  * Layout (top-down, -Z = back/upper-right, +Z = front/lower-left, -X = left, +X = right):
  *
- *                [   shoot   ]   [   coach   ]   [  quality  ]      (Row 0: Engineering)
+ *  [  shoot  ]   [  coach  ]   [ quality ]   [  video  ]            (Row 0: Engineering + video studio)
  *  ─────────────────────────── walkway ───────────────────────────
  *  [ auditor ]   [          MANAGER ATRIUM (open)            ]   [ social ]  (Row 1)
  *  ─────────────────────────── walkway ───────────────────────────
@@ -73,6 +73,7 @@ export type RoomPropKind =
   | "sponsor"
   | "store"
   | "tech"
+  | "video"
   | "auditor"
   | "manager";
 
@@ -182,8 +183,8 @@ type MainRoomSpec = {
 
 const ROW0_Z = -11.35;
 const ROW0_D = 4.4;
-const ROW0_W = 5.1;
-const ROW0_X0 = -(ROW0_W * 3 + GAP * 2) / 2; // -8.57
+const ROW0_W = 4.7;
+const ROW0_X0 = -(ROW0_W * 4 + GAP * 3) / 2; // -10.78 (4 rooms since the video team, 2026-12-20)
 
 const ROW1_Z = ROW0_Z + ROW0_D + GAP; // -6.03
 const ROW1_D = 4.6;
@@ -198,30 +199,40 @@ export const MAIN_ROOM_SPECS: readonly MainRoomSpec[] = [
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.85, 1.4],
-    chairLocal: [2.85, 2.12],
+    deskLocal: [2.72, 1.4],
+    chairLocal: [2.72, 2.12],
     bedLocal: [0.95, 2.95],
-    waypointLocal: [2.15, 2.75],
+    waypointLocal: [2.05, 2.75],
   },
   {
     id: "coach",
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0 + ROW0_W + GAP, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.85, 1.4],
-    chairLocal: [2.85, 2.12],
+    deskLocal: [2.72, 1.4],
+    chairLocal: [2.72, 2.12],
     bedLocal: [0.95, 2.95],
-    waypointLocal: [2.15, 2.75],
+    waypointLocal: [2.05, 2.75],
   },
   {
     id: "quality",
     kind: "main-room",
     department: "muhendislik",
     rect: { x: ROW0_X0 + (ROW0_W + GAP) * 2, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
-    deskLocal: [2.85, 1.4],
-    chairLocal: [2.85, 2.12],
+    deskLocal: [2.72, 1.4],
+    chairLocal: [2.72, 2.12],
     bedLocal: [0.95, 2.95],
-    waypointLocal: [2.15, 2.75],
+    waypointLocal: [2.05, 2.75],
+  },
+  {
+    id: "video",
+    kind: "main-room",
+    department: "buyume",
+    rect: { x: ROW0_X0 + (ROW0_W + GAP) * 3, z: ROW0_Z, w: ROW0_W, d: ROW0_D },
+    deskLocal: [2.72, 1.4],
+    chairLocal: [2.72, 2.12],
+    bedLocal: [0.95, 2.95],
+    waypointLocal: [2.05, 2.75],
   },
   // Row 1 — Auditor | Manager Atrium (wall-less) | Social
   {
@@ -298,6 +309,7 @@ const WALKWAYS: Rect[] = [
   // Vertical walkways inside Row 0
   { x: ROW0_X0 + ROW0_W + 0.08, z: ROW0_Z + 0.1, w: GAP - 0.16, d: ROW0_D - 0.1 },
   { x: ROW0_X0 + ROW0_W * 2 + GAP + 0.08, z: ROW0_Z + 0.1, w: GAP - 0.16, d: ROW0_D - 0.1 },
+  { x: ROW0_X0 + ROW0_W * 3 + GAP * 2 + 0.08, z: ROW0_Z + 0.1, w: GAP - 0.16, d: ROW0_D - 0.1 },
   // Vertical walkways flanking Manager Atrium
   { x: -HALF_W + 4.7 + 0.08, z: ROW1_Z, w: GAP - 0.16, d: ROW1_D + GAP + ROW2_D },
   { x: HALF_W - 4.7 - GAP + 0.08, z: ROW1_Z, w: GAP - 0.16, d: ROW1_D },
@@ -328,6 +340,8 @@ const SIDE_DESK_ORDER = [
   "growth",
   "feedback",
   "news",
+  "senarist",
+  "video-denetci",
 ];
 
 const SIDE_DESK_W = 1.68;
@@ -397,7 +411,7 @@ export type LayoutRoleInput = Pick<OfficeAgent, "id" | "team" | "department" | "
 
 /**
  * Computes deterministic, collision-free slots for all provided roles.
- * Main roles (9) map to their dedicated main rooms / atrium.
+ * Main roles (10) map to their dedicated main rooms / atrium.
  * Non-agent roles (`bridge`, `info`) map to Atrium furniture slots.
  * Side roles and any unknown IDs map to the Side Team Hall.
  */

@@ -51,7 +51,7 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "GEÇTİ" : "KALDI"}  ${name}${detail ? "  — " + detail : ""}`);
 };
 
-const EXPECTED_MAIN = ["manager", "auditor", "shoot", "coach", "quality", "social", "sponsor", "store", "tech"];
+const EXPECTED_MAIN = ["manager", "auditor", "shoot", "coach", "quality", "social", "sponsor", "store", "tech", "video"];
 const EXPECTED_SIDE_DESKS = [
   "reporter",
   "design",
@@ -60,6 +60,8 @@ const EXPECTED_SIDE_DESKS = [
   "growth",
   "news",
   "feedback",
+  "senarist",
+  "video-denetci",
 ];
 const EXPECTED_FURNITURE = ["bridge", "info"];
 
@@ -76,6 +78,9 @@ const FIXTURE_ROLES = [
   { id: "info", team: "lead", department: "yonetim", tier: "side", agent: false },
   { id: "bridge", team: "developer", department: "muhendislik", tier: "side", agent: false },
   { id: "social", team: "general", department: "buyume", tier: "main", agent: false },
+  { id: "video", team: "general", department: "buyume", tier: "main" },
+  { id: "senarist", team: "general", department: "buyume", tier: "side" },
+  { id: "video-denetci", team: "general", department: "buyume", tier: "side" },
   { id: "sponsor", team: "sales", department: "buyume", tier: "main" },
   { id: "growth", team: "sales", department: "buyume", tier: "side" },
   { id: "tech", team: "developer", department: "istihbarat", tier: "main" },
@@ -99,32 +104,32 @@ function distXZ(a, b) {
 
 const layout = computeLayout(roles);
 
-// 1. Main team: 9 roles in dedicated rooms / atrium
+// 1. Main team: 10 roles in dedicated rooms / atrium
 const mainSlots = layout.slots.filter((s) => s.tier === "main");
 const mainIds = mainSlots.map((s) => s.id).sort();
 check(
-  "9 main roles in their own rooms (manager in atrium)",
-  mainSlots.length === 9 &&
+  "10 main roles in their own rooms (manager in atrium)",
+  mainSlots.length === 10 &&
     JSON.stringify(mainIds) === JSON.stringify([...EXPECTED_MAIN].sort()) &&
     layout.byId.get("manager")?.kind === "atrium" &&
     EXPECTED_MAIN.filter((id) => id !== "manager").every((id) => layout.byId.get(id)?.kind === "main-room"),
   `main=${mainSlots.length}`,
 );
 
-// 1b. Every one of the 9 main rooms has a registered hero prop (Section B & F.1)
+// 1b. Every one of the 10 main rooms has a registered hero prop (Section B & F.1)
 const allHaveHero = EXPECTED_MAIN.every(
   (id) => typeof ROOM_HERO_PROPS[id] === "string" && ROOM_HERO_PROPS[id].length > 0 && layout.byId.get(id)?.prop === id,
 );
-check("all 9 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
+check("all 10 main rooms have defined hero props", allHaveHero, `props=${Object.keys(ROOM_HERO_PROPS).length}`);
 
-// 2. Side team: 9 roles (7 desks + 2 atrium furniture)
+// 2. Side team: 11 roles (9 desks + 2 atrium furniture)
 const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
 check(
-  "9 side roles (7 side hall desks + 2 atrium furniture: bridge, info)",
-  sideSlots.length === 9 &&
-    sideDesks.length === 7 &&
+  "11 side roles (9 side hall desks + 2 atrium furniture: bridge, info)",
+  sideSlots.length === 11 &&
+    sideDesks.length === 9 &&
     sideDesks.every((s) => s.zone === "side-hall") &&
     EXPECTED_SIDE_DESKS.every((id) => layout.byId.get(id)?.kind === "side-desk") &&
     furnitureSlots.length === 2 &&
@@ -219,8 +224,8 @@ const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
 const fbSide = fallbackLayout.slots.filter((s) => s.tier === "side");
 check(
-  "tierOf fallback MAIN_IDS produces exact 9 main / 9 side split when tier omitted",
-  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 9,
+  "tierOf fallback MAIN_IDS produces exact 10 main / 11 side split when tier omitted",
+  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 11,
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 
@@ -530,15 +535,15 @@ const mainVariantIds = new Set(
 );
 const studioCatalog = listStudioDogVariants();
 check(
-  "dog-v2: deterministic variant selection (same id = same dog, 9 distinct main dogs, 4 side presets)",
+  "dog-v2: deterministic variant selection (same id = same dog, 10 distinct main dogs, 4 side presets)",
   JSON.stringify(vManager1) === JSON.stringify(vManager2) &&
     JSON.stringify(vSide1a) === JSON.stringify(vSide1b) &&
-    mainVariantIds.size === 9 &&
+    mainVariantIds.size === 10 &&
     vManager1.tagHex === 0xe8603c &&
     vShoot.tagHex === 0x4f7be0 &&
     vSide1a.scale < vManager1.scale &&
     typeof vUnknown.variantId === "string" &&
-    studioCatalog.length === 13,
+    studioCatalog.length === 14,
   `distinctMain=${mainVariantIds.size}, studioCount=${studioCatalog.length}, designVariant=${vSide1a.variantId}`,
 );
 

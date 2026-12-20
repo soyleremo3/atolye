@@ -173,7 +173,9 @@ export function HubView({ snap, active, onOpen, onDoc, onTab, onOpenDept, syncin
   const claudeWorking = snap.roles.filter((r) => r.live?.state === "working" && r.live.source !== "antigravity");
   // yonetici calisiyor ama durum dosyasini henuz yazmadiysa da say
   const mgrOnly = robots.some((r) => r.id === "manager" && r.live?.state === "running") && !claudeWorking.some((r) => r.id === "manager") ? 1 : 0;
-  const working = { length: claudeWorking.length + agyRunning.length + mgrOnly };
+  // video ekibi hem rol hem robot olarak gorunur: bir kez say
+  const videoTwice = agyRunning.some((r) => r.id === "video") && claudeWorking.some((r) => ["video", "senarist", "video-denetci"].includes(r.id)) ? 1 : 0;
+  const working = { length: claudeWorking.length + agyRunning.length + mgrOnly - videoTwice };
   const pending = snap.approvals.pending;
   // GitHub CI ucretsiz planda kapali; kontrol bilgisayarda/bulutta scripts/ci-local.mjs ile yapilir
   const gate = gh?.gate ?? null;

@@ -34,6 +34,7 @@ const MAIN_CARD_LABELS: Record<string, string> = {
   sponsor: "Sponsorluk",
   store: "Mağaza",
   tech: "Yeni teknoloji",
+  video: "Video ekibi",
 };
 
 const SIDE_SHORT_LABELS: Record<string, string> = {
@@ -44,6 +45,8 @@ const SIDE_SHORT_LABELS: Record<string, string> = {
   growth: "Büyüme",
   feedback: "Geri bildirim",
   news: "Haberler",
+  senarist: "Senarist",
+  "video-denetci": "Film denetçisi",
 };
 
 export type CardEntry = {

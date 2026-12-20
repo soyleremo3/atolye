@@ -177,6 +177,12 @@ function showWindowsNotification(title: string, body: string, win: BrowserWindow
   n.show();
 }
 
+/** Video ekibinin programi filmi sahibin Telegram'ina gonderir: yalniz Telegram anahtari, yalniz acikken. */
+export async function telegramEnv(): Promise<Record<string, string>> {
+  const [cfg, sec] = await Promise.all([readCfg(), readSecrets()]);
+  return cfg.telegramEnabled && sec.telegramToken ? { BA_TELEGRAM_TOKEN: sec.telegramToken, BA_TELEGRAM_CHAT_ID: cfg.telegramChatId } : {};
+}
+
 let deliverBusy = false;
 
 export async function deliverNow(agentsCfg: AgentsConfig, win: BrowserWindow | null): Promise<NotifyStatus> {

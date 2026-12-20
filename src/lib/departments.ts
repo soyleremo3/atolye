@@ -19,6 +19,7 @@ export const MAIN_IDS = new Set<string>([
   "sponsor",
   "store",
   "tech",
+  "video",
 ]);
 
 export function isTier(v: unknown): v is TierId {
@@ -45,7 +46,7 @@ export type Dept = {
 export const DEPTS: Dept[] = [
   { id: "yonetim", short: "Yönetim", title: "Yönetim & Denetim", hint: "Yönetici, denetçi, raporcu", color: "#e0735a" },
   { id: "muhendislik", short: "Mühendislik", title: "Mühendislik, Motor & Veri", hint: "Şut motoru, koç, kalite, tasarım, veri, build", color: "#4f86d9" },
-  { id: "buyume", short: "Büyüme", title: "Büyüme & Sosyal Medya", hint: "Sosyal medya, sponsor, reklam, mağaza, geri bildirim", color: "#d99a1e" },
+  { id: "buyume", short: "Büyüme", title: "Büyüme & Sosyal Medya", hint: "Sosyal medya, video ekibi, sponsor, reklam, mağaza, geri bildirim", color: "#d99a1e" },
   { id: "istihbarat", short: "İstihbarat", title: "İstihbarat & Eleştirmen", hint: "Teknoloji takibi, haberler, eleştirmen", color: "#8b6fd6" },
 ];
 

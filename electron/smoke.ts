@@ -1968,11 +1968,19 @@ export async function runSmoke(win: BrowserWindow, outDir: string): Promise<void
       dump.manager = await js(`window.atolye.manager.status()`);
       dump.bridge = await js(`window.atolye.hub.bridgeStatus()`);
       for (const t of ["Merkez", "Ofis", "Onaylar", "Pano", "Raporlar", "Notlar", "Çalıştır"]) {
-        await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent.trim() === ${JSON.stringify(t)})?.click()`);
+        await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent.trim().startsWith(${JSON.stringify(t)}))?.click()`);
         await wait(2500);
         await shot(`audit-${t}`);
         dump[`text:${t}`] = await js(`(document.querySelector('.ag-body') || document.querySelector('.agents') || document.body).innerText.slice(0, 6000)`);
         if (t === "Ofis") {
+          await js(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '3B ofis')?.click()`);
+          await wait(5000);
+          await js(`[...document.querySelectorAll('.office-card')].find(c => c.textContent.includes('Video ekibi'))?.click()`);
+          await wait(2500);
+          await shot("audit-Ofis-video");
+          await js(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Odaya git')?.click()`);
+          await wait(2500);
+          await shot("audit-Ofis-video-oda");
           await js(`[...document.querySelectorAll('.ag-tab')].find(b => b.textContent.trim() === 'Kartlar')?.click()`);
           await wait(2000);
           await shot("audit-Ofis-kartlar");

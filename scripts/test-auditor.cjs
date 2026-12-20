@@ -65,6 +65,12 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
     w(real, "state.md", "- paused: no\n");
     w(real, ".atolye/denetci/takip.json", { slots: {}, starts: [], lastFindings: [], heads: {}, mesaj: {} });
     w(real, "board/inbox/2026-12-15-denetle.md", "---\nfor: auditor\nfrom: manager\n---\n# Denetle\n");
+    // On kontrol once GitHub ile esit mi diye bakar (2026-12-19): gecici repo, gecici yerel "uzak" depo
+    const git = (...x) => require("child_process").execFileSync("git", x, { cwd: real, stdio: "pipe" });
+    require("child_process").execFileSync("git", ["init", "--bare", "-b", "main", path.join(T, "uzak.git")], { stdio: "pipe" });
+    git("init", "-b", "main"); git("config", "user.email", "t@example.com"); git("config", "user.name", "t"); git("config", "core.autocrlf", "false");
+    fs.writeFileSync(path.join(real, ".gitignore"), ".atolye/\n");
+    git("add", "-A"); git("commit", "-qm", "t"); git("remote", "add", "origin", path.join(T, "uzak.git")); git("push", "-qu", "origin", "main");
     const r = await preflight(real);
     check("gercek on kontrol: yonetici bileti -> run", r.decision === "run" && r.job && r.job.sebep === "bilet", JSON.stringify(r).slice(0, 300));
     check("is dosyasi PC'ye ozel klasorde", fs.existsSync(path.join(real, ".atolye", "denetci", "is.json")));

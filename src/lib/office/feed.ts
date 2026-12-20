@@ -94,6 +94,7 @@ export const ROLE_DOT_HEX: Record<string, string> = {
   sponsor: "#d97a38",
   store: "#2f9e73",
   tech: "#7e5eb8",
+  video: "#6f9140",
 };
 
 const DEPT_DOT_HEX: Record<DeptId, string> = {
@@ -124,6 +125,9 @@ const SHORT_FEED_NAMES: Record<string, string> = {
   growth: "Büyüme",
   feedback: "Geri bildirim",
   news: "Haberler",
+  video: "Video ekibi",
+  senarist: "Senarist",
+  "video-denetci": "Film denetçisi",
 };
 
 function shortRoleLabel(role: Pick<AgentRole, "id" | "ad" | "name">): string {

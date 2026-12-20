@@ -22,6 +22,7 @@ import * as notify from "./notify";
 import * as bell from "./bell";
 import * as kopru from "./kopru";
 import * as auditor from "./auditor";
+import * as video from "./video";
 import {
   DEFAULT_DOG_SOUND_SETTINGS,
   sanitizeDogSoundSettings,
@@ -595,6 +596,7 @@ function registerIpc(): void {
       await notify.deliverNow(agentsCfg(), win).catch(() => undefined);
       await ringBell();
       await auditorTick();
+      await videoTick();
     } catch {
       /* ajan reposu secilmemis */
     } finally {
@@ -662,6 +664,39 @@ function registerIpc(): void {
       /* ajan reposu secilmemis ya da on kontrol yok */
     } finally {
       auditorBusy = false;
+    }
+  };
+  // Video ekibi (rol 30-32, sahip 2026-12-20): sef program (scripts/video/akis.mjs, 0 token) ne derse o; cuma 17:00 - pazar 08:00.
+  // Film cekimi ayri surecte surer. simdi = sahip ofiste "Çalıştır" dedi: pencere 12 saat acilir.
+  let videoBusy = false;
+  const videoTick = async (simdi = false): Promise<string> => {
+    if (videoBusy || agents.isRunning()) return simdi ? "Şu an başka bir ajan çalışıyor; bitince video ekibi sırasını alır." : "";
+    videoBusy = true;
+    try {
+      const cfg = agentsCfg();
+      const repo = agents.requireRepo(cfg);
+      const st = await manager.status(cfg).catch(() => null);
+      if (st && (st.phase === "running" || st.phase === "starting")) return "Yönetici çalışıyor; bitince video ekibi sırasını alır.";
+      const s = await video.next(repo, simdi);
+      if (s.karar === "program") {
+        video.startProgram(repo, s.anahtar?.endsWith(":film-gonder") ? await notify.telegramEnv() : {});
+        return "Film programı başladı.";
+      }
+      if (s.karar !== "model" || !s.anahtar) return video.sebepTr(s.sebep);
+      if (agents.isRunning()) return "Şu an başka bir ajan çalışıyor.";
+      const anahtar = s.anahtar;
+      let begun: Promise<unknown> = Promise.resolve();
+      agents.startVideo(cfg, (e) => win?.webContents.send("agents:event", e), s, (ok) => {
+        // Kayit "basladi"dan sonra kapanir; sonra yeni tur: esitleme ve siradaki adim
+        void begun.then(() => video.finished(repo, anahtar, ok)).finally(() => setTimeout(() => void background(), 2_000));
+      });
+      begun = video.started(repo, anahtar);
+      await begun;
+      return "Video ekibi çalışmaya başladı.";
+    } catch (e) {
+      return simdi ? String((e as Error).message || e) : "";
+    } finally {
+      videoBusy = false;
     }
   };
   setTimeout(() => void background(), 8_000);
@@ -765,16 +800,24 @@ function registerIpc(): void {
     return true;
   });
   handle("agents:correctDecision", (name: string, from: string, decision: string, note: string) => agents.correctDecision(agentsCfg(), String(name), String(from), String(decision), String(note ?? "")));
-  handle("agents:decide",(name: string, decision: "approved" | "rejected", note: string) => agents.decide(agentsCfg(), String(name), decision, String(note ?? "")));
+  handle("agents:decide", (name: string, decision: "approved" | "rejected" | "revise", note: string) => agents.decide(agentsCfg(), String(name), decision, String(note ?? "")));
   handle("agents:newTask", (title: string, body: string, forWho: "claude" | "agy") => agents.newTask(agentsCfg(), String(title), String(body ?? ""), forWho));
   handle("agents:note", (text: string, roles: string) => agents.ownerNote(agentsCfg(), String(text), String(roles ?? "")));
-  handle("agents:run", (role: string, task: string) =>
-    agents.startRun(agentsCfg(), String(role), String(task ?? ""), (e) => {
+  handle("agents:run", async (role: string, task: string) => video.isVideoRole(String(role))
+    ? `mesaj:${await videoTick(true)}`
+    : agents.startRun(agentsCfg(), String(role), String(task ?? ""), (e) => {
       win?.webContents.send("agents:event", e);
       if (e.kind === "end") setTimeout(() => void background(), 2_000);
     }));
   handle("agents:runs", () => agents.listRuns(agentsCfg()));
   handle("agents:stop", () => agents.stopRun());
+  handle("video:open", async (name: string) => {
+    const f = video.filmOf(agents.requireRepo(agentsCfg()), String(name ?? ""));
+    if (!f) throw new Error("Film bu bilgisayarda bulunamadı.");
+    const err = await shell.openPath(f);
+    if (err) throw new Error("Film açılamadı: " + err);
+    return true;
+  });
 
   // ---------------------------------------------------------------- terminal
   handle("term:profiles", () => terminal.profiles());

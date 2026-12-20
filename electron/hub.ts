@@ -12,16 +12,17 @@ import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { isRunning, listMd, postsCommits, pullRebase, readJson, requireRepo, run, withGitLock, type AgentsConfig } from "./agents";
 import { robotRuns, type AgyRun } from "./antigravity";
+import { PROGRAM_TR, runningProgram, VIDEO_ROLES } from "./video";
 import { lastSlotAt, type SlotRun } from "../src/lib/managerSlots";
 
 // ---------------------------------------------------------------- otomatik esitleme
 /** Antigravity rolleri (Shoot dahil: PC'de git calistiramaz, kaydi buradan gider) ve yerel truth-sync ciktisi (Claude rollerine asla otomatik commit atilmaz;
- *  tek istisna denetcinin durum.json'u: "temiz" kararini modelsiz on kontrol yazar, ajan calisirken esitleme zaten durur).
+ *  istisnalar: denetcinin durum.json'u ("temiz" kararini modelsiz on kontrol yazar) ve video ekibi (kaydi modelsiz sef program tutar, modeller git kullanmaz); ajan calisirken esitleme zaten durur).
  *  Ajan mesajlari ve bulut zili (board/mesaj, board/zil/bulut; sahip 2026-12-12): git'siz ajan da Yoneticiye yazabilsin
  *  (or. Shoot build ister); bicimi ajan reposunun `npm run check`i denetler. */
 const AGY_ROLES = "growth|news|shoot|sponsor|store|tech";
 const SAFE = new RegExp(
-  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|board\\/mesaj\\/\\d{4}-\\d{2}-\\d{2}-[a-z0-9-]+\\.md|board\\/zil\\/bulut\\/[^/]+\\.json|board\\/telegram\\/(gelen|giden)\\/[^/]+\\.md|board\\/telegram\\/(sohbet|acik-konular)\\.md|durum\\/yonetici-slot\\.json|roller\\/manager\\/durum\\.json|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/auditor\\/durum\\.json|roller\\/shoot\\/pc\\/[^/]+\\.md|roller\\/store\\/(plan\\.json|is\\.json|liste\\.md|taslak\\/[^/]+\\.md|(kaynak|denetim)\\/[^/]+\\.json)|roller\\/growth\\/(is\\.json|taslak\\/[^/]+\\.md|kaynak\\/[^/]+\\.json)|roller\\/news\\/(is\\.json|gecmis\\.json|taslak\\/[^/]+\\.md|kaynak\\/[^/]+\\.json)|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-(store|growth|shoot)-[a-z0-9-]+\\.md|raporlar\\/(gunluk|haftalik|aylik|magaza|buyume|haberler)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md|tasarim\\/[a-z0-9-]+\\/(once|sonra)\\.png)$`
+  `^(board\\/(inbox|doing|done|results)\\/[^/]+\\.md|board\\/mesaj\\/\\d{4}-\\d{2}-\\d{2}-[a-z0-9-]+\\.md|board\\/zil\\/bulut\\/[^/]+\\.json|board\\/telegram\\/(gelen|giden)\\/[^/]+\\.md|board\\/telegram\\/(sohbet|acik-konular)\\.md|durum\\/yonetici-slot\\.json|roller\\/manager\\/durum\\.json|roller\\/(${AGY_ROLES})\\/(durum\\.json|defter\\.md)|roller\\/auditor\\/durum\\.json|roller\\/(video|senarist|video-denetci)\\/(durum\\.json|defter\\.md)|roller\\/video\\/isler\\.json|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-video-(senaryo|film)-[a-z0-9-]+\\.md|raporlar\\/video\\/[^/]+\\.md|roller\\/shoot\\/pc\\/[^/]+\\.md|roller\\/store\\/(plan\\.json|is\\.json|liste\\.md|taslak\\/[^/]+\\.md|(kaynak|denetim)\\/[^/]+\\.json)|roller\\/growth\\/(is\\.json|taslak\\/[^/]+\\.md|kaynak\\/[^/]+\\.json)|roller\\/news\\/(is\\.json|gecmis\\.json|taslak\\/[^/]+\\.md|kaynak\\/[^/]+\\.json)|approvals\\/pending\\/\\d{4}-\\d{2}-\\d{2}-(store|growth|shoot)-[a-z0-9-]+\\.md|raporlar\\/(gunluk|haftalik|aylik|magaza|buyume|haberler)\\/[^/]+\\.md|durum\\/(canli\\.json|usage\\.json|ozet\\.md|audit-latest\\.json)|departmanlar\\/[a-z0-9-]+\\/ozet\\.md|tasarim\\/[a-z0-9-]+\\/(once|sonra)\\.png)$`
 );
 
 export const isSafePath = (p: string): boolean => SAFE.test(p);
@@ -71,7 +72,11 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
     const add = await run("git", ["add", "-A", "--", ...mine], root, 20_000);
     if (add.code === 0) {
       const onlyTruth = mine.every((p) => p.startsWith("durum/") || p.startsWith("departmanlar/"));
-      const msg = onlyTruth
+      const isVideo = (p: string) => /^(roller\/(video|senarist|video-denetci)\/|raporlar\/video\/|approvals\/pending\/\d{4}-\d{2}-\d{2}-video-)/.test(p);
+      const onlyVideo = mine.some(isVideo) && mine.every((p) => isVideo(p) || p.startsWith("durum/") || p.startsWith("departmanlar/"));
+      const msg = onlyVideo
+        ? "chore(video): save the video team's state and approvals"
+        : onlyTruth
         ? "chore(sync): refresh live truth, quotas and department briefs"
         : "chore(board): save Antigravity results from the owner's PC";
       // Yol listesiyle: baska bir oturumun kendi staged ettigi dosyalar bu commit'e girmez
@@ -288,6 +293,11 @@ export async function robots(cfg: AgentsConfig): Promise<RobotView[]> {
     const at = new Date().toISOString();
     for (const id of ["auditor", "auditor-sat"]) runs[id] = { sidecar: "", name: "Denetçi", state: "running", started: at, updated: at, model: "opus", note: "bu PC'de, sistemi denetliyor" };
   }
+  const film = runningProgram(root), videoRole = VIDEO_ROLES.find((r) => isRunning(r));
+  if (film || videoRole) {
+    const at = new Date().toISOString(), who = { video: "Animatör sahneyi yapıyor", senarist: "Senarist yazıyor", "video-denetci": "Film denetleniyor" };
+    runs.video = { sidecar: "", name: "Video ekibi", state: "running", started: film?.at ?? at, updated: at, model: videoRole ? "opus" : null, note: videoRole ? `bu PC'de, ${who[videoRole]}` : `bu PC'de, ${PROGRAM_TR[film!.adim] ?? "film işi"}` };
+  }
   if (isRunning("manager")) {
     const at = new Date().toISOString();
     runs.manager = { sidecar: "", name: "Claude yönetici", state: "running", started: at, updated: at, model: "opus", note: "bu PC'de, işleri dağıtıyor" };
@@ -328,6 +338,7 @@ function kindOf(rel: string): string {
   if (rel.startsWith("raporlar/denetim/")) return "Denetim raporu";
   if (rel.startsWith("raporlar/buyume/")) return "Büyüme raporu";
   if (rel.startsWith("raporlar/haberler/")) return name.endsWith("-acil.md") ? "ACİL haber" : "Haberler";
+  if (rel.startsWith("raporlar/video/")) return "Video ekibi";
   if (rel.startsWith("board/alarm/")) return "ACİL alarm";
   if (rel.startsWith("raporlar/haftalik/")) return name.startsWith("haberler-") ? "Haberler" : "Haftalık rapor";
   if (name.startsWith("critic-")) return "Eleştirmen";
@@ -337,7 +348,7 @@ function kindOf(rel: string): string {
 
 export async function allReports(cfg: AgentsConfig): Promise<ReportItem[]> {
   const root = requireRepo(cfg);
-  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "raporlar/buyume", "raporlar/haberler", "raporlar/kalite", "raporlar/denetim", "board/alarm", "board/results"];
+  const dirs = ["raporlar/gunluk", "raporlar/haftalik", "raporlar/aylik", "raporlar/magaza", "raporlar/buyume", "raporlar/haberler", "raporlar/kalite", "raporlar/denetim", "raporlar/video", "board/alarm", "board/results"];
   const files: string[] = [];
   for (const d of dirs) for (const n of await listMd(path.join(root, d))) files.push(`${d}/${n}`);
   // her dosyanin son kaydi: yazar (Claude = bulut) ve tarih; tek git cagrisi

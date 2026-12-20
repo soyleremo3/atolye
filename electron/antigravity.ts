@@ -193,7 +193,7 @@ export async function runningRoles(repo: string): Promise<Record<string, AgyRun>
   if (!Object.values(all).some((r) => r.state === "running")) return {};
   const list = (JSON.parse(await fs.readFile(path.join(repo, "schedule.json"), "utf8").catch(() => "{}")) as { robots?: ScheduleRobot[] }).robots ?? [];
   const out: Record<string, AgyRun> = {};
-  const fallbackRoles: Record<string, string[]> = { critic: ["auditor"], "media-prompts": ["social"] };
+  const fallbackRoles: Record<string, string[]> = { critic: ["auditor"] };
   for (const r of list) {
     const run = r.sidecar ? all[r.sidecar] : undefined;
     if (run?.state !== "running") continue;

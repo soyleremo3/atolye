@@ -170,6 +170,7 @@ export const ROOM_ACCENTS: Record<string, number> = {
   sponsor: 0xe39460, // peach-orange (şeftali-turuncu)
   store: 0x48afa3, // turquoise (turkuaz)
   tech: 0x8d79cc, // lavender-purple (lavanta-mor)
+  video: 0x86a84f, // pistachio green (fıstık yeşili)
 };
 
 export const DEPT_PASTELS: Record<DeptId, number> = {

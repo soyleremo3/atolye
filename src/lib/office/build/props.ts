@@ -355,6 +355,75 @@ export function buildRoomProp(
       break;
     }
 
+    // ------------------------------------------------------------------ VIDEO (Pistachio green)
+    // Hero: classic film camera with two reels on a tripod, aimed at a little stage with a basketball
+    // Helpers: clapperboard on a wooden box, studio lamp
+    // Wall decor: storyboard grid
+    case "video": {
+      const darkM = kit.mat(pal.charcoal, { roughness: 0.5, metalness: 0.25 });
+      const bodyM = kit.mat(accent, { roughness: 0.55 });
+      const cam = new THREE.Group();
+      cam.position.set(1.0, floorY, 1.95);
+      cam.rotation.y = 0.72;
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const leg = kit.cyl(0.026, 0.02, 0.98, darkM, 8);
+        leg.position.set(Math.cos(a) * 0.22, 0.46, Math.sin(a) * 0.22);
+        leg.rotation.z = Math.cos(a) * 0.42;
+        leg.rotation.x = -Math.sin(a) * 0.42;
+        cam.add(leg);
+      }
+      const body = kit.rbox(0.3, 0.36, 0.56, bodyM, 0.04);
+      body.position.y = 1.14;
+      cam.add(body);
+      const lens = kit.cyl(0.1, 0.13, 0.26, darkM, 18);
+      lens.rotation.x = Math.PI / 2;
+      lens.position.set(0, 1.14, 0.4);
+      cam.add(lens);
+      const glass = kit.cyl(0.085, 0.085, 0.02, kit.mat(0xbfe0f2, { roughness: 0.12, metalness: 0.3 }), 18);
+      glass.rotation.x = Math.PI / 2;
+      glass.position.set(0, 1.14, 0.535);
+      cam.add(glass);
+      for (const [z, y, r] of [[-0.17, 1.55, 0.24], [0.2, 1.5, 0.19]] as const) {
+        const reel = kit.cyl(r, r, 0.07, darkM, 24);
+        reel.rotation.z = Math.PI / 2;
+        reel.position.set(0, y, z);
+        cam.add(reel);
+        const hub = kit.cyl(r * 0.34, r * 0.34, 0.09, kit.mat(lightAccent, { roughness: 0.6 }), 16);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(0, y, z);
+        cam.add(hub);
+      }
+      g.add(cam);
+
+      // Helper 1: clapperboard leaning on a wooden box near the right corner
+      const box = kit.rbox(0.5, 0.34, 0.36, kit.mat(pal.woodDark, { roughness: 0.78 }), 0.02);
+      box.position.set(w - 0.62, floorY + 0.17, 2.6);
+      g.add(box);
+      const clap = new THREE.Group();
+      clap.position.set(w - 0.62, floorY + 0.5, 2.6);
+      clap.rotation.set(-0.18, -0.5, 0);
+      clap.add(kit.rbox(0.46, 0.3, 0.03, darkM, 0.01));
+      for (let i = 0; i < 5; i++) {
+        const st = kit.rbox(0.092, 0.07, 0.034, kit.mat(i % 2 ? pal.charcoal : pal.offWhite, { roughness: 0.6 }), 0.004, false);
+        st.position.set(-0.184 + i * 0.092, 0.22 + i * 0.014, 0);
+        st.rotation.z = 0.15;
+        clap.add(st);
+      }
+      g.add(clap);
+
+      // Helper 2: the star of every film, a basketball on the floor in front of the camera
+      const star = new THREE.Mesh(kit.trackGeometry(new THREE.SphereGeometry(0.15, 20, 14)), kit.mat(0xe8813a, { roughness: 0.7 }));
+      star.position.set(w - 1.15, floorY + 0.15, 3.35);
+      star.castShadow = true;
+      g.add(star);
+
+      const board = makeFramedWallDecor(kit, "socialgrid", accent, 1.06, 0.74);
+      board.position.set(1.36, 1.56, WALL_THICKNESS + 0.03);
+      g.add(board);
+      break;
+    }
+
     // ------------------------------------------------------------------ 5. SPONSOR (Peach-orange)
     // Hero: Tall mail/envelope organizer rack + classic standing mailbox with red flag
     // Helpers: Handshake framed plaque, wooden business-card holder

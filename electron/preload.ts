@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld("atolye", {
     run: (role: string, task: string) => invoke("agents:run", role, task),
     runs: () => invoke("agents:runs"),
     stop: () => invoke("agents:stop"),
+    openFilm: (name: string) => invoke("video:open", name),
     onEvent: (cb: (e: unknown) => void) => on("agents:event", cb),
   },
   term: {

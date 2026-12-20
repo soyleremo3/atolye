@@ -56,6 +56,7 @@ const FLOOR_NAMES: Record<string, string> = {
   tech: "Yeni Teknoloji",
   sponsor: "Sponsorluk",
   store: "Mağaza",
+  video: "Video Stüdyosu",
 };
 
 export function buildMainRoom(kit: BuildKit, slot: AgentSlot, agent: OfficeAgent, index: number): BuiltRoom {

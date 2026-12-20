@@ -199,13 +199,15 @@ type AtolyeApi = {
     snapshot(): Promise<AgentsSnapshot>;
     read(rel: string): Promise<string>;
     sync(): Promise<string>;
-    decide(name: string, decision: "approved" | "rejected", note: string): Promise<string>;
+    decide(name: string, decision: "approved" | "rejected" | "revise", note: string): Promise<string>;
     correctDecision(name: string, from: string, decision: string, note: string): Promise<string>;
     newTask(title: string, body: string, forWho: "claude" | "agy"): Promise<string>;
     note(text: string, roles: string): Promise<string>;
     run(role: string, task: string): Promise<string>;
     runs(): Promise<AgentRun[]>;
     stop(): Promise<boolean>;
+    /** Video film onayi: filmi bilgisayarin kendi oynaticisinda acar. */
+    openFilm(name: string): Promise<boolean>;
     onEvent(cb: (e: AgentRunEvent) => void): () => void;
   };
   term: {

@@ -337,7 +337,7 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
 function Approvals({ snap, onDone }: { snap: AgentsSnapshot; onDone: () => void }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const decide = async (a: AgentItem, d: "approved" | "rejected") => {
+  const decide = async (a: AgentItem, d: "approved" | "rejected" | "revise") => {
     setBusy(a.name);
     await act(api.agents.decide(a.name, d, notes[a.name] ?? ""), onDone);
     setBusy(null);
@@ -359,12 +359,14 @@ function Approvals({ snap, onDone }: { snap: AgentsSnapshot; onDone: () => void 
       {snap.approvals.pending.map((a) => (
         <article key={a.name} className="ag-approval">
           <div className="ag-approval-meta">
-            <span className="ag-pill">{a.fm.action || "istek"}</span> <span className="muted">{a.fm.from} · {ago(a.fm.created)}</span>
+            <span className="ag-pill">{({ "video-senaryo": "senaryo", "video-film": "film" } as Record<string, string>)[a.fm.action] ?? (a.fm.action || "istek")}</span> <span className="muted">{/^video-/.test(a.fm.action ?? "") ? "Video ekibi" : a.fm.from} · {ago(a.fm.created)}</span>
           </div>
           <div className="markdown" dangerouslySetInnerHTML={{ __html: html(a.body) }} />
+          {a.fm.action === "video-film" && <p><button className="btn" onClick={() => void act(api.agents.openFilm(a.name).then(() => "Film açıldı"), () => undefined)}>▶ Filmi aç</button></p>}
           <div className="ag-approval-actions">
             <input className="text-input" placeholder="Notun (isteğe bağlı)" value={notes[a.name] ?? ""} onChange={(e) => setNotes({ ...notes, [a.name]: e.target.value })} />
             <button className="btn primary" disabled={busy === a.name} onClick={() => void decide(a, "approved")}><Check size={14} /> Onayla</button>
+            {/^\d{4}-\d{2}-\d{2}-(design|video)-/.test(a.name) && <button className="btn" title="Önce ne değişsin yaz" disabled={busy === a.name || !(notes[a.name] ?? "").trim()} onClick={() => void decide(a, "revise")}>Düzelt</button>}
             <button className="btn danger" disabled={busy === a.name} onClick={() => void decide(a, "rejected")}><X size={14} /> Reddet</button>
           </div>
         </article>
@@ -543,7 +545,8 @@ function Runs({ snap, cfg, onChooseApp }: { snap: AgentsSnapshot; cfg: AgentsCon
   const start = async () => {
     try {
       setLive([]);
-      await api.agents.run(role, task);
+      const started = await api.agents.run(role, task);
+      if (started.startsWith("mesaj:")) toast(started.slice(6));
       void api.agents.runs().then(setRuns);
     } catch (e) {
       toast(String((e as Error).message || e), "error");

@@ -3,7 +3,7 @@
  * (docs/ofis-v4-kopek.md Section 1).
  *
  * Zero Three.js or DOM imports so deterministic selection can be unit-tested directly in Node.
- * - Each of the 9 main agents has one fixed, memorable, hand-crafted dog identity.
+ * - Each of the 10 main agents has one fixed, memorable, hand-crafted dog identity.
  * - Side team agents deterministically map to 4 shared variants with department-colored collars.
  */
 import { deptOf, tierOf, type DeptId, type TierId } from "../../departments";
@@ -57,7 +57,7 @@ export const DEPT_COLLAR_HEX: Record<DeptId, number> = {
 
 type BaseDogPreset = Omit<DogVariantSpec, "collarHex" | "tagHex" | "scale">;
 
-/** 9 fixed, distinct dog identities — one per main agent. */
+/** 10 fixed, distinct dog identities — one per main agent. */
 export const MAIN_DOG_PRESETS: Readonly<Record<string, BaseDogPreset>> = {
   manager: {
     variantId: "main-manager",
@@ -128,6 +128,20 @@ export const MAIN_DOG_PRESETS: Readonly<Record<string, BaseDogPreset>> = {
     irisHex: 0x5c361c,
     snoutScale: 0.95,
     fluff: 0.62,
+  },
+  video: {
+    variantId: "main-video",
+    label: "Video · Siyah Beyaz",
+    earStyle: "semi",
+    tailStyle: "curled",
+    pattern: "saddle",
+    coatHex: 0xf6f1ea,
+    secondaryHex: 0x3a363d,
+    bellyHex: 0xffffff,
+    noseHex: 0x1f1c20,
+    irisHex: 0x4f7f9c,
+    snoutScale: 0.98,
+    fluff: 0.82,
   },
   social: {
     variantId: "main-social",
@@ -296,7 +310,7 @@ export function selectDogVariant(role: DogVariantRoleInput): DogVariantSpec {
   };
 }
 
-/** Ordered catalog of all 13 studio showcase variants (9 main + 4 side). */
+/** Ordered catalog of all 14 studio showcase variants (10 main + 4 side). */
 export function listStudioDogVariants(): { id: string; spec: DogVariantSpec; group: "main" | "side" }[] {
   const mainOrder: { id: string; provider: ProviderKind; department: DeptId }[] = [
     { id: "manager", provider: "claude", department: "yonetim" },
@@ -304,6 +318,7 @@ export function listStudioDogVariants(): { id: string; spec: DogVariantSpec; gro
     { id: "shoot", provider: "google", department: "muhendislik" },
     { id: "coach", provider: "claude", department: "muhendislik" },
     { id: "quality", provider: "claude", department: "muhendislik" },
+    { id: "video", provider: "claude", department: "buyume" },
     { id: "social", provider: "claude", department: "buyume" },
     { id: "sponsor", provider: "google", department: "buyume" },
     { id: "store", provider: "google", department: "buyume" },

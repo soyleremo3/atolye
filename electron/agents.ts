@@ -11,6 +11,7 @@ import { runningRoles } from "./antigravity";
 import { bridgeStatus } from "./agyBridge";
 import { isFullyGenerated, isGeneratedPath, resolveAutoBlockConflicts } from "./syncConflict";
 import { auditorDenyPaths, auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
+import { isVideoRole, PROGRAM_TR, runningProgram, VIDEO_DENY, videoDenyPaths, videoTools, type VideoStep } from "./video";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
 
@@ -288,6 +289,9 @@ export async function snapshot(cfg: AgentsConfig) {
     }
     // Kopru (rol 10, sahip 2026-12-12): ajan degil; ofiste Atolye -> Antigravity koprusunun canli durumu gorunur
     if (r.id === "bridge") live = await bridgeLive(root).catch(() => live);
+    // Video ekibi: film cekilirken (yapay zekasiz program) Animator odasi calisiyor gorunsun
+    const film = r.id === "video" && !isRunning("video") ? runningProgram(root) : null;
+    if (film) live = { ...(live ?? { role: r.id, number: r.number, model: r.model, next: "", blockedOn: "" }), state: "working", lastRun: film.at, did: `${PROGRAM_TR[film.adim] ?? "Film işi"}: ${film.id}` };
     const run = agy[r.id];
     // Antigravity su an bu rol icin calisiyorsa ofiste "calisiyor" gorunsun (durum.json is bitince yazilir)
     return { ...r, live: run ? { ...(live ?? { role: r.id, number: r.number, model: r.model, lastRun: null, next: "", blockedOn: "" }), state: "working", did: `Antigravity çalışıyor (${run.name}, ${run.note})`, source: "antigravity" } : live };
@@ -297,7 +301,7 @@ export async function snapshot(cfg: AgentsConfig) {
     return { name, fm, body };
   }));
   const reports: { kind: string; name: string }[] = [];
-  for (const kind of ["gunluk", "haftalik", "aylik", "magaza", "buyume", "haberler"]) for (const name of await listMd(path.join(root, "raporlar", kind))) reports.push({ kind, name });
+  for (const kind of ["gunluk", "haftalik", "aylik", "magaza", "buyume", "haberler", "video"]) for (const name of await listMd(path.join(root, "raporlar", kind))) reports.push({ kind, name });
   const log = await run("git", ["log", "-8", "--pretty=format:%h\x1f%cI\x1f%s"], root, 15_000);
   return {
     repoPath: root,
@@ -315,7 +319,7 @@ export async function snapshot(cfg: AgentsConfig) {
 /** Ajan reposundaki bir metin dosyasini okur (yalniz bilinen klasorler). */
 export async function readDoc(cfg: AgentsConfig, rel: string): Promise<string> {
   const root = requireRepo(cfg);
-  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter|liste)\.md|raporlar\/(gunluk|haftalik|aylik|magaza)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
+  const ok = /^(ANAYASA\.md|KURULUM\.md|README\.md|state\.md|sahip-notlari\.md|defter\/genel\.md|durum\/ozet\.md|departmanlar\/[a-z0-9-]+\/ozet\.md|roller\/[a-z0-9-]+\/(rol|defter|liste)\.md|raporlar\/(gunluk|haftalik|aylik|magaza|buyume|haberler|kalite|denetim|video)\/[^/]+\.md|board\/(inbox|doing|done|results)\/[^/]+\.md|approvals\/(pending|decided)\/[^/]+\.md|playbooks\/[a-z-]+\.md)$/.test(rel);
   const abs = path.resolve(root, rel);
   if (!ok || rel.includes("..") || !isInsideDir(root, abs)) throw new Error("Bu dosya okunamaz");
   return readText(abs);
@@ -329,7 +333,7 @@ export function withGitLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-const DECISION_COMMIT = /^chore\(approvals\): (approve|reject) /;
+const DECISION_COMMIT = /^chore\(approvals\): (approve|reject|revise) /;
 
 /**
  * Bulutu indirir. Ayni onaya once baska yerden (Telegram) karar verilmisse bu PC'nin onay kaydi birakilir:
@@ -421,8 +425,10 @@ const nowIso = () => {
 const today = () => nowIso().slice(0, 10);
 const slug = (s: string) => s.toLocaleLowerCase("tr").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "is";
 
-export async function decide(cfg: AgentsConfig, name: string, decision: "approved" | "rejected", note: string): Promise<string> {
-  if (!NAME.test(name) || !["approved", "rejected"].includes(decision)) throw new Error("Geçersiz onay");
+export async function decide(cfg: AgentsConfig, name: string, decision: Decision, note: string): Promise<string> {
+  if (!NAME.test(name) || !DECISIONS.includes(decision)) throw new Error("Geçersiz onay");
+  if (decision === "revise" && !REVISABLE.test(name)) throw new Error("Düzelt yalnız tasarım ve video onaylarında var.");
+  if (decision === "revise" && !String(note || "").trim()) throw new Error("Ne değişsin? Önce notunu yaz, sonra Düzelt'e bas.");
   const root = requireRepo(cfg);
   return withGitLock(() => decideNow(root, name, decision, note));
 }
@@ -438,7 +444,7 @@ async function alreadyDecided(file: string): Promise<Error> {
   return new Error(`Buna zaten karar verilmiş${d ? `: ${ad[d] ?? d}` : ""}. İlk karar geçerli.`);
 }
 
-async function decideNow(root: string, name: string, decision: "approved" | "rejected", note: string): Promise<string> {
+async function decideNow(root: string, name: string, decision: Decision, note: string): Promise<string> {
   const from = path.join(root, "approvals", "pending", name);
   const to = path.join(root, "approvals", "decided", name);
   // Telegram'dan karar verilmis olabilir: once buluta bak (internet yoksa yerelde devam edilir)
@@ -454,7 +460,7 @@ async function decideNow(root: string, name: string, decision: "approved" | "rej
   const next = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n/, () => `---\n${extra}`) : `---\n${extra}---\n${text}`;
   await fs.writeFile(to, next, "utf8");
   await fs.rm(from);
-  const result = await commitPushNow(root, [`approvals/pending/${name}`, `approvals/decided/${name}`], `chore(approvals): ${decision === "approved" ? "approve" : "reject"} ${name.replace(/\.md$/, "")}`);
+  const result = await commitPushNow(root, [`approvals/pending/${name}`, `approvals/decided/${name}`], `chore(approvals): ${{ approved: "approve", rejected: "reject", revise: "revise" }[decision]} ${name.replace(/\.md$/, "")}`);
   // Ayni anda Telegram'dan gelen karar once ulastiysa bizimki birakildi
   if (!(await readText(to)).includes(extra.trimEnd())) throw await alreadyDecided(to);
   return result;
@@ -464,6 +470,8 @@ async function decideNow(root: string, name: string, decision: "approved" | "rej
 const CORRECT_DAYS = 7;
 type Decision = "approved" | "rejected" | "revise";
 const DECISIONS: Decision[] = ["approved", "rejected", "revise"];
+/** Duzelt dugmesi olan onaylar: tasarim (rol 19) ve video ekibi (rol 30-32). */
+const REVISABLE = /^\d{4}-\d{2}-\d{2}-(design|video)-.+\.md$/;
 const DECISION_TR: Record<string, string> = { approved: "onaylandı", rejected: "reddedildi", revise: "düzeltme istendi" };
 
 /**
@@ -481,6 +489,7 @@ export async function correctionInfo(root: string, name: string, fm: Record<stri
     if (sent) return { block: "Bu mail zaten gönderildi, geri alınamaz." };
     return decision === "approved" ? { warn: "Onaylı mail sıradaki gönderimde gidebilir; düzeltmeden önce Eşitle'ye basmış olman iyi olur (gönderim kaydı bu PC'de güncel olmayabilir)." } : {};
   }
+  if (fm.from === "senarist" || fm.from === "video") return { block: "Video ekibi bu karara göre işe başladı, değiştirilemez." };
   if (decision === "approved") return { warn: "Bu onayın işi zaten yapılmış olabilir. Düzeltme yalnız kaydı değiştirir, yapılanı geri almaz." };
   return {};
 }
@@ -501,7 +510,9 @@ async function correctNow(root: string, name: string, from: Decision, decision: 
   const fm = frontMatter(text).fm;
   const current = String(fm.decision ?? "");
   if (current !== from) throw new Error(`Karar bu arada değişmiş (şimdi: ${DECISION_TR[current] ?? current}). Listeyi yenile.`);
-  if (decision === "revise" && !/^\d{4}-\d{2}-\d{2}-design-.+\.md$/.test(name)) throw new Error("Düzelt yalnız tasarım önerilerinde var.");
+  if (decision === "revise" && !REVISABLE.test(name)) throw new Error("Düzelt yalnız tasarım ve video onaylarında var.");
+  // Sef program karari birkac dakikada isler; video kararini sonradan degistirmek kaydi ve isi birbirinden ayirir
+  if (/^\d{4}-\d{2}-\d{2}-video-/.test(name) && decision !== current) throw new Error("Video kararı hemen işlenir, sonradan değiştirilemez. Notunu ekleyebilirsin.");
   const info = await correctionInfo(root, name, fm);
   if (info.block) throw new Error(info.block);
   const clean = String(note ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 400);
@@ -672,6 +683,7 @@ const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${G
 
 export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
+  if (isVideoRole(role)) throw new Error("Video ekibini kendi programı başlatır.");
   if (!ROLE.test(role) || !existsSync(path.join(root, "roller", role, "rol.md"))) throw new Error("Bilinmeyen rol");
   return launch(cfg, role, promptFor(role, task, cfg), { model: modelFor(root, role), effort: effortFor(root, role), allowed: ROLE_TOOLS }, send);
 }
@@ -728,7 +740,18 @@ export function startAuditor(cfg: AgentsConfig, send: (e: RunEvent) => void, job
   return launch(cfg, "auditor", auditorPrompt(root, job), { model: "opus", effort: effortFor(root, "auditor") ?? "medium", allowed: AUDITOR_TOOLS, deny: [AUDITOR_DENY, ...auditorDenyPaths(root)].join(","), addDirs: localRepoDirs(root), onClose }, send);
 }
 
-export type LaunchOpts = { model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; systemFile?: string; onClose?: (ok: boolean) => void };
+// ------------------------------------------------------------------ video ekibi (rol 30-32, yerel, sahip 2026-12-20)
+/** En uzun video calismasi: takilan model sonsuza dek ajan sirasini tutmasin. */
+const VIDEO_MAX_MS = 2.5 * 60 * 60_000;
+/** Sef programin verdigi is: rolun modeli ve effort'u, yalniz kendi adimlari; calisma klasoru studyo, ajan reposu ek klasor. */
+export function startVideo(cfg: AgentsConfig, send: (e: RunEvent) => void, job: VideoStep, onClose?: (ok: boolean) => void): string {
+  const root = requireRepo(cfg);
+  const { rol, istem, studio } = job;
+  if (!rol || !isVideoRole(rol) || !istem || !studio) throw new Error("Eksik video işi");
+  return launch(cfg, rol, istem, { model: modelFor(root, rol) ?? "opus", effort: effortFor(root, rol) ?? "medium", allowed: withRtk(videoTools(rol)) + "," + READ_RTK, deny: [withRtk(VIDEO_DENY), ...videoDenyPaths(root, studio, rol)].join(","), addDirs: [root], cwd: studio, maxMs: VIDEO_MAX_MS, onClose }, send);
+}
+
+export type LaunchOpts = { cwd?: string; maxMs?: number; model: string | null; effort?: string | null; allowed: string; deny?: string; addDirs?: string[]; systemFile?: string; onClose?: (ok: boolean) => void };
 
 /** claude -p argumanlari (kabuk yok; istem stdin'den). */
 export function claudeArgs(opts: LaunchOpts, appPath?: string): string[] {
@@ -792,11 +815,13 @@ function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpt
     info.events.push(e);
     send(e);
   };
-  const args = claudeArgs(opts, cfg.appPath);
+  const args = claudeArgs(opts, opts.cwd ? undefined : cfg.appPath);
+  const cwd = opts.cwd ?? root;
   // Kabuk kullanilmaz (argumanlar oldugu gibi gider); istem stdin'den verilir.
   // Testte sahte "claude" (ATOLYE_FAKE_CLAUDE=<node betigi>); gercek kotaya dokunmaz
   const fake = process.env.ATOLYE_SMOKE && process.env.ATOLYE_FAKE_CLAUDE;
-  const child = fake ? spawn(process.env.ATOLYE_FAKE_NODE || "node", [fake, ...args], { cwd: root, windowsHide: true }) : spawn(claudeBinary(), args, { cwd: root, windowsHide: true });
+  const child = fake ? spawn(process.env.ATOLYE_FAKE_NODE || "node", [fake, ...args], { cwd, windowsHide: true }) : spawn(claudeBinary(), args, { cwd, windowsHide: true });
+  const limit = opts.maxMs ? setTimeout(() => child.kill(), opts.maxMs) : null;
   current = { info, child };
   emit("start", `${role} başladı`);
   void saveRuns(root);
@@ -831,6 +856,7 @@ function launch(cfg: AgentsConfig, role: string, prompt: string, opts: LaunchOpt
   child.stdin.end(prompt);
   child.on("error", (e) => emit("text", `Başlatılamadı: ${e.message} (Claude Code kurulu mu?)`));
   child.on("close", (code) => {
+    if (limit) clearTimeout(limit);
     info.ended = Date.now();
     info.ok = code === 0;
     emit("end", code === 0 ? "bitti" : `hata (çıkış ${code})`);
