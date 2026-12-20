@@ -100,6 +100,12 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
     fs.writeFileSync(foreign, "x\n");
     let s = await autoSync(cfg);
     check("taze yabanci dosya varken guvenli dosya bekler", s.saved === 0 && /başka oturum düzenliyor/.test(s.agents.text), JSON.stringify(s.agents));
+    // Sahibin bekledigi onay beklemez (2026-12-20: film dugmeleri 36 dk gecikti)
+    fs.writeFileSync(path.join(pc, "approvals", "pending", "2026-12-20-video-film-bir-top.md"), BODY);
+    s = await autoSync(cfg);
+    git(pc, "fetch", "-q");
+    const gh = git(pc, "ls-tree", "-r", "--name-only", "origin/main").split("\n");
+    check("onay dosyasi yabanci dosya tazeyken de gider, gerisi bekler", s.saved === 1 && gh.includes("approvals/pending/2026-12-20-video-film-bir-top.md") && !gh.includes("board/results/a.md") && !gh.includes("yabanci.txt"), JSON.stringify(s.agents));
     const old = new Date(Date.now() - 2 * 3600_000);
     fs.utimesSync(foreign, old, old);
     s = await autoSync(cfg);

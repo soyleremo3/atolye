@@ -35,7 +35,10 @@ export async function next(repo: string, simdi = false): Promise<VideoStep> {
   }
 }
 export const started = (repo: string, anahtar: string) => node(repo, ["--basladi", anahtar], 60_000);
-export const finished = (repo: string, anahtar: string, ok: boolean) => node(repo, ["--bitti", anahtar, ok ? "ok" : "hata"], 5 * 60_000);
+export const finished = (repo: string, anahtar: string, ok: boolean) => node(repo, ["--bitti", anahtar, ok ? "ok" : "hata"], 10 * 60_000);
+
+/** Filmi Telegram'a yollayan adimlar: onay filmi ve biten 1080p film (sahip 2026-12-20: yol degil, videonun kendisi gelsin). */
+export const needsTelegram = (anahtar?: string): boolean => /:(film-gonder|master)$/.test(anahtar ?? "");
 
 /** Uzun program adimi: ayri surec, Atolye kapansa da surer; sonucu dosyaya yazar, sef sonraki bakista okur. */
 export function startProgram(repo: string, env: Record<string, string>): void {
@@ -57,6 +60,19 @@ export function runningProgram(repo: string): { id: string; adim: string; at: st
   }
 }
 export const PROGRAM_TR: Record<string, string> = { render: "Film çekiliyor", "film-gonder": "Film Telegram'a gönderiliyor", master: "Yüksek kaliteli film hazırlanıyor" };
+
+/** Aksayan program adimi: neden durdu, kacinci kez (sef isler.json'a yazar, adim bitince siler). Sahip ofiste gorur; bos = aksama yok. */
+export function aksamaTr(repo: string): string {
+  try {
+    const { isler } = JSON.parse(readFileSync(path.join(repo, "roller", "video", "isler.json"), "utf8")) as { isler: { baslik: string; durum: string; aksama?: { adim: string; n: number; sebep: string } }[] };
+    const x = isler.find((i) => i.aksama && i.durum === i.aksama.adim);
+    if (!x?.aksama) return "";
+    const ad = { render: "Çizim", master: "Yüksek kaliteli çizim", "film-gonder": "Telegram'a gönderme" }[x.aksama.adim] ?? "Film işi";
+    return `${ad} ${x.aksama.n ? `durdu (${x.aksama.n}. kez)` : "bekliyor"}, kendiliğinden yeniden denenecek: ${x.baslik}. Neden: ${x.aksama.sebep}`;
+  } catch {
+    return "";
+  }
+}
 
 /** Sefin sebebi, sahibin dilinde ("Çalıştır" tusuna cevap). */
 export function sebepTr(s: string): string {

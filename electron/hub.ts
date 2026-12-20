@@ -26,6 +26,9 @@ const SAFE = new RegExp(
 );
 
 export const isSafePath = (p: string): boolean => SAFE.test(p);
+/** Sahibin bekledigi dosyalar: onay dugmesi ve haber ancak GitHub'a gidince Telegram'a duser. Baska bir oturum dosya duzenlese de beklemez
+ *  (2026-12-20: taninmayan bir kayit dosyasi filmin dugmelerini 36 dakika geciktirdi). Kayit yalniz kendi yollariyla yapilir. */
+export const isUrgentPath = (p: string): boolean => SAFE.test(p) && /^(approvals\/pending\/|raporlar\/video\/|board\/telegram\/giden\/)/.test(p);
 
 export type RepoSync = { ok: boolean; text: string; at: string };
 export type SyncStatus = { agents: RepoSync; app: RepoSync | null; saved: number; at: string };
@@ -66,7 +69,7 @@ async function syncAgents(root: string): Promise<{ r: RepoSync; saved: number }>
   // Harici bir oturum (or. terminaldeki Claude Code) baska dosyalari duzenliyorsa otomatik commit'i ertele;
   // yabanci dosya eskiyse (unutulmus) esitleme sonsuza dek donmasin: guvenli dosyalar yine yalniz kendi yollariyla kaydedilir.
   const active = await activeExternal(root, externalEdits);
-  const mine = active.length ? [] : allDirty.filter((p) => SAFE.test(p));
+  const mine = allDirty.filter(active.length ? isUrgentPath : isSafePath);
   let saved = 0;
   if (mine.length) {
     const add = await run("git", ["add", "-A", "--", ...mine], root, 20_000);

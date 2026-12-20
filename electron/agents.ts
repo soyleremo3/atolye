@@ -11,7 +11,7 @@ import { runningRoles } from "./antigravity";
 import { bridgeStatus } from "./agyBridge";
 import { isFullyGenerated, isGeneratedPath, resolveAutoBlockConflicts } from "./syncConflict";
 import { auditorDenyPaths, auditorPrompt, localRepoDirs, type AuditorJob } from "./auditor";
-import { isVideoRole, PROGRAM_TR, runningProgram, VIDEO_DENY, videoDenyPaths, videoTools, type VideoStep } from "./video";
+import { aksamaTr, isVideoRole, PROGRAM_TR, runningProgram, VIDEO_DENY, videoDenyPaths, videoTools, type VideoStep } from "./video";
 
 export type AgentsConfig = { repoPath: string; appPath: string };
 
@@ -292,6 +292,8 @@ export async function snapshot(cfg: AgentsConfig) {
     // Video ekibi: film cekilirken (yapay zekasiz program) Animator odasi calisiyor gorunsun
     const film = r.id === "video" && !isRunning("video") ? runningProgram(root) : null;
     if (film) live = { ...(live ?? { role: r.id, number: r.number, model: r.model, next: "", blockedOn: "" }), state: "working", lastRun: film.at, did: `${PROGRAM_TR[film.adim] ?? "Film işi"}: ${film.id}` };
+    const aksama = r.id === "video" && !film && !isRunning("video") ? aksamaTr(root) : "";
+    if (aksama) live = { ...(live ?? { role: r.id, number: r.number, model: r.model, state: "done", lastRun: null, did: "" }), next: "Kendiliğinden yeniden denenecek", blockedOn: aksama };
     const run = agy[r.id];
     // Antigravity su an bu rol icin calisiyorsa ofiste "calisiyor" gorunsun (durum.json is bitince yazilir)
     return { ...r, live: run ? { ...(live ?? { role: r.id, number: r.number, model: r.model, lastRun: null, next: "", blockedOn: "" }), state: "working", did: `Antigravity çalışıyor (${run.name}, ${run.note})`, source: "antigravity" } : live };

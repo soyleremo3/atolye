@@ -55,6 +55,12 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   // Dosya esitleme ve film acma
   check("esitleme: video kayitlari gider", ["roller/video/isler.json", "roller/senarist/durum.json", "roller/video-denetci/defter.md", "roller/video/dersler.json", "roller/video-goz/durum.json", "roller/video-goz/defter.md", "roller/video-goz/karne.json", "approvals/pending/2026-12-25-video-senaryo-bir-top.md", "raporlar/video/2026-12-26-stok-bir-top.md"].every(isSafePath));
   check("esitleme: rol ve program dosyasi gitmez", !["roller/video/rol.md", "roller/senarist/istem.md", "scripts/video/akis.mjs", "approvals/decided/2026-12-25-video-film-bir-top.md"].some(isSafePath));
+  check("telegram: onay filmi ve biten film yollanir, cekim yollanmaz", video.needsTelegram("bir-top:film-gonder") && video.needsTelegram("bir-top:master") && !video.needsTelegram("bir-top:render") && !video.needsTelegram(undefined));
+  const isler = (aksama, durum = "render") => w(repo, "roller/video/isler.json", JSON.stringify({ version: 1, isler: [{ id: "bir-top", baslik: "Bir top", durum, aksama }] }));
+  isler({ adim: "render", n: 2, sebep: "Blender 4 kez çöktü" });
+  check("aksama sahibin dilinde gorunur", /^Çizim durdu \(2\. kez\), kendiliğinden yeniden denenecek: Bir top\. Neden: Blender 4 kez çöktü$/.test(video.aksamaTr(repo)), video.aksamaTr(repo));
+  isler({ adim: "render", n: 0, sebep: "low memory" }); check("mesgul bilgisayar aksama degil, bekleme", /^Çizim bekliyor/.test(video.aksamaTr(repo)));
+  isler({ adim: "render", n: 2, sebep: "x" }, "goz"); check("biten adimin aksamasi gorunmez", video.aksamaTr(repo) === ""); isler(undefined); check("aksama yoksa bos", video.aksamaTr(repo) === "");
   w(studio, "out/bir-top/film.mp4", "x");
   check("film adi onaydan bulunur", video.filmOf(repo, "2026-12-26-video-film-bir-top.md") === path.join(studio, "out", "bir-top", "film.mp4") && !!video.filmOf(repo, "2026-12-26-video-film-bir-top-2.md"));
   check("film yolu disari cikamaz", video.filmOf(repo, "2026-12-26-video-film-..-x.md") === null && video.filmOf(repo, "2026-12-26-video-film-yok-olan.md") === null && video.filmOf(repo, "../a.md") === null);

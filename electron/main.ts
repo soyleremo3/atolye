@@ -679,7 +679,7 @@ function registerIpc(): void {
       if (st && (st.phase === "running" || st.phase === "starting")) return "Yönetici çalışıyor; bitince video ekibi sırasını alır.";
       const s = await video.next(repo, simdi);
       if (s.karar === "program") {
-        video.startProgram(repo, s.anahtar?.endsWith(":film-gonder") ? await notify.telegramEnv() : {});
+        video.startProgram(repo, video.needsTelegram(s.anahtar) ? await notify.telegramEnv() : {});
         return "Film programı başladı.";
       }
       if (s.karar !== "model" || !s.anahtar) return video.sebepTr(s.sebep);
