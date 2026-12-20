@@ -1,7 +1,7 @@
 // Office v4 layout, room identity & robustness unit test (npm run test:office).
 // Pure Node check against bundled src/lib/office/layout.ts (+ sanitize.ts):
 // - 9 main roles in their dedicated rooms (manager in atrium) + hero prop defined for every main room
-// - 9 side roles (7 in side hall desks + 2 atrium furniture: bridge, info)
+// - 12 side roles (10 in side hall desks + 2 atrium furniture: bridge, info)
 // - zero slot/rect/bed clashes
 // - unknown role id falls into side hall without clash
 // - fallback MAIN_IDS works when roster omits tier
@@ -62,6 +62,7 @@ const EXPECTED_SIDE_DESKS = [
   "feedback",
   "senarist",
   "video-denetci",
+  "video-goz",
 ];
 const EXPECTED_FURNITURE = ["bridge", "info"];
 
@@ -81,6 +82,7 @@ const FIXTURE_ROLES = [
   { id: "video", team: "general", department: "buyume", tier: "main" },
   { id: "senarist", team: "general", department: "buyume", tier: "side" },
   { id: "video-denetci", team: "general", department: "buyume", tier: "side" },
+  { id: "video-goz", team: "general", department: "buyume", tier: "side" },
   { id: "sponsor", team: "sales", department: "buyume", tier: "main" },
   { id: "growth", team: "sales", department: "buyume", tier: "side" },
   { id: "tech", team: "developer", department: "istihbarat", tier: "main" },
@@ -127,9 +129,9 @@ const sideSlots = layout.slots.filter((s) => s.tier === "side");
 const sideDesks = sideSlots.filter((s) => s.kind === "side-desk");
 const furnitureSlots = sideSlots.filter((s) => s.kind === "furniture");
 check(
-  "11 side roles (9 side hall desks + 2 atrium furniture: bridge, info)",
-  sideSlots.length === 11 &&
-    sideDesks.length === 9 &&
+  "12 side roles (10 side hall desks + 2 atrium furniture: bridge, info)",
+  sideSlots.length === 12 &&
+    sideDesks.length === 10 &&
     sideDesks.every((s) => s.zone === "side-hall") &&
     EXPECTED_SIDE_DESKS.every((id) => layout.byId.get(id)?.kind === "side-desk") &&
     furnitureSlots.length === 2 &&
@@ -224,8 +226,8 @@ const fallbackLayout = computeLayout(stripped);
 const fbMain = fallbackLayout.slots.filter((s) => s.tier === "main").map((s) => s.id).sort();
 const fbSide = fallbackLayout.slots.filter((s) => s.tier === "side");
 check(
-  "tierOf fallback MAIN_IDS produces exact 10 main / 11 side split when tier omitted",
-  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 11,
+  "tierOf fallback MAIN_IDS produces exact 10 main / 12 side split when tier omitted",
+  JSON.stringify(fbMain) === JSON.stringify([...EXPECTED_MAIN].sort()) && fbSide.length === 12,
   `main=${fbMain.length}, side=${fbSide.length}`,
 );
 

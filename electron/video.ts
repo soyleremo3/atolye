@@ -73,8 +73,8 @@ export function sebepTr(s: string): string {
 // ------------------------------------------------------------------ araclar ve sinirlar
 const STEPS: Record<VideoRole, string[]> = {
   senarist: ["gecmis", "yeni", "senaryo", "durum"],
-  video: ["gecmis", "senaryo", "ses", "hareket", "kare", "durum"],
-  "video-denetci": ["denetle", "durum"],
+  video: ["gecmis", "senaryo", "ses", "hareket", "kare", "dinle", "denetle", "durum"],
+  "video-denetci": ["denetle", "dinle", "durum"],
 };
 const EXTRA: Record<VideoRole, string[]> = {
   senarist: ["WebSearch"],

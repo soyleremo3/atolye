@@ -231,14 +231,14 @@ async function evidence(root: string, appPath: string, id: string): Promise<{ at
   return null;
 }
 
-const BRIDGE_AD: Record<string, string> = { shoot: "Shoot", store: "Mağaza", "store-check": "Mağaza denetçisi", growth: "Büyüme", news: "Haberler", "news-and-learning": "Haberler", "google-task-taker": "Görev alıcı", critic: "Eleştirmen", "media-prompts": "Medya" };
+const BRIDGE_AD: Record<string, string> = { shoot: "Shoot", store: "Mağaza", "store-check": "Mağaza denetçisi", growth: "Büyüme", news: "Haberler", "news-and-learning": "Haberler", "google-task-taker": "Görev alıcı", critic: "Eleştirmen", "video-goz": "Film gözü", "film-eye": "Film gözü", "media-prompts": "Medya" };
 
 /** Koprunun ofisteki durumu: kurulu ve acik mi, en son neyi baslatti, basaramadi mi. */
 export async function bridgeLive(root: string): Promise<Record<string, unknown>> {
   const st = await bridgeStatus(root);
   const starts: { who: string; at: string; ok: boolean; error?: string }[] = [];
   const add = (who: string, s: any) => { if (s?.at && s.state !== "starting") starts.push({ who, at: String(s.at), ok: s.ok !== false, error: s.error }); };
-  for (const who of ["growth", "news", "store"]) {
+  for (const who of ["growth", "news", "store", "video-goz"]) {
     const f = await readJson<{ starts?: any[] } | null>(path.join(root, ".atolye", `${who}-auto.json`), null);
     for (const s of f?.starts ?? []) add(who === "store" ? String(s.which || "store") : who, s);
   }

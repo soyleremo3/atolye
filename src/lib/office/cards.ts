@@ -47,6 +47,7 @@ const SIDE_SHORT_LABELS: Record<string, string> = {
   news: "Haberler",
   senarist: "Senarist",
   "video-denetci": "Film denetçisi",
+  "video-goz": "Film gözü",
 };
 
 export type CardEntry = {

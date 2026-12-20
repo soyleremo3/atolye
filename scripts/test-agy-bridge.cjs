@@ -283,4 +283,5 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   check("Görev alıcı: aynı bilet için en çok 2 deneme (model işleyemezse döngü yok)", taskCalls() === t0 + 2);
   check("Köprü betiği Görev alıcı işaretini taşır", /taskAuto\(\);/.test(b.BRIDGE_SCRIPT));
   check("Köprü betiği Büyüme ve Haberler işaretlerini taşır", /jobAuto\("growth", "growth"\)/.test(b.BRIDGE_SCRIPT) && /jobAuto\("news", "news-and-learning"\)/.test(b.BRIDGE_SCRIPT));
+  check("Köprü betiği Film gözünü de başlatır", /jobAuto\("video-goz", "film-eye"\)/.test(b.BRIDGE_SCRIPT) && /"video-goz":"film-eye"/.test(b.BRIDGE_SCRIPT));
 })();

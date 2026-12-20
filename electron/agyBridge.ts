@@ -17,7 +17,7 @@ import path from "node:path";
 import { agyRuns } from "./antigravity";
 
 export const BRIDGE_ID = "atolye-now";
-export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth", "manager-gemini"] as const;
+export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth", "manager-gemini", "film-eye"] as const;
 /** Shoot (rol 4) bilet ya da sahip cevabi gelince kendiliginden baslar; kota korumalari. */
 export const SHOOT_GAP_MIN = 15;
 export const SHOOT_LOCK_MIN = 180;
@@ -29,7 +29,7 @@ export const STORE_GAP_MIN = 5;
 export const STORE_DAILY_MAX = 8;
 /** Is dosyasiyla calisan ajanlar (sahip 2026-12-12): rol -> Antigravity otomasyonu. Isi ajan reposundaki yapay zekasiz
  *  program (scripts/<rol>/akis.mjs) roller/<rol>/is.json'a yazar; her deneme en cok 2 kez, 60 dk arayla; rol basina gunde 6. */
-export const JOB_AGENTS = { growth: "growth", news: "news-and-learning" } as const;
+export const JOB_AGENTS = { growth: "growth", news: "news-and-learning", "video-goz": "film-eye" } as const;
 export const JOB_MAX_TRIES = 2;
 export const JOB_RETRY_MIN = 60;
 export const JOB_DAILY_MAX = 6;
@@ -126,9 +126,9 @@ function manual() {
     return write(storeStart(job));
   }
   const role = Object.keys(JOB_AGENTS).find((k) => JOB_AGENTS[k] === r.which);
-  if (role) { // Buyume ve Haberler yalniz is.json'daki isi yapar; elle baslatma da sayilir
+  if (role) { // Buyume, Haberler ve Film gozu yalniz is.json'daki isi yapar; elle baslatma da sayilir
     const job = read(path.join(REPO, "roller", role, "is.json"));
-    if (!job || job.calistir !== role || !job.anahtar) return write({ ok: false, error: role === "growth" ? "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" : "Haberler ajanının şu an işi yok (pazartesi 19:00, salı-cuma 19:30 ya da yönetici bileti gelince olur)" });
+    if (!job || job.calistir !== role || !job.anahtar) return write({ ok: false, error: role === "video-goz" ? "Film gözünün şu an izleyeceği film yok" : role === "growth" ? "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" : "Haberler ajanının şu an işi yok (pazartesi 19:00, salı-cuma 19:30 ya da yönetici bileti gelince olur)" });
     return write(jobStart(role, job));
   }
   write(start(r.which));
@@ -258,6 +258,7 @@ taskAuto();
 storeAuto();
 jobAuto("growth", "growth");
 jobAuto("news", "news-and-learning");
+jobAuto("video-goz", "film-eye"); // rol 33 (sahip 2026-12-20): bitmis filmi izler ve dinler; isi scripts/video/akis.mjs yazar
 `;
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
@@ -281,7 +282,7 @@ export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentP
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda for: agy bileti varsa görev alıcıyı, panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme ve Haberler ajanlarını işleri gelince başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda for: agy bileti varsa görev alıcıyı, panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme, Haberler ve Film gözü ajanlarını işleri gelince başlatır.",
     // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
     agent_permissions: { workspace_uris: ws, access_grants: grants },
   };

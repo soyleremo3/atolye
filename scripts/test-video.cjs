@@ -50,8 +50,10 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   check("Senarist sahne yazamaz, Animator yazar", video.videoDenyPaths(repo, studio, "senarist").some((d) => d.endsWith("scene.py)")) && !video.videoDenyPaths(repo, studio, "video").some((d) => d.endsWith("scene.py)")));
   check("Denetci senaryo ve sahneye dokunamaz", ["scene.py)", "script.json)"].every((e) => video.videoDenyPaths(repo, studio, "video-denetci").some((d) => d.endsWith(e))));
 
+  check("gozler ve kulaklar: Animator ve Denetci filme yakindan bakar ve sesi okur", ["video", "video-denetci"].every((r) => ["dinle", "denetle"].every((s) => video.videoTools(r).includes(`studio.mjs ${s} *)`))) && !video.videoTools("senarist").includes("dinle"));
+
   // Dosya esitleme ve film acma
-  check("esitleme: video kayitlari gider", ["roller/video/isler.json", "roller/senarist/durum.json", "roller/video-denetci/defter.md", "approvals/pending/2026-12-25-video-senaryo-bir-top.md", "raporlar/video/2026-12-26-stok-bir-top.md"].every(isSafePath));
+  check("esitleme: video kayitlari gider", ["roller/video/isler.json", "roller/senarist/durum.json", "roller/video-denetci/defter.md", "roller/video/dersler.json", "roller/video-goz/durum.json", "roller/video-goz/defter.md", "roller/video-goz/karne.json", "approvals/pending/2026-12-25-video-senaryo-bir-top.md", "raporlar/video/2026-12-26-stok-bir-top.md"].every(isSafePath));
   check("esitleme: rol ve program dosyasi gitmez", !["roller/video/rol.md", "roller/senarist/istem.md", "scripts/video/akis.mjs", "approvals/decided/2026-12-25-video-film-bir-top.md"].some(isSafePath));
   w(studio, "out/bir-top/film.mp4", "x");
   check("film adi onaydan bulunur", video.filmOf(repo, "2026-12-26-video-film-bir-top.md") === path.join(studio, "out", "bir-top", "film.mp4") && !!video.filmOf(repo, "2026-12-26-video-film-bir-top-2.md"));
