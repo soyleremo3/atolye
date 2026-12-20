@@ -65,6 +65,7 @@ export function sebepTr(s: string): string {
   if (/model starts in 24 h/.test(s)) return "Bugünkü çalışma sınırı doldu, yarın devam eder.";
   if (/^waiting for /.test(s)) return "Yönetici ya da Denetçi birazdan başlayacak; video ekibi ondan sonra.";
   if (/ is working$/.test(s)) return "Video ekibi zaten çalışıyor.";
+  if (/^saving first/.test(s)) return "Yeni onay ya da haber kaydediliyor; video ekibi birkaç dakika içinde devam eder.";
   if (/^nothing to do/.test(s)) return "Video ekibinin şu an yapacak işi yok.";
   return `Video ekibi başlamadı: ${s}`;
 }
