@@ -446,6 +446,13 @@ async function alreadyDecided(file: string): Promise<Error> {
   return new Error(`Buna zaten karar verilmiş${d ? `: ${ad[d] ?? d}` : ""}. İlk karar geçerli.`);
 }
 
+/** Yalniz sahibin karari yazar; istekte kalmis bu satirlar silinir (ayni anahtarda son deger okunur, sahibin kararini ezerdi). */
+const DECISION_LINE = /^\s*(decision|decided|note|noted|corrected)\s*:/;
+const withoutDecision = (text: string): string => {
+  const m = /^---\r?\n[\s\S]*?\n---(?=\r?\n|$)/.exec(text);
+  return m ? m[0].split("\n").filter((l) => !DECISION_LINE.test(l)).join("\n") + text.slice(m[0].length) : text;
+};
+
 async function decideNow(root: string, name: string, decision: Decision, note: string): Promise<string> {
   const from = path.join(root, "approvals", "pending", name);
   const to = path.join(root, "approvals", "decided", name);
@@ -455,7 +462,7 @@ async function decideNow(root: string, name: string, decision: Decision, note: s
     if (!isRunning()) await pullRebase(root);
     throw await alreadyDecided(to);
   }
-  const text = await fs.readFile(from, "utf8");
+  const text = withoutDecision(await fs.readFile(from, "utf8"));
   if (waitsForManager(name, frontMatter(text).fm)) throw new Error("Yönetici bu tasarım önerisine henüz bakmadı; önce o onaylar.");
   const clean = String(note || "").replace(/[\r\n]+/g, " ").slice(0, 400);
   const extra = `decision: ${decision}\ndecided: ${nowIso()}${clean ? `\nnote: ${clean}` : ""}\n`;

@@ -53,6 +53,15 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
     check("karar ve not GitHub'da", /^decision: approved$/m.test(onGithub(pc)) && onGithub(pc).includes("note: costs $& a day"), onGithub(pc).slice(0, 120));
   }
   {
+    // Istekte unutulmus "decision: approved" satiri sahibin "Reddet"ini ezmemeli (ayni anahtarda son deger okunur)
+    const { pc, cfg } = setup("hazir-karar");
+    const N3 = "2026-12-16-tech-hazir.md";
+    fs.writeFileSync(path.join(pc, "approvals", "pending", N3), BODY.replace("action: tech\n", "action: tech\ndecision: approved\nnote: sahibin sozu degil\n"));
+    const r = await attempt(() => decide(cfg, N3, "rejected", ""));
+    const t = onGithubFile(pc, N3);
+    check("istekteki hazir karar sahibin kararini ezmez", /gönderildi/.test(r.text || "") && (t.match(/^decision: .*$/gm) || []).join() === "decision: rejected" && !/^note:/m.test(t), `${JSON.stringify(r)} ${t.slice(0, 160)}`);
+  }
+  {
     const { pc, bot, cfg } = setup("telegram-once");
     telegramDecides(bot);
     fs.writeFileSync(path.join(pc, "other.txt"), "sahibin kaydedilmemis isi\n");
