@@ -80,6 +80,8 @@ export function sebepTr(s: string): string {
   if (/^waiting for the owner/.test(s)) return "Video ekibi senin onayını bekliyor.";
   if (/model starts in 24 h/.test(s)) return "Bugünkü çalışma sınırı doldu, yarın devam eder.";
   if (/^waiting for /.test(s)) return "Yönetici ya da Denetçi birazdan başlayacak; video ekibi ondan sonra.";
+  if (/^\S+-agy is working$/.test(s)) return "AGY video ekibi çalışıyor; bitince sıradaki iş başlar.";
+  if (/^handed to the bridge/.test(s)) return "İş AGY video ekibine verildi; Antigravity açıksa birkaç dakikada başlar.";
   if (/ is working$/.test(s)) return "Video ekibi zaten çalışıyor.";
   if (/^saving first/.test(s)) return "Yeni onay ya da haber kaydediliyor; video ekibi birkaç dakika içinde devam eder.";
   if (/^nothing to do/.test(s)) return "Video ekibinin şu an yapacak işi yok.";

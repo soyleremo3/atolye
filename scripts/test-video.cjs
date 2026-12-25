@@ -53,8 +53,8 @@ const w = (root, rel, v) => { fs.mkdirSync(path.dirname(path.join(root, rel)), {
   check("gozler ve kulaklar: Animator ve Denetci filme yakindan bakar ve sesi okur", ["video", "video-denetci"].every((r) => ["dinle", "denetle"].every((s) => video.videoTools(r).includes(`studio.mjs ${s} *)`))) && !video.videoTools("senarist").includes("dinle"));
 
   // Dosya esitleme ve film acma
-  check("esitleme: video kayitlari gider", ["roller/video/isler.json", "roller/senarist/durum.json", "roller/video-denetci/defter.md", "roller/video/dersler.json", "roller/video-goz/durum.json", "roller/video-goz/defter.md", "roller/video-goz/karne.json", "approvals/pending/2026-12-25-video-senaryo-bir-top.md", "raporlar/video/2026-12-26-stok-bir-top.md"].every(isSafePath));
-  check("esitleme: rol ve program dosyasi gitmez", !["roller/video/rol.md", "roller/senarist/istem.md", "scripts/video/akis.mjs", "approvals/decided/2026-12-25-video-film-bir-top.md"].some(isSafePath));
+  check("esitleme: video kayitlari gider", ["roller/video/isler.json", "roller/senarist/durum.json", "roller/video-denetci/defter.md", "roller/video/dersler.json", "roller/video-goz/durum.json", "roller/video-goz/defter.md", "roller/video-goz/karne.json", "roller/video-agy/durum.json", "roller/senarist-agy/defter.md", "roller/video-denetci-agy/durum.json", "approvals/pending/2026-12-25-video-senaryo-bir-top.md", "raporlar/video/2026-12-26-stok-bir-top.md"].every(isSafePath));
+  check("esitleme: rol ve program dosyasi gitmez", !["roller/video/rol.md", "roller/video-agy/rol.md", "roller/senarist/istem.md", "scripts/video/akis.mjs", "approvals/decided/2026-12-25-video-film-bir-top.md"].some(isSafePath));
   check("telegram: onay filmi ve biten film yollanir, cekim yollanmaz", video.needsTelegram("bir-top:film-gonder") && video.needsTelegram("bir-top:master") && !video.needsTelegram("bir-top:render") && !video.needsTelegram(undefined));
   const isler = (aksama, durum = "render") => w(repo, "roller/video/isler.json", JSON.stringify({ version: 1, isler: [{ id: "bir-top", baslik: "Bir top", durum, aksama }] }));
   isler({ adim: "render", n: 2, sebep: "Blender 4 kez çöktü" });

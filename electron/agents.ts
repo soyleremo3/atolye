@@ -231,14 +231,14 @@ async function evidence(root: string, appPath: string, id: string): Promise<{ at
   return null;
 }
 
-const BRIDGE_AD: Record<string, string> = { shoot: "Shoot", store: "Mağaza", "store-check": "Mağaza denetçisi", growth: "Büyüme", news: "Haberler", "news-and-learning": "Haberler", "google-task-taker": "Görev alıcı", critic: "Eleştirmen", "video-goz": "Film gözü", "film-eye": "Film gözü", "media-prompts": "Medya" };
+const BRIDGE_AD: Record<string, string> = { shoot: "Shoot", store: "Mağaza", "store-check": "Mağaza denetçisi", growth: "Büyüme", news: "Haberler", "news-and-learning": "Haberler", "google-task-taker": "Görev alıcı", critic: "Eleştirmen", "video-goz": "Film gözü", "film-eye": "Film gözü", "senarist-agy": "AGY Senarist", "video-agy": "AGY Animatör", "video-denetci-agy": "AGY Denetçi", "media-prompts": "Medya" };
 
 /** Koprunun ofisteki durumu: kurulu ve acik mi, en son neyi baslatti, basaramadi mi. */
 export async function bridgeLive(root: string): Promise<Record<string, unknown>> {
   const st = await bridgeStatus(root);
   const starts: { who: string; at: string; ok: boolean; error?: string }[] = [];
   const add = (who: string, s: any) => { if (s?.at && s.state !== "starting") starts.push({ who, at: String(s.at), ok: s.ok !== false, error: s.error }); };
-  for (const who of ["growth", "news", "store", "video-goz"]) {
+  for (const who of ["growth", "news", "store", "video-goz", "senarist-agy", "video-agy", "video-denetci-agy"]) {
     const f = await readJson<{ starts?: any[] } | null>(path.join(root, ".atolye", `${who}-auto.json`), null);
     for (const s of f?.starts ?? []) add(who === "store" ? String(s.which || "store") : who, s);
   }
@@ -692,7 +692,7 @@ const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${G
 
 export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
-  if (isVideoRole(role)) throw new Error("Video ekibini kendi programı başlatır.");
+  if (isVideoRole(role) || /-agy$/.test(role)) throw new Error("Video ekibini kendi programı başlatır.");
   if (!ROLE.test(role) || !existsSync(path.join(root, "roller", role, "rol.md"))) throw new Error("Bilinmeyen rol");
   return launch(cfg, role, promptFor(role, task, cfg), { model: modelFor(root, role), effort: effortFor(root, role), allowed: ROLE_TOOLS }, send);
 }

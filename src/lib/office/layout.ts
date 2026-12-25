@@ -343,6 +343,9 @@ const SIDE_DESK_ORDER = [
   "senarist",
   "video-denetci",
   "video-goz",
+  "senarist-agy",
+  "video-agy",
+  "video-denetci-agy",
 ];
 
 const SIDE_DESK_W = 1.68;

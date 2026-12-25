@@ -129,6 +129,9 @@ const SHORT_FEED_NAMES: Record<string, string> = {
   senarist: "Senarist",
   "video-denetci": "Film denetçisi",
   "video-goz": "Film gözü",
+  "senarist-agy": "AGY Senarist",
+  "video-agy": "AGY Animatör",
+  "video-denetci-agy": "AGY Denetçi",
 };
 
 function shortRoleLabel(role: Pick<AgentRole, "id" | "ad" | "name">): string {

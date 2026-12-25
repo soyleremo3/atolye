@@ -17,7 +17,7 @@ import path from "node:path";
 import { agyRuns } from "./antigravity";
 
 export const BRIDGE_ID = "atolye-now";
-export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth", "manager-gemini", "film-eye"] as const;
+export const BRIDGE_TARGETS = ["google-task-taker", "critic", "media-prompts", "news-and-learning", "shoot", "store", "store-check", "growth", "manager-gemini", "film-eye", "senarist-agy", "video-agy", "video-denetci-agy"] as const;
 /** Shoot (rol 4) bilet ya da sahip cevabi gelince kendiliginden baslar; kota korumalari. */
 export const SHOOT_GAP_MIN = 15;
 export const SHOOT_LOCK_MIN = 180;
@@ -29,10 +29,12 @@ export const STORE_GAP_MIN = 5;
 export const STORE_DAILY_MAX = 8;
 /** Is dosyasiyla calisan ajanlar (sahip 2026-12-12): rol -> Antigravity otomasyonu. Isi ajan reposundaki yapay zekasiz
  *  program (scripts/<rol>/akis.mjs) roller/<rol>/is.json'a yazar; her deneme en cok 2 kez, 60 dk arayla; rol basina gunde 6. */
-export const JOB_AGENTS = { growth: "growth", news: "news-and-learning", "video-goz": "film-eye" } as const;
+export const JOB_AGENTS = { growth: "growth", news: "news-and-learning", "video-goz": "film-eye", "senarist-agy": "senarist-agy", "video-agy": "video-agy", "video-denetci-agy": "video-denetci-agy" } as const;
 export const JOB_MAX_TRIES = 2;
 export const JOB_RETRY_MIN = 60;
 export const JOB_DAILY_MAX = 6;
+/** AGY video ekibi (rol 34-36, sahip 2026-12-25): asil gunluk siniri sef program tutar (scripts/video/agy.mjs, 8). */
+export const JOB_LONG_DAILY_MAX = 8;
 /** Gorev alici (google-task-taker): cron yok; panoda `for: agy` bileti varsa baslar. Bilet basina en cok 2 deneme, 60 dk arayla, gunde 4. */
 export const TASK_MAX_TRIES = 2;
 export const TASK_RETRY_MIN = 60;
@@ -85,6 +87,7 @@ const JOB_AGENTS = ${JSON.stringify(JOB_AGENTS)};
 const JOB_MAX_TRIES = ${JOB_MAX_TRIES};
 const JOB_RETRY_MS = ${JOB_RETRY_MIN} * 60 * 1000;
 const JOB_DAILY_MAX = ${JOB_DAILY_MAX};
+const JOB_LONG_DAILY_MAX = ${JOB_LONG_DAILY_MAX};
 const TASK_MAX_TRIES = ${TASK_MAX_TRIES};
 const TASK_RETRY_MS = ${TASK_RETRY_MIN} * 60 * 1000;
 const TASK_DAILY_MAX = ${TASK_DAILY_MAX};
@@ -128,7 +131,7 @@ function manual() {
   const role = Object.keys(JOB_AGENTS).find((k) => JOB_AGENTS[k] === r.which);
   if (role) { // Buyume, Haberler ve Film gozu yalniz is.json'daki isi yapar; elle baslatma da sayilir
     const job = read(path.join(REPO, "roller", role, "is.json"));
-    if (!job || job.calistir !== role || !job.anahtar) return write({ ok: false, error: role === "video-goz" ? "Film gözünün şu an izleyeceği film yok" : role === "growth" ? "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" : "Haberler ajanının şu an işi yok (pazartesi 19:00, salı-cuma 19:30 ya da yönetici bileti gelince olur)" });
+    if (!job || job.calistir !== role || !job.anahtar) return write({ ok: false, error: role === "video-goz" ? "Film gözünün şu an izleyeceği film yok" : /-agy$/.test(role) ? "AGY video ekibinin şu an işi yok (pazar 08:00 - cuma 17:00 arasında, sırası gelince olur)" : role === "growth" ? "Büyüme ajanının şu an işi yok (salı ve cuma 19:00'da ya da yönetici bileti gelince olur)" : "Haberler ajanının şu an işi yok (pazartesi 19:00, salı-cuma 19:30 ya da yönetici bileti gelince olur)" });
     return write(jobStart(role, job));
   }
   write(start(r.which));
@@ -216,10 +219,11 @@ function jobAuto(role, sidecar) {
   if (k && k.bitti === true && Number(k.deneme) === Number(job.deneme)) return; // ajan bitirdi, program kontrol edecek
   const starts = jobStarts(role).map((s) => ({ k: s.anahtar, t: Date.parse(s.at) || 0 }));
   const mine = starts.filter((s) => s.k === job.anahtar);
+  if (job.tekrarYok && mine.length) return; // uzun is (AGY video ekibi): ikinci kez baslatmaz, bitisi ve yeniden denemeyi sef program izler
   if (mine.length >= JOB_MAX_TRIES) return;
   if (mine.some((s) => now - s.t < JOB_RETRY_MS)) return; // hala calisiyor olabilir
   if (starts.some((s) => now - s.t < STORE_GAP_MS)) return;
-  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= JOB_DAILY_MAX) return;
+  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= (job.tekrarYok ? JOB_LONG_DAILY_MAX : JOB_DAILY_MAX)) return;
   jobStart(role, job);
 }
 // 5) Gorev alici (sahip karari 2026-12-15, bos yere calismasin): eskiden hafta ici 19:00 cron her gun Gemini aciyordu, oysa
@@ -259,6 +263,7 @@ storeAuto();
 jobAuto("growth", "growth");
 jobAuto("news", "news-and-learning");
 jobAuto("video-goz", "film-eye"); // rol 33 (sahip 2026-12-20): bitmis filmi izler ve dinler; isi scripts/video/akis.mjs yazar
+for (const r of ["senarist-agy", "video-agy", "video-denetci-agy"]) jobAuto(r, r); // AGY video ekibi (sahip 2026-12-25)
 `;
 
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `${d.toLowerCase()}:`);
@@ -282,7 +287,7 @@ export function bridgeSidecar(repo: string, nodeExe: string, targetPerms: AgentP
     args: ["CRON_TZ=Europe/Istanbul * * * * *", nodeExe, path.join(bridgeDir(), "atolye-now.cjs"), repo],
     restart_policy: "always",
     display_name: "Atölye: şimdi çalıştır",
-    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda for: agy bileti varsa görev alıcıyı, panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme, Haberler ve Film gözü ajanlarını işleri gelince başlatır.",
+    description: "Dakikada bir Atölye'nin isteğine, Shoot'un ve mağaza ajanının işine bakar. İş yoksa hiçbir şey yapmaz ve model kullanmaz. İstek varsa seçilen otomasyonu (görev alıcı, eleştirmen, medya, haberler, Shoot) kendi istemi ve modeliyle hemen başlatır; panoda for: agy bileti varsa görev alıcıyı, panoda Shoot bileti ya da Shoot'a verilmiş bir cevap varsa Shoot'u, saati gelince mağaza araştırmasını ve denetçisini, Büyüme, Haberler, Film gözü ve AGY video ekibi ajanlarını işleri gelince başlatır.",
     // diger otomasyonlarla ayni bicim: kucuk surucu harfi, egik cizgi
     agent_permissions: { workspace_uris: ws, access_grants: grants },
   };

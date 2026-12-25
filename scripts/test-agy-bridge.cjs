@@ -255,6 +255,19 @@ const result = () => JSON.parse(fs.readFileSync(path.join(REPO, ".atolye", "agy-
   nJob({ calistir: "" });
   fs.writeFileSync(path.join(REPO, ".atolye", "agy-now.json"), JSON.stringify({ id: "n1", which: "news-and-learning", at: new Date().toISOString() }));
   check("Haberler: iş yokken elle başlatma model kullanmaz, nedenini söyler", nTick() === 0 && result().ok === false && /Haberler ajanının şu an işi yok/.test(result().error), result().error);
+  // --- AGY video ekibi (rol 34-36): uzun iş, tek başlatma; yeniden denemeyi şef program yeni numarayla ister ---
+  side("video-agy", "gemini-4-neon-high", "videoagy run");
+  fs.mkdirSync(path.join(REPO, "roller", "video-agy"), { recursive: true });
+  const vF = path.join(REPO, ".atolye", "video-agy-auto.json");
+  const vJob = (o) => fs.writeFileSync(path.join(REPO, "roller", "video-agy", "is.json"), JSON.stringify({ calistir: "video-agy", anahtar: "a#1", enErken: new Date(Date.now() - 60000).toISOString(), kaynak: ".atolye/video-agy/video-agy-1.json", deneme: 1, tekrarYok: true, ...o }));
+  const vStarts = (list) => fs.writeFileSync(vF, JSON.stringify({ starts: list.map(([anahtar, ago]) => ({ anahtar, at: new Date(Date.now() - ago).toISOString(), ok: true })) }));
+  const vCalls = () => calls().filter((c) => /^videoagy /.test(c[c.length - 1])).length;
+  const vTick = () => { const n = vCalls(); bridge(); return vCalls() - n; };
+  vJob({}); check("AGY video: iş gelince kendi istemi ve modeliyle başlar", vTick() === 1);
+  vStarts([["a#1", 5 * HOUR]]); check("AGY video: uzun iş ikinci kez başlatılmaz", vTick() === 0);
+  vJob({ anahtar: "a#2", deneme: 2, kaynak: ".atolye/video-agy/video-agy-2.json" }); check("AGY video: şefin yeni denemesi başlar", vTick() === 1);
+  vStarts(Array.from({ length: 8 }, (_, i) => [`v${i}`, (i + 1) * HOUR])); vJob({ anahtar: "a#3", deneme: 3 }); check("AGY video: günde en çok 8 başlatma", vTick() === 0);
+  vJob({ calistir: "" });
   // --- Görev alıcı: cron yok; yalnız `for: agy` bileti varsa başlar (sahip 2026-12-15) ---
   const taskCalls = () => calls().filter((c) => c[c.length - 1] === PROMPT && c[1] === "--model=gemini-4-argon-high").length;
   const tF = path.join(REPO, ".atolye", "task-auto.json");
