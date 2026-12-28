@@ -11,6 +11,7 @@
  */
 import type { AgentItem, AgentRole, AgentRunEvent } from "../../api";
 import { deptOf, tierOf, type DeptId, type TierId } from "../departments";
+import { waitsForOwner } from "../ownerWait";
 import { clipSafe } from "./sanitize";
 import type { OfficeAgent } from "./types";
 
@@ -19,6 +20,7 @@ export type FeedEventKind =
   | "step"
   | "done"
   | "manager_done"
+  | "waiting_owner"
   | "blocked"
   | "failed"
   | "approval_pending"
@@ -298,7 +300,8 @@ export function deriveOfficeCounters(
     } else if (a.state === "done") {
       done++;
     } else if (a.state === "blocked") {
-      blocked++;
+      if (waitsForOwner(a)) idle++;
+      else blocked++;
     } else if (a.state === "failed") {
       failed++;
     } else if (a.state === "planned") {
@@ -385,6 +388,8 @@ export function templateHeadline(kind: FeedEventKind, count = 1, rawText?: strin
       const base = jobs ? `yönetici koşusu bitti · ${jobs} iş` : "yönetici koşusu bitti";
       return n > 1 ? `${base} (${n}x)` : base;
     }
+    case "waiting_owner":
+      return n > 1 ? `${n} konuda kararını bekliyor` : "kararını bekliyor";
     case "blocked":
       return n > 1 ? `${n} kez takıldı` : "takıldı";
     case "failed":
@@ -499,7 +504,7 @@ export function buildOfficeFeed(input: FeedBuildInput): FeedItem[] {
       kind = "start";
       detailSrc = live.did || live.next || "";
     } else if (live.state === "blocked") {
-      kind = "blocked";
+      kind = waitsForOwner(live) ? "waiting_owner" : "blocked";
       detailSrc = live.blockedOn || live.did || "";
     } else if (live.state === "failed") {
       kind = "failed";

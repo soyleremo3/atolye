@@ -678,7 +678,10 @@ export function AgentsOffice3D({ snap, active, onOpen, onRun, onApprovals, onRep
             </button>
           </header>
           <div className="office-detail-tags">
-            <span className={`ag-pill st-${roleState}`}>{STATE_TR[roleState]}</span>
+            {(() => {
+              const ownerWait = roleState === "blocked" && waitsForOwner(role.live);
+              return <span className={`ag-pill st-${ownerWait ? "idle" : roleState}`}>{ownerWait ? "Kararını bekliyor" : STATE_TR[roleState]}</span>;
+            })()}
             {roleDept && <span className={`office-dept-chip dept-${roleDept.id}`} title={roleDept.hint}><i /> {roleDept.title}</span>}
           </div>
           <div className="ag-model"><span className={`ag-model-badge pv-${provider(role.model)}`}>{modelLabel(role.model)}</span> {role.zaman ?? role.schedule}</div>

@@ -14,6 +14,7 @@
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { WALL_HEIGHT, type AgentSlot } from "./layout";
+import { waitsForOwner } from "../ownerWait";
 import { clipSafe, escHtml } from "./sanitize";
 import type { OfficeAgent, OfficeFilter, OfficeState } from "./types";
 
@@ -67,6 +68,7 @@ export type CardEntry = {
  */
 export function displayStateOf(slot: AgentSlot, agent: OfficeAgent, nowMs = Date.now()): OfficeState {
   if (agent.state === "planned") return "planned";
+  if (agent.state === "blocked" && waitsForOwner(agent)) return "idle";
   if (agent.state === "working" || agent.state === "blocked" || agent.state === "failed") return agent.state;
   if (agent.state === "done") {
     const t = agent.lastRun ? Date.parse(agent.lastRun) : NaN;

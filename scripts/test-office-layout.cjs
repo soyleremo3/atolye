@@ -432,12 +432,33 @@ check(
   templateHeadline("start") === "işe başladı" &&
     templateHeadline("step", 3) === "3 adım" &&
     templateHeadline("done") === "işi bitirdi" &&
+    templateHeadline("waiting_owner") === "kararını bekliyor" &&
     templateHeadline("blocked") === "takıldı" &&
     templateHeadline("approval_pending") === "onay istiyor" &&
     templateHeadline("approval_decided") === "sahip onayladı" &&
     templateHeadline("approval_decided", 2) === "sahip onayladı (2)" &&
     templateHeadline("approval_rejected") === "sahip reddetti" &&
     templateHeadline("manager_done", 1, "4 iş seçildi ve panoya eklendi") === "yönetici koşusu bitti · 4 iş",
+);
+
+const ownerWaitFeed = buildOfficeFeed({
+  roles: [
+    { id: "coach", number: "18", name: "Coach", model: "claude", team: "developer", tier: "main", schedule: "", status: "active", live: { role: "coach", number: "18", model: "claude", state: "blocked", lastRun: "2026-12-10T10:00:00Z", did: "a", next: "", blockedOn: "owner: approve page access" } },
+    { id: "shoot", number: "4", name: "Shoot", model: "gemini", team: "developer", tier: "main", schedule: "", status: "active", live: { role: "shoot", number: "4", model: "gemini", state: "blocked", lastRun: "2026-12-10T09:00:00Z", did: "b", next: "", blockedOn: "git push HTTP 403" } },
+  ],
+});
+const ownerWaitCounters = deriveOfficeCounters([
+  { id: "coach", number: "18", label: "Coach", team: "developer", department: "muhendislik", tier: "main", provider: "claude", lead: false, state: "blocked", line: "senin kararını bekliyor", blockedOn: "owner: approve", lastRun: "2026-12-10T10:00:00Z" },
+  { id: "shoot", number: "4", label: "Shoot", team: "developer", department: "muhendislik", tier: "main", provider: "google", lead: false, state: "blocked", line: "takıldı", blockedOn: "git push HTTP 403", lastRun: "2026-12-10T09:00:00Z" },
+], 0, [], Date.parse("2026-12-10T11:00:00Z"));
+check(
+  "feed & counters: owner-wait blocked is 'kararını bekliyor' and not counted as stuck",
+  ownerWaitFeed.find((i) => i.roleId === "coach")?.kind === "waiting_owner" &&
+    ownerWaitFeed.find((i) => i.roleId === "coach")?.headline === "kararını bekliyor" &&
+    ownerWaitFeed.find((i) => i.roleId === "shoot")?.kind === "blocked" &&
+    ownerWaitCounters.blocked === 1 &&
+    ownerWaitCounters.idle === 1,
+  JSON.stringify({ feed: ownerWaitFeed.map((i) => [i.roleId, i.kind]), blocked: ownerWaitCounters.blocked, idle: ownerWaitCounters.idle }),
 );
 
 const tBase = Date.parse("2026-12-10T11:00:00Z"); // 14:00 Europe/Istanbul

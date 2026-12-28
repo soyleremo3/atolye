@@ -679,7 +679,7 @@ export function withRtk(rules: string): string {
  * "npx eslint" -> "rtk lint" diye yeniden yazar ve izin vermez (2026-11-23 olculdu; ilk yerel yonetici
  * calismasinda lint bu yuzden reddedildi). Bu bicimler acikca eklenir.
  */
-const GATE = "Bash(npm run *),Bash(npm test*),Bash(npm --prefix * run *),Bash(npm --prefix * test*),Bash(npx jest*),Bash(npx tsc*),Bash(npx eslint*)";
+const GATE = "Bash(npm run *),Bash(npm test*),Bash(npm --prefix * run *),Bash(npm --prefix * test*),Bash(npx jest*),Bash(npx tsc*),Bash(npx eslint*),Bash(python -m unittest*)";
 /**
  * Yalniz okuyan kabuk komutlari (sahip 2026-12-13: GitHub bekcisi "izin gerekli" ile takildi). rtk kancasi cat'i
  * "rtk read", ls/wc/grep'i "rtk ls/wc/grep" yapar; withRtk rtk bicimlerini ekler, "rtk read" ayrica eklenir.
@@ -688,7 +688,7 @@ const READ_ONLY = "Bash(ls *),Bash(ls),Bash(cat *),Bash(head *),Bash(tail *),Bas
 const READ_RTK = "Bash(rtk read *)";
 const GATE_RTK = "Bash(rtk jest*),Bash(rtk tsc*),Bash(rtk lint*)";
 
-const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Bash(cd *),Bash(git *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK;
+const ROLE_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Bash(cd *),Bash(git *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK;
 
 export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e: RunEvent) => void): string {
   const root = requireRepo(cfg);
@@ -702,7 +702,7 @@ export function startRun(cfg: AgentsConfig, role: string, task: string, send: (e
 export const LOCAL_MAX_TASKS = 5;
 /** Yonetici: alt ajanlari (auto-worker-opus / auto-worker-quality / yan-* / auto-worker / auto-scout) calistirir, kapiyi kosar, gonderir. */
 // Colab MCP (user scope): Colab is a shared tool, used only when the manager allows it (agents playbooks/colab.md, owner 2026-12-12)
-export const MANAGER_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,Agent,Task,Bash(cd *),Bash(git *),Bash(gh *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK + ",mcp__colab-mcp";
+export const MANAGER_TOOLS = withRtk(`Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Agent,Task,Bash(cd *),Bash(git *),Bash(gh *),${GATE},Bash(node *),${READ_ONLY}`) + "," + GATE_RTK + "," + READ_RTK + ",mcp__colab-mcp";
 /** Asla: build, paket kurma (sahibin calisma kopyasi), zorla gonderme, geri alinamaz git temizligi. */
 export const MANAGER_DENY = withRtk("Bash(npm run build*),Bash(npm --prefix * run build*),Bash(npm --prefix * ci*),Bash(npm --prefix * install*),Bash(npm --prefix * i *),Bash(npm ci*),Bash(npm install*),Bash(npm i *),Bash(git push --force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git * --force*),Bash(git * --no-verify*),Bash(git reset --hard*),Bash(git clean*),Bash(git branch -D*),Bash(git checkout -- *),Bash(npm run start:prod*),Bash(npm --prefix * run start:prod*),Bash(npm publish*),Bash(eas *),Bash(npx eas*)");
 

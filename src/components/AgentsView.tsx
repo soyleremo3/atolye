@@ -285,17 +285,19 @@ function Office({ snap, onOpen, onRun }: { snap: AgentsSnapshot; onOpen: (t: str
           <div className="ag-grid">
             {roles.map((r) => {
               const st = r.status === "planned" ? "planned" : r.live?.state ?? "idle";
+              const ownerWait = st === "blocked" && waitsForOwner(r.live);
+              const vis = ownerWait ? "idle" : st;
               return (
-                <div key={r.id} className={`ag-card st-${st} pv-${provider(r.model)}`}>
+                <div key={r.id} className={`ag-card st-${vis} pv-${provider(r.model)}`}>
                   <div className="ag-card-top">
                     <span className="ag-num">{r.number}</span>
                     <span className="ag-name" title={r.name}>{r.ad ?? r.name}</span>
                     {(() => {
                       const cut = st === "done" && interrupted(r.live?.did);
-                      return <span className={`ag-pill st-${cut ? "blocked" : st}`}>{cut ? "Yarıda kaldı" : st === "blocked" && waitsForOwner(r.live) ? "Kararını bekliyor" : STATE_LABEL[st] ?? st}</span>;
+                      return <span className={`ag-pill st-${cut ? "blocked" : vis}`}>{cut ? "Yarıda kaldı" : ownerWait ? "Kararını bekliyor" : STATE_LABEL[st] ?? st}</span>;
                     })()}
-                    <span className={`ag-dot st-${st}`} title={STATE_LABEL[st] ?? st}>
-                      {st === "idle" || st === "planned" ? <Moon size={12} /> : st === "working" ? <Loader2 size={12} className="spin" /> : <CircleDot size={12} />}
+                    <span className={`ag-dot st-${vis}`} title={ownerWait ? "Kararını bekliyor" : STATE_LABEL[st] ?? st}>
+                      {st === "idle" || st === "planned" || ownerWait ? <Moon size={12} /> : st === "working" ? <Loader2 size={12} className="spin" /> : <CircleDot size={12} />}
                     </span>
                   </div>
                   <div className="ag-model"><span className={`ag-model-badge pv-${provider(r.model)}`}>{modelLabel(r.model)}</span> {r.zaman ?? r.schedule}</div>
