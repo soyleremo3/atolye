@@ -223,7 +223,7 @@ function jobAuto(role, sidecar) {
   if (mine.length >= JOB_MAX_TRIES) return;
   if (mine.some((s) => now - s.t < JOB_RETRY_MS)) return; // hala calisiyor olabilir
   if (starts.some((s) => now - s.t < STORE_GAP_MS)) return;
-  if (starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= (job.tekrarYok ? JOB_LONG_DAILY_MAX : JOB_DAILY_MAX)) return;
+  if (!job.sinirsiz && starts.filter((s) => now - s.t < 24 * 3600 * 1000).length >= (job.tekrarYok ? JOB_LONG_DAILY_MAX : JOB_DAILY_MAX)) return;
   jobStart(role, job);
 }
 // 5) Gorev alici (sahip karari 2026-12-15, bos yere calismasin): eskiden hafta ici 19:00 cron her gun Gemini aciyordu, oysa
