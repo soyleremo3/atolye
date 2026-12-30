@@ -3,7 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { pullRebase, resolveAutoBlockConflicts, decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary, isOwnerWait, waitsForOwner } = require(path.resolve(process.argv[2]));
+const { snapshot, pullRebase, resolveAutoBlockConflicts, decide, correctionInfo, readDoc, isSafePath, autoSync, waitsForManager, bridgeLive, closeStaleWorking, istanbulIso, followPrimary, isOwnerWait, waitsForOwner } = require(path.resolve(process.argv[2]));
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), "atolye-agents-"));
 let failed = 0;
@@ -267,6 +267,21 @@ const attempt =async (f) => { try { return { text: await f() }; } catch (e) { re
     const r3 = await pullRebase(w3.b);
     check("AUTO blogu disindaki elle yazilmis cakisma iptal eder (metin kaybolmaz)", r3.code !== 0 && fs.readFileSync(path.join(w3.b, "departmanlar/x/ozet.md"), "utf8") === hand(2) && !fs.existsSync(path.join(w3.b, ".git", "rebase-merge")));
     check("resolveAutoBlockConflicts: blok ici cozulur, blok disi null", resolveAutoBlockConflicts("a\n<!-- AUTO:START -->\n<<<<<<< x\nU\n=======\nP\n>>>>>>> y\n<!-- AUTO:END -->\nb\n") === "a\n<!-- AUTO:START -->\nU\n<!-- AUTO:END -->\nb\n" && resolveAutoBlockConflicts("a\n<<<<<<< x\nU\n=======\nP\n>>>>>>> y\n") === null && resolveAutoBlockConflicts("temiz\n") === null);
+  }
+  {
+    // Ofis 20 saniyede bir yenilenir: yalniz gosterilen son 20 karar ve biten is diskten okunur, arsivin tamami degil
+    const { pc, cfg } = setup("goruntu");
+    fs.mkdirSync(path.join(pc, "board", "done"), { recursive: true });
+    const names = Array.from({ length: 60 }, (_, i) => `2026-12-16-tech-${String(i).padStart(2, "0")}.md`);
+    for (const n of names) for (const d of ["approvals/decided", "board/done"]) fs.writeFileSync(path.join(pc, d, n), BODY);
+    fs.writeFileSync(path.join(pc, "roster.json"), JSON.stringify({ roles: [] }));
+    const real = fs.promises.readFile, seen = [];
+    fs.promises.readFile = (f, ...a) => { seen.push(String(f)); return real.call(fs.promises, f, ...a); };
+    const s = await snapshot(cfg).finally(() => { fs.promises.readFile = real; });
+    const last = names.slice(-20).reverse().join();
+    check("goruntu en yeni 20 karari ve biten isi verir", s.approvals.decided.map((a) => a.name).join() === last && s.board.done.map((a) => a.name).join() === last && s.board.done[0].body.includes("Try Edge X"));
+    const old = seen.filter((f) => /[\\/](decided|done)[\\/]/.test(f)).length;
+    check("goruntu eski karar ve isleri okumaz", old === 40, `${old} dosya okundu`);
   }
   process.exitCode = failed ? 1 : 0;
 })();

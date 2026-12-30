@@ -298,7 +298,8 @@ export async function snapshot(cfg: AgentsConfig) {
     // Antigravity su an bu rol icin calisiyorsa ofiste "calisiyor" gorunsun (durum.json is bitince yazilir)
     return { ...r, live: run ? { ...(live ?? { role: r.id, number: r.number, model: r.model, lastRun: null, next: "", blockedOn: "" }), state: "working", did: `Antigravity çalışıyor (${run.name}, ${run.note})`, source: "antigravity" } : live };
   }));
-  const items = async (dir: string) => Promise.all((await listMd(path.join(root, dir))).map(async (name) => {
+  // Ad sirasi en yeniden eskiye: `last` verilince yalniz gosterilecek dosyalar okunur (arsiv her gun buyur)
+  const items = async (dir: string, last?: number) => Promise.all((await listMd(path.join(root, dir))).slice(0, last).map(async (name) => {
     const { fm, body } = frontMatter(await readText(path.join(root, dir, name)));
     return { name, fm, body };
   }));
@@ -310,8 +311,8 @@ export async function snapshot(cfg: AgentsConfig) {
     appPath: cfg.appPath,
     roles,
     // Tasarim onerisi (rol 19): yonetici bakmadan sahibe gosterilmez (sahip 2026-12-12: ikisi de onaylar)
-    approvals: { pending: (await items("approvals/pending")).filter((a) => !waitsForManager(a.name, a.fm)), decided: await Promise.all((await items("approvals/decided")).slice(0, 20).map(async (a) => ({ ...a, correct: await correctionInfo(root, a.name, a.fm).catch(() => ({} as { block?: string; warn?: string })) }))) },
-    board: { inbox: await items("board/inbox"), doing: await items("board/doing"), done: (await items("board/done")).slice(0, 20), results: (await listMd(path.join(root, "board", "results"))).slice(0, 20) },
+    approvals: { pending: (await items("approvals/pending")).filter((a) => !waitsForManager(a.name, a.fm)), decided: await Promise.all((await items("approvals/decided", 20)).map(async (a) => ({ ...a, correct: await correctionInfo(root, a.name, a.fm).catch(() => ({} as { block?: string; warn?: string })) }))) },
+    board: { inbox: await items("board/inbox"), doing: await items("board/doing"), done: await items("board/done", 20), results: (await listMd(path.join(root, "board", "results"))).slice(0, 20) },
     reports,
     state: await readText(path.join(root, "state.md")),
     commits: log.code === 0 ? log.out.split("\n").filter(Boolean).map((l) => { const [hash, date, subject] = l.split("\x1f"); return { hash, date, subject }; }) : [],
