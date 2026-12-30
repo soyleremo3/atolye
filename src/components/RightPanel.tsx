@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, Link2, ListTree, SlidersHorizontal } from "lucide-react";
 import { isNote, title } from "../lib/paths";
 import { followLink, openPath, useIndex, useStore } from "../store";
@@ -63,9 +63,19 @@ function Links({ path }: { path: string }) {
   );
 }
 
+/** Degerin durulmus hali: yazarken her tusta degil, `ms` ara verilince yenilenir. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
 /** Bu notun adi gecen ama [[baglanti]] verilmemis notlar (Obsidian'daki "unlinked mentions"). */
 function UnlinkedMentions({ path }: { path: string }) {
-  const notes = useStore((s) => s.notes);
+  const notes = useSettled(useStore((s) => s.notes), 300); // tum kasa taranir: her tusta degil
   const idx = useIndex();
   const name = title(path);
   const hits = useMemo(() => {
